@@ -151,7 +151,7 @@ No character, no text, no labels, no frames or circles behind them, no motion li
 Background: one solid flat magenta color #FF00FF filling the whole image — no gradient, no texture, no shadow, no checkerboard. Do not use magenta or hot pink anywhere inside the props.
 ```
 
-背景用洋紅：Gemini 這類給不出真正透明的，洋紅跟這幾樣道具的顏色都撞不到，去背照下面「拿到圖之後」前面那條洋紅底的做法。
+背景用洋紅：Gemini 這類給不出真正透明的，洋紅跟這幾樣道具的顏色都撞不到，去背照 `CLAUDE.md`「圖片素材」那條洋紅底的做法。
 
 ### 拿到圖之後（進桌寵包之前）
 
