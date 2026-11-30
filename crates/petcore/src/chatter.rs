@@ -13,7 +13,7 @@ use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike, Weekday};
 use petkit::config::Talk;
 use serde::{Deserialize, Serialize};
 
-use crate::behavior::{Emote, Happening};
+use crate::behavior::{ClickedDuring, Emote, Happening};
 
 /// 開機後等幾秒再打招呼（桌寵先出現、站穩）。
 const GREET_DELAY_SECS: f64 = 3.0;
@@ -129,6 +129,52 @@ const CLICKED: &[&str] = &[
     "我剛剛在發呆耶",
     "看我看我～",
     "在喔在喔！",
+];
+/// 早上（`PartOfDay::Morning`）點牠。
+const MORNING_CLICKED: &[&str] = &[
+    "早～找我嗎？",
+    "我還沒完全醒耶～",
+    "一大早就來找我，好開心",
+    "早安～今天要做什麼？",
+    "嗯？早餐吃了嗎？",
+    "早上好有精神喔～",
+    "早呀～",
+    "伸個懶腰～嗯～好了！",
+];
+/// 深夜（`PartOfDay::Late`）點牠。
+const LATE_CLICKED: &[&str] = &[
+    "這麼晚還找我玩呀？",
+    "你也是夜貓子嗎？",
+    "嗯…有點睏了…",
+    "噓，小聲一點～",
+    "我陪你熬夜～",
+    "還不睡嗎？",
+    "夜深了耶～",
+    "再一下下就要去睡喔",
+    "晚上好安靜喔～",
+    "星星都出來了吧？",
+];
+/// 睡覺、打瞌睡的時候被點。
+const DROWSY_CLICKED: &[&str] = &[
+    "嗯…再睡五分鐘…",
+    "呼…誰叫我？",
+    "我才沒有在睡覺…",
+    "揉揉眼睛…怎麼了？",
+    "被你吵醒了啦～",
+    "嗯…剛剛夢到你耶",
+    "好睏喔…",
+    "啊！我醒著我醒著！",
+    "讓我再瞇一下下嘛～",
+];
+/// 點心吃到一半被點（會停下來，點心還在原地）。
+const EATING_CLICKED: &[&str] = &[
+    "等一下，我還沒吃完啦～",
+    "嘴巴裡還有東西耶～",
+    "你也想吃嗎？",
+    "吃東西的時候不要鬧我嘛～",
+    "嗯嗯…嚼嚼…",
+    "我的點心還在那邊喔～",
+    "點心不會跑掉吧？",
 ];
 const POKED: &[&str] = &[
     "不要一直戳我啦！",
@@ -296,6 +342,86 @@ const NAMED_IDLE_CHAT: &[&str] = &[
     "{name}想睡午覺了…",
     "{name}在發呆中～",
 ];
+/// 閒聊時混進去的季節話（月份照臺灣的天氣分）。
+const SPRING_CHAT: &[&str] = &[
+    "春天到了，花開了嗎？",
+    "天氣變暖和了～",
+    "這個季節常下雨，出門帶把傘喔～",
+    "春天好舒服，想出去走走",
+    "春天容易想睡覺耶～",
+];
+const SUMMER_CHAT: &[&str] = &[
+    "好熱喔～我快融化了",
+    "夏天要多喝水喔",
+    "好想吃冰喔～",
+    "外面太陽好大，出門記得防曬",
+    "熱到不想動了…",
+];
+const AUTUMN_CHAT: &[&str] = &[
+    "秋天了，風涼涼的～",
+    "秋天好適合睡午覺喔",
+    "早晚變涼了，多穿一件喔",
+    "秋高氣爽～心情好好",
+];
+const WINTER_CHAT: &[&str] = &[
+    "好冷喔，你有穿暖嗎？",
+    "冬天好想窩在被窩裡～",
+    "手冷冷的，喝杯熱的吧",
+    "好想吃火鍋喔～",
+    "冷到我縮成一團了",
+    "記得多穿一點喔～",
+];
+/// 國定假日當天講一次：(辦公日曆的名稱裡有這幾個字, 台詞)。
+/// 紀念傷痛或太正式的日子（和平紀念日、清明節、光復節、行憲紀念日）不列，那天照常閒聊。
+const FESTIVALS: &[(&str, &[&str])] = &[
+    (
+        "開國紀念日",
+        &[
+            "新年快樂！今年也請多指教喔～",
+            "元旦快樂～新的一年一起加油吧！",
+        ],
+    ),
+    (
+        "小年夜",
+        &["明天就是除夕了耶～", "小年夜～年味越來越濃了！"],
+    ),
+    (
+        "除夕",
+        &["除夕快樂！記得吃年夜飯喔～", "今天是除夕耶，要守歲嗎？"],
+    ),
+    (
+        "春節",
+        &[
+            "新年快樂！恭喜發財～",
+            "過年好～紅包拿了嗎？",
+            "新年快樂，今年也要一起喔～",
+        ],
+    ),
+    (
+        "兒童節",
+        &["兒童節快樂！我也想過兒童節～", "今天大家都是小朋友喔～"],
+    ),
+    (
+        "勞動節",
+        &["勞動節快樂！平常辛苦了～", "勞動節耶，今天好好休息吧"],
+    ),
+    (
+        "端午節",
+        &["端午節快樂！吃粽子了嗎？", "端午節～我想看划龍舟！"],
+    ),
+    (
+        "中秋節",
+        &[
+            "中秋節快樂！今晚月亮好圓吧？",
+            "中秋節耶，要烤肉還是吃月餅？",
+        ],
+    ),
+    ("教師節", &["教師節快樂～謝謝老師們！", "今天是教師節耶～"]),
+    (
+        "國慶日",
+        &["國慶日快樂！今天放假耶～", "國慶日～晚上有煙火嗎？"],
+    ),
+];
 const NAME_SLOT: &str = "{name}";
 /// 閒聊時改用名字自稱的機率：偶爾才講才可愛，太常會膩。
 const NAMED_CHAT_CHANCE: f32 = 0.25;
@@ -323,6 +449,8 @@ pub enum Moment {
     OffWork,
     Friday,
     Late,
+    /// 國定假日（`FESTIVALS`）。
+    Festival,
 }
 
 struct MomentRule {
@@ -440,6 +568,8 @@ pub struct Ctx {
     pub talk: Talk,
     /// 今天要上班（看辦公日曆）。
     pub workday: bool,
+    /// 今天是哪個國定假日（辦公日曆的名稱，補假不算）。
+    pub festival: Option<String>,
     /// 現在方便講話：沒有提醒卡、沒躲起來、沒在換桌寵。
     pub can_speak: bool,
     pub asleep: bool,
@@ -542,12 +672,12 @@ impl Chatter {
         }
         let now = ctx.now;
         match happening {
-            Happening::Clicked => {
+            Happening::Clicked { during } => {
                 if push_within(&mut self.pokes, now, POKE_WINDOW_SECS) >= POKES_TO_COMPLAIN {
                     self.pokes.clear();
                     return self.react(POKED, Some(Emote::Anger), ctx, true);
                 }
-                self.react(CLICKED, None, ctx, false)
+                self.react(clicked_lines(during, ctx.clock), None, ctx, false)
             }
             Happening::Petted => self.react(PETTED, None, ctx, false),
             Happening::Thrown { speed_dip } if speed_dip >= THROW_SPEED_DIP => {
@@ -607,6 +737,14 @@ impl Chatter {
         if now - self.last_said < MIN_GAP_SECS {
             return None;
         }
+        // 半夜零點到清晨還算前一天（`day_of`），這時講會在同一個節日講兩次。
+        if let Some(lines) = ctx.festival.as_deref().and_then(festival_lines)
+            && i64::from(ctx.clock.hour()) >= DAY_STARTS_HOUR
+            && !self.moments_done.contains(&Moment::Festival)
+        {
+            self.moments_done.push(Moment::Festival);
+            return Some(self.say(lines, Some(Emote::Note), now));
+        }
         if let Some(rule) = MOMENTS
             .iter()
             .find(|r| !self.moments_done.contains(&r.moment) && r.matches(ctx.clock, ctx.workday))
@@ -632,7 +770,12 @@ impl Chatter {
                         ..say
                     });
                 }
-                return Some(self.say(IDLE_CHAT, None, now));
+                let pool: Vec<&'static str> = IDLE_CHAT
+                    .iter()
+                    .chain(season_lines(ctx.clock))
+                    .copied()
+                    .collect();
+                return Some(self.say(&pool, None, now));
             }
             Some(_) => {}
         }
@@ -735,16 +878,62 @@ fn day_of(clock: NaiveDateTime) -> NaiveDate {
     (clock - Duration::hours(DAY_STARTS_HOUR)).date()
 }
 
-fn greeting_lines(clock: NaiveDateTime, workday: bool) -> &'static [&'static str] {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PartOfDay {
+    Morning,
+    Noon,
+    Afternoon,
+    Evening,
+    Late,
+}
+
+fn part_of_day(clock: NaiveDateTime) -> PartOfDay {
     match clock.hour() {
-        5..=10 if !workday => DAY_OFF,
-        5..=10 if clock.weekday() == Weekday::Mon => MONDAY_MORNING,
-        5..=10 => MORNING,
-        11..=13 => NOON,
-        14..=17 => AFTERNOON,
-        18..=22 => EVENING,
-        _ => LATE_NIGHT,
+        5..=10 => PartOfDay::Morning,
+        11..=13 => PartOfDay::Noon,
+        14..=17 => PartOfDay::Afternoon,
+        18..=22 => PartOfDay::Evening,
+        _ => PartOfDay::Late,
     }
+}
+
+fn greeting_lines(clock: NaiveDateTime, workday: bool) -> &'static [&'static str] {
+    match part_of_day(clock) {
+        PartOfDay::Morning if !workday => DAY_OFF,
+        PartOfDay::Morning if clock.weekday() == Weekday::Mon => MONDAY_MORNING,
+        PartOfDay::Morning => MORNING,
+        PartOfDay::Noon => NOON,
+        PartOfDay::Afternoon => AFTERNOON,
+        PartOfDay::Evening => EVENING,
+        PartOfDay::Late => LATE_NIGHT,
+    }
+}
+
+/// 被點時講什麼：牠在睡、在吃優先，再看是早上還是深夜。
+fn clicked_lines(during: ClickedDuring, clock: NaiveDateTime) -> &'static [&'static str] {
+    match (during, part_of_day(clock)) {
+        (ClickedDuring::Drowsy, _) => DROWSY_CLICKED,
+        (ClickedDuring::Eating, _) => EATING_CLICKED,
+        (ClickedDuring::Awake, PartOfDay::Morning) => MORNING_CLICKED,
+        (ClickedDuring::Awake, PartOfDay::Late) => LATE_CLICKED,
+        (ClickedDuring::Awake, _) => CLICKED,
+    }
+}
+
+fn season_lines(clock: NaiveDateTime) -> &'static [&'static str] {
+    match clock.month() {
+        3..=5 => SPRING_CHAT,
+        6..=9 => SUMMER_CHAT,
+        10..=11 => AUTUMN_CHAT,
+        _ => WINTER_CHAT,
+    }
+}
+
+fn festival_lines(festival: &str) -> Option<&'static [&'static str]> {
+    FESTIVALS
+        .iter()
+        .find(|(key, _)| festival.contains(key))
+        .map(|(_, lines)| *lines)
 }
 
 #[cfg(test)]
@@ -774,6 +963,7 @@ mod tests {
             idle_input_secs: 0.0,
             talk: Talk::Sometimes,
             workday: true,
+            festival: None,
             can_speak: true,
             asleep: false,
             name: None,
@@ -996,7 +1186,12 @@ mod tests {
         let mut c = Chatter::new(0.0, 7, greeted(2026, 11, 23), clock);
         let mut said = Vec::new();
         for i in 0..5 {
-            said.extend(c.on(Happening::Clicked, &ctx(100.0 + i as f64, clock)));
+            said.extend(c.on(
+                Happening::Clicked {
+                    during: ClickedDuring::Awake,
+                },
+                &ctx(100.0 + i as f64, clock),
+            ));
         }
         assert!(
             said.last()
@@ -1058,7 +1253,9 @@ mod tests {
         assert!(named.iter().all(|s| !s.contains(NAME_SLOT)), "{named:?}");
         let unnamed = chat(None);
         assert!(
-            unnamed.iter().all(|s| IDLE_CHAT.contains(&s.as_str())),
+            unnamed
+                .iter()
+                .all(|s| IDLE_CHAT.contains(&s.as_str()) || AUTUMN_CHAT.contains(&s.as_str())),
             "{unnamed:?}"
         );
         assert_eq!(
@@ -1068,6 +1265,84 @@ mod tests {
         assert_eq!(
             milestone_line(100, None),
             "我們一起過了 100 天了！謝謝你一直陪著我"
+        );
+    }
+
+    #[test]
+    fn says_the_festival_once_and_not_again_after_a_restart() {
+        // 2026-09-25 中秋節（星期五、放假）。
+        let festival = |x: &mut Ctx| {
+            x.workday = false;
+            x.festival = Some("中秋節".into());
+        };
+        let mid_autumn = FESTIVALS.iter().find(|(k, _)| *k == "中秋節").unwrap().1;
+        let (mut now, mut clock) = (0.0, at(2026, 9, 25, 9, 0));
+        let mut c = Chatter::new(now, 7, greeted(2026, 9, 25), clock);
+        let said = run(&mut c, &mut now, &mut clock, 120, festival);
+        assert_eq!(
+            said.iter()
+                .filter(|s| mid_autumn.contains(&s.as_str()))
+                .count(),
+            1,
+            "{said:?}"
+        );
+
+        let mut restarted = Chatter::new(0.0, 8, c.saved(now, clock), clock);
+        now = 0.0;
+        let said = run(&mut restarted, &mut now, &mut clock, 120, festival);
+        assert!(
+            said.iter().all(|s| !mid_autumn.contains(&s.as_str())),
+            "same day after restart: {said:?}"
+        );
+    }
+
+    #[test]
+    fn clicks_get_different_lines_while_drowsy_eating_or_late_at_night() {
+        let clicked = |during, clock| {
+            let mut c = Chatter::new(0.0, 7, ChatterSaved::default(), clock);
+            let mut x = ctx(100.0, clock);
+            x.talk = Talk::Often;
+            // 回不回看機率，點到有回為止（每次隔開冷卻時間）。
+            (0..50)
+                .find_map(|i| {
+                    x.now = 100.0 + f64::from(i) * 2.0 * REACT_GAP_SECS;
+                    c.on(Happening::Clicked { during }, &x)
+                })
+                .unwrap()
+                .text
+        };
+        let afternoon = at(2026, 11, 23, 15, 0);
+        let midnight = at(2026, 11, 23, 23, 30);
+        let pairs = [
+            (clicked(ClickedDuring::Awake, afternoon), CLICKED),
+            (clicked(ClickedDuring::Awake, midnight), LATE_CLICKED),
+            (clicked(ClickedDuring::Drowsy, midnight), DROWSY_CLICKED),
+            (clicked(ClickedDuring::Eating, afternoon), EATING_CLICKED),
+        ];
+        for (said, pool) in pairs {
+            assert!(pool.contains(&said.as_str()), "{said}");
+        }
+    }
+
+    #[test]
+    fn idle_chat_mixes_in_lines_for_the_season() {
+        let chat = |clock| {
+            let mut now = 0.0;
+            let mut clock = clock;
+            let mut c = Chatter::new(now, 7, ChatterSaved::default(), clock);
+            run(&mut c, &mut now, &mut clock, 6 * 3600, |x| {
+                x.talk = Talk::Often;
+                x.workday = false;
+            })
+        };
+        let winter = chat(at(2026, 1, 10, 19, 0));
+        assert!(
+            winter.iter().any(|s| WINTER_CHAT.contains(&s.as_str())),
+            "{winter:?}"
+        );
+        assert!(
+            winter.iter().all(|s| !SUMMER_CHAT.contains(&s.as_str())),
+            "{winter:?}"
         );
     }
 

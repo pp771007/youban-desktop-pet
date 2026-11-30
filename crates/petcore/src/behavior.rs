@@ -390,8 +390,8 @@ pub enum Emote {
 /// 發生在桌寵身上、講話系統會想回應的事（由 `drain_happenings` 取走）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Happening {
-    /// 被點了一下。
-    Clicked,
+    /// 被點了一下；`during` = 被點的時候牠在做什麼。
+    Clicked { during: ClickedDuring },
     /// 被摸頭摸到開心。
     Petted,
     /// 被甩出去；放手時的速度（DIP/秒）。
@@ -408,6 +408,16 @@ pub enum Happening {
     Kicked { dir: f32 },
     /// 點心／球搆不到，放棄了。
     GaveUp { food: bool },
+}
+
+/// 被點的時候牠在做什麼（講話系統挑不同的話）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickedDuring {
+    Awake,
+    /// 睡覺、打瞌睡、打哈欠。
+    Drowsy,
+    /// 吃點心吃到一半（被點會停下來，點心還在）。
+    Eating,
 }
 
 /// 動畫預覽工具可以直接觸發的動作。
@@ -862,8 +872,13 @@ impl Pet {
                     }
                     self.set_mode(Mode::Fall { vx, vy }, now);
                 } else {
+                    let during = match self.mode {
+                        Mode::Sleep | Mode::Doze | Mode::Yawn => ClickedDuring::Drowsy,
+                        Mode::Eat => ClickedDuring::Eating,
+                        _ => ClickedDuring::Awake,
+                    };
                     self.emote(Emote::Hearts);
-                    self.happen(Happening::Clicked);
+                    self.happen(Happening::Clicked { during });
                     if self.rand01() < SPIN_ON_CLICK_CHANCE {
                         self.set_mode(Mode::Spin, now);
                     } else {
@@ -2640,8 +2655,15 @@ mod tests {
         env.focus_progress = Some(0.9);
         run(&mut pet, &mut now, 0.1, &env);
         assert_eq!(pet.state(), states::SLEEP);
+        pet.drain_happenings();
         pet.input(Input::PointerDown { x: 500.0, y: 950.0 }, now, &env);
         pet.input(Input::PointerUp, now, &env);
+        assert!(
+            pet.drain_happenings().contains(&Happening::Clicked {
+                during: ClickedDuring::Drowsy
+            }),
+            "woken by the click: it gets the sleepy lines"
+        );
         run(&mut pet, &mut now, FOCUS_REWAKE_SECS as f32 - 1.0, &env);
         assert_ne!(pet.state(), states::SLEEP);
         run(&mut pet, &mut now, 10.0, &env);

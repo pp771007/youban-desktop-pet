@@ -197,6 +197,16 @@ impl Calendar {
             .filter(|n| !n.is_empty())
     }
 
+    /// 這一天是哪個國定假日（官方日曆的名稱）；補假、週末、平日回傳 `None`。
+    /// 只看官方日曆：使用者把這天改成上班，中秋節還是中秋節。
+    pub fn festival(&self, date: NaiveDate) -> Option<&str> {
+        self.official
+            .get(&date)
+            .filter(|d| d.kind == DayKind::Holiday && !d.note.ends_with(MAKEUP_NOTE))
+            .map(|d| d.note.as_str())
+            .filter(|n| !n.is_empty())
+    }
+
     /// `date` 當天或之後的第一個上班日。
     pub fn workday_on_or_after(&self, date: NaiveDate) -> Option<NaiveDate> {
         (0..MAX_WORKDAY_SEARCH_DAYS)
@@ -330,6 +340,17 @@ mod tests {
             "補假",
             "next year's New Year's Day is not published yet"
         );
+    }
+
+    #[test]
+    fn festival_is_the_holiday_itself_not_its_makeup_day() {
+        let mut cal = Calendar::default();
+        for &(_, text) in BUNDLED {
+            cal.add_official(parse_dgpa_csv(text).unwrap());
+        }
+        assert_eq!(cal.festival(d(2026, 9, 25)), Some("中秋節"));
+        assert_eq!(cal.festival(d(2026, 4, 3)), None, "兒童節補假");
+        assert_eq!(cal.festival(d(2026, 9, 24)), None, "an ordinary workday");
     }
 
     #[test]

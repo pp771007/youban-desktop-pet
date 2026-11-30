@@ -354,6 +354,14 @@ struct Transition {
     save: bool,
 }
 
+/// 某一天在辦公日曆上的樣子（講話系統用）。
+struct DayInfo {
+    date: chrono::NaiveDate,
+    workday: bool,
+    /// 國定假日的名稱（中秋節、春節……），補假不算。
+    festival: Option<String>,
+}
+
 struct App {
     hwnd: HWND,
     config: Config,
@@ -411,8 +419,8 @@ struct App {
     soak: Option<Soak>,
     chatter: Chatter,
     speech: Option<Speech>,
-    /// (日期, 那天要不要上班)：一天算一次，日曆不常駐記憶體。
-    workday: Option<(chrono::NaiveDate, bool)>,
+    /// 今天要不要上班、是什麼節日：一天算一次，日曆不常駐記憶體。
+    day_info: Option<DayInfo>,
     companions: CompanionFile,
     /// 今天剛好是第一天或紀念日，等牠有空（沒在講別的、沒有提醒卡）再講：(哪一天, 第幾天)。
     pending_milestone: Option<(chrono::NaiveDate, u32)>,
@@ -558,7 +566,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         soak: soak_secs.map(|s| Soak::new(s, 0.0)),
         chatter: Chatter::new(0.0, seed.rotate_left(17), runtime.chatter, local_now()),
         speech: None,
-        workday: None,
+        day_info: None,
         companions: load_companions(),
         pending_milestone: runtime.milestone.filter(|(day, _)| *day == today),
         rest_at: runtime.rest_at,
@@ -1213,7 +1221,7 @@ impl App {
                 Event::TaskbarCreated => self.tray.add(),
                 Event::DisplayChanged => self.broadcast(&ModuleEvent::DisplayChanged),
                 Event::HolidaysUpdated => {
-                    self.workday = None;
+                    self.day_info = None;
                     self.broadcast(&ModuleEvent::HolidaysUpdated);
                 }
                 Event::UpdateReady => self.update_ready = true,
@@ -2717,7 +2725,8 @@ impl App {
             clock,
             idle_input_secs: idle_input_secs(),
             talk: self.config.talk,
-            workday: self.is_workday(clock.date()),
+            workday: self.day_info(clock.date()).workday,
+            festival: self.day_info(clock.date()).festival.clone(),
             can_speak: !self.hidden
                 && self.cards.is_empty()
                 && self.transition.is_none()
@@ -2729,19 +2738,20 @@ impl App {
     }
 
     /// 看辦公日曆（含使用者在提醒頁手動設的「這天放假／上班」）；同一天只算一次。
-    fn is_workday(&mut self, date: chrono::NaiveDate) -> bool {
-        if let Some((d, w)) = self.workday
-            && d == date
-        {
-            return w;
+    fn day_info(&mut self, date: chrono::NaiveDate) -> &DayInfo {
+        if self.day_info.as_ref().is_none_or(|i| i.date != date) {
+            let overrides = petkit::reminders::ReminderFile::load(&paths::reminders_file())
+                .map(|f| f.day_overrides)
+                .unwrap_or_default();
+            let (calendar, _) =
+                petkit::holidays::load_calendar(&paths::holiday_cache_dir(), overrides);
+            self.day_info = Some(DayInfo {
+                date,
+                workday: calendar.is_workday(date),
+                festival: calendar.festival(date).map(str::to_owned),
+            });
         }
-        let overrides = petkit::reminders::ReminderFile::load(&paths::reminders_file())
-            .map(|f| f.day_overrides)
-            .unwrap_or_default();
-        let (calendar, _) = petkit::holidays::load_calendar(&paths::holiday_cache_dir(), overrides);
-        let w = calendar.is_workday(date);
-        self.workday = Some((date, w));
-        w
+        self.day_info.as_ref().expect("filled above")
     }
 
     /// 今天有見到（使用者在電腦前、牠在桌面上）就把今天算進陪伴天數；第一天與紀念日等牠有空時講一句。
