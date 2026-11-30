@@ -20,6 +20,9 @@ pub struct Manifest {
     /// 嘴巴在站姿圖（裁掉透明邊之後）的哪裡：`[x, y]`，從左、從上算的比例（0～1），照圖面向右的樣子量。
     /// 吃點心時點心叼在這裡；沒寫的話點心留在地上吃。
     pub mouth: Option<[f32; 2]>,
+    /// 這隻自己的閒聊台詞，跟共用的閒聊混在一起講。
+    #[serde(default)]
+    pub chat: Vec<String>,
     #[serde(default)]
     pub states: BTreeMap<String, StateSpec>,
 }

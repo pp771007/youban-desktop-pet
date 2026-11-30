@@ -7,7 +7,7 @@
 //!
 //! 一律有冷卻時間、最近講過的不重複；使用者不在電腦前時不對著空房間講話。
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike, Weekday};
 use petkit::config::Talk;
@@ -39,7 +39,6 @@ const THROW_SPEED_DIP: f32 = 1200.0;
 const BREAK_SECS: f32 = 5.0 * 60.0;
 /// 「一天」從清晨四點算起：半夜一點還沒睡算前一天的深夜，不會再打一次招呼。
 const DAY_STARTS_HOUR: i64 = 4;
-const RECENT_MAX: usize = 8;
 /// 泡泡顯示多久：基本時間＋每個字，再設上限。
 const SHOW_BASE_SECS: f32 = 2.2;
 const SHOW_PER_CHAR_SECS: f32 = 0.12;
@@ -72,7 +71,7 @@ const NOON: &[&str] = &[
     "午安～",
     "午安～記得吃飯喔",
     "中午好！休息一下吧",
-    "午安！上午辛苦囉～",
+    "午安！上午過得好嗎？",
 ];
 const AFTERNOON: &[&str] = &[
     "下午好！",
@@ -83,7 +82,7 @@ const AFTERNOON: &[&str] = &[
 ];
 const EVENING: &[&str] = &[
     "晚上好～今天過得怎麼樣？",
-    "晚上好！今天辛苦了",
+    "晚上好！我好想你喔～",
     "晚上好～吃晚餐了嗎？",
     "晚上了，放鬆一下吧～",
     "晚上好！我等你好久了耶",
@@ -283,11 +282,10 @@ const REST: &[&str] = &[
     "坐好久囉，起來動一動嘛",
     "休息一下，我在這裡等你回來喔～",
 ];
+/// 什麼時候都能講的閒聊；只適合某個時段、上班日或放假的放在下面幾組（`idle_lines` 混在一起）。
 const IDLE_CHAT: &[&str] = &[
-    "今天也辛苦了",
     "要記得喝水喔",
     "我在這裡陪你",
-    "好想曬太陽",
     "嗯～有點無聊",
     "你在忙什麼呀？",
     "放輕鬆，慢慢來",
@@ -303,9 +301,7 @@ const IDLE_CHAT: &[&str] = &[
     "今天有什麼開心的事嗎？",
     "外面天氣好嗎？",
     "我會乖乖待著不吵你",
-    "偷偷看你工作～",
     "要不要一起發呆？",
-    "你今天看起來好認真耶",
     "加油加油～我幫你打氣",
     "如果有點心就好了…",
     "好想出去玩喔",
@@ -313,19 +309,61 @@ const IDLE_CHAT: &[&str] = &[
     "你有好好吃飯嗎？",
     "肩膀酸不酸呀？",
     "記得眨眨眼睛喔",
-    "今天也是好日子～",
     "我在練習發呆，很厲害吧",
     "嘿，看這邊～",
     "我會一直在這裡的",
     "慢慢做也沒關係喔",
-    "做得很好了，別太累",
     "噓…我在偷懶",
-    "我有點想睡午覺…",
     "我很喜歡待在這裡耶",
     "伸個懶腰～嗯～",
     "等你忙完陪我玩好不好？",
     "手會不會冷呀？",
     "看螢幕好久了，眨眨眼吧",
+];
+/// 白天（早上到下午）才講。
+const DAYTIME_CHAT: &[&str] = &[
+    "好想曬太陽",
+    "我有點想睡午覺…",
+    "今天也是好日子～",
+    "今天已經過一半了耶",
+    "下午茶時間快到了嗎？",
+];
+/// 晚上（`PartOfDay::Evening`）才講。
+const EVENING_CHAT: &[&str] = &[
+    "晚餐吃了嗎？",
+    "晚上要好好放鬆喔",
+    "今天過得好快喔",
+    "晚上是我最有精神的時候～",
+    "等一下要看什麼節目嗎？",
+];
+/// 深夜（`PartOfDay::Late`）才講。
+const LATE_CHAT: &[&str] = &[
+    "夜深了，好安靜喔",
+    "月亮出來了嗎？",
+    "我有點睏了…",
+    "熬夜的話明天會很累喔",
+    "大家都睡了，只剩我們耶",
+    "宵夜不要吃太多喔～",
+    "螢幕好亮，眼睛還好嗎？",
+    "再陪你一下下就去睡吧",
+];
+/// 上班日才講（看辦公日曆）。
+const WORKDAY_CHAT: &[&str] = &[
+    "今天也辛苦了",
+    "偷偷看你工作～",
+    "你今天看起來好認真耶",
+    "做得很好了，別太累",
+    "工作順利嗎？",
+    "忙完這個就休息一下吧",
+];
+/// 放假才講。
+const DAY_OFF_CHAT: &[&str] = &[
+    "放假就是要耍廢～",
+    "今天不用上班，好好玩喔",
+    "假日想去哪裡玩？",
+    "放假也陪我一下嘛～",
+    "難得放假，好好放鬆吧～",
+    "放假的時候時間過好快喔",
 ];
 /// 取了名字才會講、用名字自稱的閒聊；`{name}` 換成名字。
 const NAMED_IDLE_CHAT: &[&str] = &[
@@ -339,8 +377,19 @@ const NAMED_IDLE_CHAT: &[&str] = &[
     "{name}會幫你加油的！",
     "{name}今天也很乖喔",
     "{name}在這裡守護你～",
-    "{name}想睡午覺了…",
+    "{name}有點想睡覺了…",
     "{name}在發呆中～",
+];
+/// 設了怎麼叫使用者才會講、叫使用者名字的閒聊；`{user}` 換成那個稱呼。
+const USER_IDLE_CHAT: &[&str] = &[
+    "{user}，你在忙什麼呀？",
+    "{user}～看這邊！",
+    "{user}，記得休息喔",
+    "最喜歡{user}了～",
+    "{user}，陪我玩一下嘛～",
+    "有{user}在真好～",
+    "{user}，喝口水吧～",
+    "{user}今天也要開心喔～",
 ];
 /// 閒聊時混進去的季節話（月份照臺灣的天氣分）。
 const SPRING_CHAT: &[&str] = &[
@@ -354,12 +403,12 @@ const SUMMER_CHAT: &[&str] = &[
     "好熱喔～我快融化了",
     "夏天要多喝水喔",
     "好想吃冰喔～",
-    "外面太陽好大，出門記得防曬",
+    "夏天出門記得防曬喔",
     "熱到不想動了…",
 ];
 const AUTUMN_CHAT: &[&str] = &[
     "秋天了，風涼涼的～",
-    "秋天好適合睡午覺喔",
+    "秋天好適合睡覺喔～",
     "早晚變涼了，多穿一件喔",
     "秋高氣爽～心情好好",
 ];
@@ -457,8 +506,10 @@ const DATED_FESTIVALS: &[(u32, u32, &[&str])] = &[
 /// 母親節：五月第二個星期日。
 const MOTHERS_DAY: &[&str] = &["母親節快樂！記得跟媽媽說聲謝謝喔～", "今天是母親節耶～"];
 const NAME_SLOT: &str = "{name}";
-/// 閒聊時改用名字自稱的機率：偶爾才講才可愛，太常會膩。
+const USER_SLOT: &str = "{user}";
+/// 閒聊時改用名字自稱、叫使用者名字的機率：偶爾才講才可愛，太常會膩。
 const NAMED_CHAT_CHANCE: f32 = 0.25;
+const USER_CHAT_CHANCE: f32 = 0.2;
 
 /// 剛被取好名字時說的話。
 pub fn named_line(name: &str) -> String {
@@ -630,7 +681,11 @@ pub struct Chatter {
     last_said: f64,
     last_react: f64,
     next_idle: Option<f64>,
-    recent: VecDeque<&'static str>,
+    /// 講過的句子：同一組要大部分講過才重複（`say`）。不存檔：重開（通常是隔天開機）重新洗牌就好。
+    heard: HashSet<String>,
+    last_line: Option<String>,
+    /// 這隻桌寵自己的閒聊（`pet.json` 的 `chat`）。
+    pet_chat: Vec<String>,
     greeted_on: Option<NaiveDate>,
     moments_day: Option<NaiveDate>,
     moments_done: Vec<Moment>,
@@ -669,7 +724,9 @@ impl Chatter {
             last_said: f64::NEG_INFINITY,
             last_react: f64::NEG_INFINITY,
             next_idle: None,
-            recent: VecDeque::new(),
+            heard: HashSet::new(),
+            last_line: None,
+            pet_chat: Vec::new(),
             greeted_on: saved.greeted_on,
             moments_day: saved.moments_day,
             moments_done: saved.moments_done,
@@ -795,6 +852,15 @@ impl Chatter {
             None => self.next_idle = Some(now + self.rand_range(range) as f64),
             Some(at) if now >= at => {
                 self.next_idle = Some(now + self.rand_range(range) as f64);
+                if let Some(user) = ctx.user_name.as_deref()
+                    && self.rand01() < USER_CHAT_CHANCE
+                {
+                    let say = self.say(USER_IDLE_CHAT, None, now);
+                    return Some(Say {
+                        text: say.text.replace(USER_SLOT, user),
+                        ..say
+                    });
+                }
                 if let Some(name) = ctx.name.as_deref()
                     && self.rand01() < NAMED_CHAT_CHANCE
                 {
@@ -804,11 +870,9 @@ impl Chatter {
                         ..say
                     });
                 }
-                let pool: Vec<&'static str> = IDLE_CHAT
-                    .iter()
-                    .chain(season_lines(ctx.clock))
-                    .copied()
-                    .collect();
+                let pet_chat = self.pet_chat.clone();
+                let mut pool = idle_lines(ctx.clock, ctx.workday);
+                pool.extend(pet_chat.iter().map(String::as_str));
                 return Some(self.say(&pool, None, now));
             }
             Some(_) => {}
@@ -819,7 +883,7 @@ impl Chatter {
     /// 回應使用者的動作；`always` = 一定回（抗議、頭暈），否則看機率。
     fn react(
         &mut self,
-        lines: &[&'static str],
+        lines: &[&str],
         emote: Option<Emote>,
         ctx: &Ctx,
         always: bool,
@@ -863,22 +927,35 @@ impl Chatter {
         self.last_rest = now - every_secs + f64::from(minutes) * 60.0;
     }
 
-    fn say(&mut self, lines: &[&'static str], emote: Option<Emote>, now: f64) -> Say {
-        let fresh: Vec<&'static str> = lines
-            .iter()
-            .copied()
-            .filter(|l| !self.recent.contains(l))
-            .collect();
-        let pool = if fresh.is_empty() {
-            lines.to_vec()
-        } else {
-            fresh
+    /// 換桌寵時換上那隻自己的閒聊。
+    pub fn set_pet_chat(&mut self, chat: Vec<String>) {
+        self.pet_chat = chat;
+    }
+
+    /// 從這一組裡挑還沒講過的；整組都講過了就重新洗牌（剛講完的那句除外，不會連著講兩次）。
+    fn say(&mut self, lines: &[&str], emote: Option<Emote>, now: f64) -> Say {
+        let unheard = |heard: &HashSet<String>| -> Vec<&str> {
+            lines
+                .iter()
+                .copied()
+                .filter(|l| !heard.contains(*l))
+                .collect()
         };
-        let line = pool[(self.rand01() * pool.len() as f32) as usize % pool.len()];
-        if self.recent.len() >= RECENT_MAX {
-            self.recent.pop_front();
+        let mut pool = unheard(&self.heard);
+        if pool.is_empty() {
+            for l in lines {
+                if self.last_line.as_deref() != Some(*l) {
+                    self.heard.remove(*l);
+                }
+            }
+            pool = unheard(&self.heard);
+            if pool.is_empty() {
+                pool = lines.to_vec();
+            }
         }
-        self.recent.push_back(line);
+        let line = pool[(self.rand01() * pool.len() as f32) as usize % pool.len()];
+        self.heard.insert(line.to_owned());
+        self.last_line = Some(line.to_owned());
         self.last_said = now;
         let chars = line.chars().count() as f32;
         Say {
@@ -961,6 +1038,17 @@ fn season_lines(clock: NaiveDateTime) -> &'static [&'static str] {
         10..=11 => AUTUMN_CHAT,
         _ => WINTER_CHAT,
     }
+}
+
+/// 這個時候可以講的閒聊：共用的＋季節＋時段＋上班日或放假。
+fn idle_lines(clock: NaiveDateTime, workday: bool) -> Vec<&'static str> {
+    let part = match part_of_day(clock) {
+        PartOfDay::Morning | PartOfDay::Noon | PartOfDay::Afternoon => DAYTIME_CHAT,
+        PartOfDay::Evening => EVENING_CHAT,
+        PartOfDay::Late => LATE_CHAT,
+    };
+    let day = if workday { WORKDAY_CHAT } else { DAY_OFF_CHAT };
+    [IDLE_CHAT, season_lines(clock), part, day].concat()
 }
 
 /// `official` = 辦公日曆上今天的國定假日名稱。
@@ -1303,7 +1391,7 @@ mod tests {
         assert!(
             unnamed
                 .iter()
-                .all(|s| IDLE_CHAT.contains(&s.as_str()) || AUTUMN_CHAT.contains(&s.as_str())),
+                .all(|s| idle_lines(at(2026, 11, 23, 20, 0), true).contains(&s.as_str())),
             "{unnamed:?}"
         );
         assert_eq!(
@@ -1416,14 +1504,51 @@ mod tests {
     }
 
     #[test]
-    fn idle_chat_does_not_repeat_recent_lines() {
+    fn says_every_line_of_a_set_before_repeating_any() {
         let mut c = Chatter::new(0.0, 7, ChatterSaved::default(), at(2026, 11, 23, 10, 0));
-        let lines: Vec<String> = (0..IDLE_CHAT.len())
-            .map(|i| c.say(IDLE_CHAT, None, i as f64).text)
-            .collect();
-        let mut unique = lines.clone();
+        let mut say = |i: usize| c.say(IDLE_CHAT, None, i as f64).text;
+        let first: Vec<String> = (0..IDLE_CHAT.len()).map(&mut say).collect();
+        let mut unique = first.clone();
         unique.sort();
         unique.dedup();
-        assert!(unique.len() >= RECENT_MAX.min(IDLE_CHAT.len()), "{lines:?}");
+        assert_eq!(unique.len(), IDLE_CHAT.len(), "{first:?}");
+        assert_ne!(
+            say(IDLE_CHAT.len()),
+            *first.last().unwrap(),
+            "reshuffling never repeats the line just said"
+        );
+    }
+
+    #[test]
+    fn idle_chat_fits_the_time_of_day_and_whether_it_is_a_day_off() {
+        // 2026-11-28 星期六，晚上十一點到凌晨兩點。
+        let (mut now, mut clock) = (0.0, at(2026, 11, 28, 23, 0));
+        let mut c = Chatter::new(now, 7, greeted(2026, 11, 28), clock);
+        let said = run(&mut c, &mut now, &mut clock, 3 * 3600, |x| {
+            x.talk = Talk::Often;
+            x.workday = false;
+        });
+        let any_of = |pool: &[&str]| said.iter().any(|s| pool.contains(&s.as_str()));
+        assert!(any_of(LATE_CHAT) && any_of(DAY_OFF_CHAT), "{said:?}");
+        assert!(!any_of(DAYTIME_CHAT) && !any_of(WORKDAY_CHAT), "{said:?}");
+    }
+
+    #[test]
+    fn idle_chat_mixes_in_the_pets_own_lines_and_the_users_name() {
+        let (mut now, mut clock) = (0.0, at(2026, 11, 23, 19, 0));
+        let mut c = Chatter::new(now, 7, greeted(2026, 11, 23), clock);
+        // 跟 `pets/` 裡的一樣十句。
+        let pet_chat: Vec<String> = (1..=10).map(|i| format!("喵～{i}")).collect();
+        c.set_pet_chat(pet_chat.clone());
+        let said = run(&mut c, &mut now, &mut clock, 3 * 3600 + 30 * 60, |x| {
+            x.talk = Talk::Often;
+            x.user_name = Some("小明".into());
+        });
+        assert!(said.iter().any(|s| pet_chat.contains(s)), "{said:?}");
+        assert!(
+            said.iter()
+                .any(|s| s.contains("小明") && !s.contains(USER_SLOT)),
+            "{said:?}"
+        );
     }
 }

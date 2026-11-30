@@ -512,6 +512,8 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
     let palette = theme::with_accent(theme::current(config.color_scheme), pack.accent.as_deref());
     let started = Instant::now();
     let seed = u64::from(unsafe { GetTickCount() }) ^ std::process::id() as u64;
+    let mut chatter = Chatter::new(0.0, seed.rotate_left(17), runtime.chatter, local_now());
+    chatter.set_pet_chat(pack.chat.clone());
     let mut app = App {
         hwnd,
         config_stamp: stamp(&paths::config_file()),
@@ -564,7 +566,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         // `rand01`（取高位元）會一直挑到第一種點心／球。
         rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
         soak: soak_secs.map(|s| Soak::new(s, 0.0)),
-        chatter: Chatter::new(0.0, seed.rotate_left(17), runtime.chatter, local_now()),
+        chatter,
         speech: None,
         day_info: None,
         companions: load_companions(),
@@ -3000,6 +3002,7 @@ impl App {
         };
         self.sprites = sprites;
         self.tray.set_icon(pet_icon(&self.wic, &pack, dpi)?);
+        self.chatter.set_pet_chat(pack.chat.clone());
         self.pack = pack;
         self.refresh_palette();
         self.anim.state = "";

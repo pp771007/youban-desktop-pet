@@ -86,6 +86,8 @@ pub struct PetPack {
     pub states: BTreeMap<String, StateAnim>,
     /// `pet.json` 的 `mouth`（夾在 0～1 之間）。
     pub mouth: Option<(f32, f32)>,
+    /// `pet.json` 的 `chat`（空白的句子拿掉）。
+    pub chat: Vec<String>,
 }
 
 /// `resolve` 的結果：要播哪個狀態的圖。
@@ -190,6 +192,12 @@ pub fn load(dir: &Path) -> Result<PetPack, PackError> {
         mouth: manifest
             .mouth
             .map(|[x, y]| (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))),
+        chat: manifest
+            .chat
+            .into_iter()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect(),
     })
 }
 
@@ -307,6 +315,7 @@ mod tests {
                 "{} 沒有 {THUMB_FILE}",
                 dir.display()
             );
+            assert!(!pack.chat.is_empty(), "{} 沒有自己的閒聊", dir.display());
             count += 1;
         }
         assert!(count >= 1);
