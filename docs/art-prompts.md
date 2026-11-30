@@ -120,6 +120,71 @@ Youban.exe --slice <多格圖.png> capybara walk_01 walk_02 walk_03 walk_04
 其他條件（角色、大小、位置、透明背景）完全照共用規範。
 ```
 
+### 牠自己的生活：吃便當、追蝴蝶／蜻蜓／蜜蜂
+
+使用者不用理牠、牠自己會做的事。出兩張圖：
+
+- **水豚動作**：8 個姿勢一張圖。便當**畫在角色身上**（捧在胸前、跟身體連在一起），切圖工具才會把牠們當成同一隻。
+- **蝴蝶、蜻蜓、蜜蜂**：另一張圖，**不畫進角色**。牠們要在空中亂飛，由程式移動；追的那幾格只畫水豚抬頭、撲上去。
+
+切圖名稱：`bento_01`～`bento_04`（打開、低頭吃、抬頭嚼、吃飽）、`chase_01`～`chase_04`（抬頭看、蹲低、撲上去、撲空）；
+蟲（左上 → 右上 → 左下 → 右下）：`butterfly_01` `dragonfly_01` `bee_01` `butterfly_02` `dragonfly_02` `bee_02`，每種兩格輪流播就是拍翅膀。
+吃的時候 2、3 兩格輪流播。
+
+附上 `art/capybara/reference.png`，貼這段：
+
+```
+Please draw one image for my desktop-pet app: a sprite sheet of my capybara character.
+
+The attached image is the character reference — draw this exact character.
+
+The reference shows the character: a chubby chibi capybara, warm tan fur, thick dark-brown outline, soft two-tone cel shading with a few fur-texture strokes, dark-brown rounded snout patch, black bean eyes with a tiny white highlight, small round ears with pink inner, soft pink blush on cheeks, dark-brown paws, tiny tail nub, and a mandarin orange with two green leaves sitting on top of the head. Left figure = front view, right figure = side view facing right. Match this character exactly: same proportions, palette, line weight, shading style, and orange.
+
+=== THE IMAGE TO GENERATE ===
+
+Wide (landscape) image.
+
+Transparent background. No white background, no painted checkerboard, no floor, no ground shadow, no glow or halo around the character.
+
+Layout: a grid of 4 columns x 2 rows = 8 poses, read left-to-right, top-to-bottom. Each pose sits in its own cell with a wide empty gap around it (no pose touches another). All 8 poses are the SAME character at the SAME scale. No text, numbers, labels, grid lines, borders, motion lines, sweat drops, stars, hearts, sparkles floating in the air, insects, hands, or any other object or effect - ONLY the capybara, its orange, and (in row 1) its lunch box. (Symbols and insects are drawn by the app separately.)
+
+The lunch box (row 1 only): a small rectangular Japanese-style bento box, red lacquer outside with a thin dark-brown outline like the character, filled with white rice, one yellow rolled omelet slice, one small broccoli floret and one little red sausage — simple, chunky shapes that still read at 128 pixels. No lid, no chopsticks. The box ALWAYS touches the capybara's body or paws (no gap between them), and it is the same size and the same design in all four row-1 poses.
+
+Front view = facing the viewer like the left figure in the reference. Side view = strict profile facing RIGHT like the right figure.
+
+----- ROW 1: eating its own lunch (front view, sitting) -----
+1. Lunch - open: sitting on its bottom, holding the open lunch box with both front paws in front of its chest, looking down at the food with sparkling eyes and a small excited smile.
+2. Lunch - bite: same sitting pose and same box position, head bent down so the mouth touches the rice, eyes closed happily.
+3. Lunch - chew: same sitting pose and same box position, head back up, cheeks puffed as if chewing, eyes closed in bliss. Everything except the head and cheeks is exactly the same as pose 2 so the two frames can alternate smoothly.
+4. Lunch - full: sitting, the now-empty box resting on its lap against the belly, one front paw patting its round belly, eyes closed, content smile.
+
+----- ROW 2: chasing a butterfly (do NOT draw the butterfly) -----
+5. Chase - spotted (side view facing RIGHT): standing on all four legs, head tilted up and forward, looking at something flying above, eyes wide and curious, ears perked up.
+6. Chase - ready (side view facing RIGHT): crouched low, front legs bent, rump slightly raised, eyes locked on a point above and ahead, about to pounce.
+7. Chase - pounce (side view facing RIGHT): leaping up and forward, body diagonal, front paws stretched up high reaching for something, hind legs stretched back, mouth open happily, the orange lifted a little above the head (a small gap between orange and head). Nothing touches the ground.
+8. Chase - missed (front view, sitting): sitting on its bottom, head tilted, looking up, one front paw raised toward the sky, small round open mouth, puzzled but still happy.
+```
+
+蝴蝶、蜻蜓、蜜蜂（附上同一張設定稿，讓畫風一致）：
+
+```
+Using the same art style as the attached character (thick dark-brown outline, flat two-tone cel shading, no glow), draw six small insect sprites for a desktop-pet app, arranged in a grid of 3 columns x 2 rows, each centered in its own cell with a wide empty gap around it. Each column is one insect; the top and bottom cells are the two frames of its wing beat.
+
+Top row:
+1. Butterfly - wings open: seen from slightly above, both wings spread wide; soft pale-yellow wings with orange edges and two small dark-brown spots, small dark-brown body and two curled antennae.
+2. Dragonfly - wings up: side view facing RIGHT, slender teal-blue body, big round eyes, two pairs of clear pale-blue wings with a dark-brown outline, wings raised.
+3. Bee - wings up: side view facing RIGHT, round fluffy body with yellow and dark-brown stripes, tiny stinger, big friendly eyes, two small rounded pale-blue wings raised.
+
+Bottom row:
+4. Butterfly - wings closed: the same butterfly in side view facing RIGHT, wings pressed together pointing straight up above the body.
+5. Dragonfly - wings down: identical to 2 except the wings are lowered.
+6. Bee - wings down: identical to 3 except the wings are lowered.
+
+The two frames of each insect are the same size and the same position in their cells, so they can alternate smoothly. Each insect fills most of its cell. Keep shapes simple and chunky so they still read when shown about 32 pixels wide.
+No character, no text, no labels, no frames or circles behind them, no motion lines.
+Transparent background PNG with a real alpha channel; if you can't do that, use a solid magenta #FF00FF background instead.
+```
+
 ### 拿到圖之後（進桌寵包之前）
 
 AI 每一批的顏色都不一樣，畫得越小、描邊相對越粗，所以新圖要先調過才放得進同一隻桌寵。
