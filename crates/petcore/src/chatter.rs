@@ -422,6 +422,40 @@ const FESTIVALS: &[(&str, &[&str])] = &[
         &["國慶日快樂！今天放假耶～", "國慶日～晚上有煙火嗎？"],
     ),
 ];
+/// 不放假、辦公日曆裡沒有的節日：(月, 日, 台詞)。跟國定假日撞在同一天時以國定假日為準
+/// （12/25 的行憲紀念日不在 `FESTIVALS`，照樣講聖誕節）。
+const DATED_FESTIVALS: &[(u32, u32, &[&str])] = &[
+    (
+        2,
+        14,
+        &[
+            "情人節快樂～我最喜歡你了！",
+            "今天是情人節耶，有收到巧克力嗎？",
+        ],
+    ),
+    (
+        8,
+        8,
+        &["父親節快樂！記得跟爸爸說聲謝謝喔～", "今天是父親節耶～"],
+    ),
+    (
+        10,
+        31,
+        &[
+            "萬聖節快樂！不給糖就搗蛋喔～",
+            "今天是萬聖節，我要扮成什麼好呢？",
+        ],
+    ),
+    (12, 24, &["平安夜快樂～", "今天是平安夜耶，有交換禮物嗎？"]),
+    (12, 25, &["聖誕節快樂！", "聖誕快樂～聖誕老公公有來嗎？"]),
+    (
+        12,
+        31,
+        &["今天是跨年夜耶！", "今年最後一天了，謝謝你一直陪我～"],
+    ),
+];
+/// 母親節：五月第二個星期日。
+const MOTHERS_DAY: &[&str] = &["母親節快樂！記得跟媽媽說聲謝謝喔～", "今天是母親節耶～"];
 const NAME_SLOT: &str = "{name}";
 /// 閒聊時改用名字自稱的機率：偶爾才講才可愛，太常會膩。
 const NAMED_CHAT_CHANCE: f32 = 0.25;
@@ -738,7 +772,7 @@ impl Chatter {
             return None;
         }
         // 半夜零點到清晨還算前一天（`day_of`），這時講會在同一個節日講兩次。
-        if let Some(lines) = ctx.festival.as_deref().and_then(festival_lines)
+        if let Some(lines) = festival_lines(ctx.festival.as_deref(), ctx.clock.date())
             && i64::from(ctx.clock.hour()) >= DAY_STARTS_HOUR
             && !self.moments_done.contains(&Moment::Festival)
         {
@@ -929,11 +963,25 @@ fn season_lines(clock: NaiveDateTime) -> &'static [&'static str] {
     }
 }
 
-fn festival_lines(festival: &str) -> Option<&'static [&'static str]> {
-    FESTIVALS
-        .iter()
-        .find(|(key, _)| festival.contains(key))
-        .map(|(_, lines)| *lines)
+/// `official` = 辦公日曆上今天的國定假日名稱。
+fn festival_lines(official: Option<&str>, date: NaiveDate) -> Option<&'static [&'static str]> {
+    let official = official.and_then(|name| {
+        FESTIVALS
+            .iter()
+            .find(|(key, _)| name.contains(key))
+            .map(|(_, lines)| *lines)
+    });
+    let dated = || {
+        DATED_FESTIVALS
+            .iter()
+            .find(|(m, d, _)| (date.month(), date.day()) == (*m, *d))
+            .map(|(.., lines)| *lines)
+    };
+    let mothers_day = || {
+        (NaiveDate::from_weekday_of_month_opt(date.year(), 5, Weekday::Sun, 2) == Some(date))
+            .then_some(MOTHERS_DAY)
+    };
+    official.or_else(dated).or_else(mothers_day)
 }
 
 #[cfg(test)]
@@ -1322,6 +1370,27 @@ mod tests {
         for (said, pool) in pairs {
             assert!(pool.contains(&said.as_str()), "{said}");
         }
+    }
+
+    #[test]
+    fn festivals_off_the_office_calendar_go_by_date() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+        let christmas = DATED_FESTIVALS
+            .iter()
+            .find(|(m, day, _)| (*m, *day) == (12, 25))
+            .unwrap()
+            .2;
+        assert_eq!(
+            festival_lines(Some("行憲紀念日"), d(2026, 12, 25)),
+            Some(christmas),
+            "a holiday without its own lines still gets Christmas"
+        );
+        assert_eq!(
+            festival_lines(None, d(2027, 5, 9)),
+            Some(MOTHERS_DAY),
+            "second Sunday of May"
+        );
+        assert_eq!(festival_lines(None, d(2027, 5, 2)), None);
     }
 
     #[test]
