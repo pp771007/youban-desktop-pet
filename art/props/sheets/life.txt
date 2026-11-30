@@ -1,0 +1,19 @@
+Gemini（附上 art/capybara/reference.png 對齊畫風）
+
+Using the same art style as the attached character (thick dark-brown outline, flat two-tone cel shading, no glow), draw eight small prop sprites for a desktop-pet app, arranged in a grid of 4 columns x 2 rows, each centered in its own cell with a wide empty gap around it. Do NOT draw the character itself — only the props. Each column is one prop; the top and bottom cells are its two frames.
+
+Top row:
+1. Butterfly - wings open: seen from slightly above, both wings spread wide; soft pale-yellow wings with orange edges and two small dark-brown spots, small dark-brown body and two curled antennae.
+2. Dragonfly - wings up: side view facing RIGHT, slender teal-blue body, big round eyes, two pairs of clear pale-blue wings with a dark-brown outline, wings raised.
+3. Bee - wings up: side view facing RIGHT, round fluffy body with yellow and dark-brown stripes, tiny stinger, big friendly eyes, two small rounded pale-blue wings raised.
+4. Lunch box - full: a small rectangular Japanese-style bento box seen from the front and slightly above, red lacquer outside, no lid, filled with white rice, one yellow rolled omelet slice, one small broccoli floret and one little red sausage.
+
+Bottom row:
+5. Butterfly - wings closed: the same butterfly in side view facing RIGHT, wings pressed together pointing straight up above the body.
+6. Dragonfly - wings down: identical to 2 except the wings are lowered.
+7. Bee - wings down: identical to 3 except the wings are lowered.
+8. Lunch box - empty: the same box from the same angle, now empty except for a few grains of rice.
+
+The two frames of each prop are the same size and the same position in their cells, so they can alternate smoothly. Each prop fills most of its cell. Keep shapes simple and chunky so the insects still read when shown about 32 pixels wide and the lunch box about 48 pixels wide.
+No character, no text, no labels, no frames or circles behind them, no motion lines, no chopsticks.
+Background: one solid flat magenta color #FF00FF filling the whole image — no gradient, no texture, no shadow, no checkerboard. Do not use magenta or hot pink anywhere inside the props.
