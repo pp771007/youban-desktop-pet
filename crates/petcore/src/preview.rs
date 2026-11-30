@@ -12,6 +12,7 @@ use windows::core::{Error, Result};
 
 use crate::app::{anchor, window_size};
 use crate::behavior::{self, Demo, Env, Happening, Input, ItemView, Pet, Platform, Rect};
+use crate::critter::{Critter, CritterKind, CritterPainter, Sky};
 use crate::effects::Effects;
 use crate::glow::{GlowPainter, GlowStyle};
 use crate::paths;
@@ -126,6 +127,15 @@ const WALL_SCRIPT: &str = "20-wall";
 const EAT_SCRIPT: &str = "28-eat";
 /// 點心掉在右邊高高的視窗頂上：牠搆不到，冒問號放棄。
 const FOOD_OUT_OF_REACH_SCRIPT: &str = "29-food-out-of-reach";
+/// 牠自己的便當放在面前：坐著吃完，便當變空的。
+const BENTO_SCRIPT: &str = "30-bento";
+/// 小蟲飛來：追過去、撲、蟲閃開。
+const CRITTER_SCRIPTS: &[(&str, CritterKind)] = &[
+    ("31-butterfly", CritterKind::Butterfly),
+    ("32-dragonfly", CritterKind::Dragonfly),
+    ("33-bee", CritterKind::Bee),
+];
+const CRITTER_SCRIPT_SECS: f32 = 14.0;
 /// 點心從桌寵右邊幾個身高、地面往上幾個身高的地方掉下來。
 const FOOD_DROP_SIDE_HEIGHTS: f32 = 1.4;
 const FOOD_DROP_HEIGHTS: f32 = 2.0;
@@ -362,7 +372,21 @@ fn scripts() -> Vec<Script> {
             setup: nothing,
             each: nothing_each,
         },
+        Script {
+            name: BENTO_SCRIPT,
+            secs: 9.0,
+            start_x: 0.35,
+            setup: nothing,
+            each: nothing_each,
+        },
     ];
+    out.extend(CRITTER_SCRIPTS.iter().map(|(name, _)| Script {
+        name,
+        secs: CRITTER_SCRIPT_SECS,
+        start_x: 0.3,
+        setup: nothing,
+        each: nothing_each,
+    }));
     out.extend(leaps);
     out
 }
@@ -450,6 +474,7 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
         wall_right: stage_w as f32,
         ceiling: 0.0,
         item: None,
+        critter: None,
         focus_progress: None,
     };
     let frame_dt = 1.0 / FPS;
@@ -518,6 +543,29 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
                 None,
             ));
         }
+        if script.name == BENTO_SCRIPT {
+            food = Some((
+                Toy::new(
+                    ToyKind::Bento { eaten: false },
+                    pet.x + h * toy::BENTO_AHEAD_HEIGHTS,
+                    env.ground_y,
+                    0.0,
+                    0.0,
+                    h * toy::BENTO_SIZE_PER_HEIGHT,
+                ),
+                None,
+            ));
+        }
+        let sky = Sky {
+            left: 0.0,
+            right: stage_w as f32,
+            top: 0.0,
+        };
+        let mut critter = CRITTER_SCRIPTS
+            .iter()
+            .find(|(name, _)| *name == script.name)
+            .map(|&(_, kind)| Critter::arrive(kind, sky, (pet.x, pet.y), h, (0.5, 0.25)));
+        let mut critter_painter = CritterPainter::new(&gfx)?;
         let mut toy_painter = ToyPainter::new(&gfx)?;
         let mut effects = Effects::default();
         let mut now = 0.0f64;
@@ -536,11 +584,35 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
                     y: t.y,
                     food: true,
                     grounded: t.grounded(),
-                    wanted: true,
+                    wanted: t.kind.edible(),
+                    meal: t.kind.is_meal(),
                 });
+                env.critter = critter
+                    .as_ref()
+                    .filter(|c| c.visiting())
+                    .map(|c| (c.x, c.y));
                 pet.update(now, dt, &env);
-                if pet.drain_happenings().contains(&Happening::Ate) {
-                    food = None;
+                // 跟實機一樣（`App::frame` 處理 `Happening`）：便當吃完變空的，點心吃完就沒了；被撲的小蟲閃開。
+                for happening in pet.drain_happenings() {
+                    match happening {
+                        Happening::Ate => match food.as_mut() {
+                            Some((t, _)) if t.kind.is_meal() => {
+                                t.kind = ToyKind::Bento { eaten: true }
+                            }
+                            _ => food = None,
+                        },
+                        Happening::Pounced => {
+                            if let Some(c) = critter.as_mut() {
+                                c.startle(pet.x);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(c) = critter.as_mut()
+                    && c.update(dt, (pet.x, pet.y), h, sky)
+                {
+                    critter = None;
                 }
                 if let Some((t, None)) = food.as_mut() {
                     let world = toy::World {
@@ -577,7 +649,7 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
             }
             let procedural = !res.own || variant.procedural;
             // 跟實機一樣（`App::update_toy`）：吃的時候點心叼在嘴邊，吃到一半停了就照物理掉下去。
-            if let Some((t, from)) = food.as_mut() {
+            if let Some((t, from)) = food.as_mut().filter(|(t, _)| !t.kind.is_meal()) {
                 match pet.eating(now).zip(pack.mouth) {
                     Some((progress, mouth)) => {
                         let start = *from.get_or_insert((t.x, t.y, t.size));
@@ -589,7 +661,9 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
                     None => *from = None,
                 }
             }
-            let carried = food.as_ref().is_some_and(|(_, from)| from.is_some());
+            let carried = food
+                .as_ref()
+                .is_some_and(|(t, from)| from.is_some() || t.kind.is_meal());
             let scene = Scene {
                 frame: &variant.frames[anim_frame.min(variant.frames.len() - 1)],
                 pose,
@@ -622,7 +696,7 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
                 (pet.x - anchor.X).round() as i32,
                 (pet.y - anchor.Y).round() as i32,
             );
-            // 點心平常墊在桌寵下面，叼在嘴邊時蓋在上面（同實機的視窗順序）。
+            // 點心平常墊在桌寵下面，叼在嘴邊時、自己的便當蓋在上面（同實機的視窗順序）。
             let mut blit_food = |stage: &mut [u8]| -> Result<()> {
                 if let Some((t, _)) = &food {
                     toy_painter.draw(t)?;
@@ -657,6 +731,22 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
             );
             if carried {
                 blit_food(&mut stage)?;
+            }
+            // 小蟲飛在桌寵前面（同實機的視窗順序）。
+            if let Some(c) = &critter {
+                critter_painter.draw(c, h)?;
+                let (side, origin) = c.window(h);
+                blit(
+                    &mut stage,
+                    stage_w,
+                    stage_h,
+                    critter_painter.canvas.pixels(),
+                    side as usize,
+                    side as usize,
+                    origin.x,
+                    origin.y,
+                    1.0,
+                );
             }
             wic.save_png(
                 &dir.join(format!("{i:03}.png")),

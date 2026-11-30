@@ -14,6 +14,7 @@ use petkit::config::Talk;
 use serde::{Deserialize, Serialize};
 
 use crate::behavior::{ClickedDuring, Emote, Happening};
+use crate::critter::CritterKind;
 
 /// 開機後等幾秒再打招呼（桌寵先出現、站穩）。
 const GREET_DELAY_SECS: f64 = 3.0;
@@ -260,6 +261,29 @@ const GAVE_UP_BALL: &[&str] = &[
     "搆不到球球…幫我拿一下嘛",
     "那邊我過不去耶，球丟近一點啦～",
 ];
+/// 自己的便當（中午自己拿出來吃，不是使用者餵的）：拿出來、吃完。
+const BENTO_START: &[&str] = &[
+    "便當時間到囉～",
+    "開動囉～今天的便當有煎蛋耶！",
+    "我自己帶便當喔～",
+    "肚子餓了，來吃便當～",
+];
+const BENTO_EATEN: &[&str] = &[
+    "吃飽飽～",
+    "自己的便當最好吃了～",
+    "嗝～好飽喔",
+    "吃飽了，下午也有力氣囉！",
+];
+/// 小蟲飛來、撲牠、飛走。
+const BUTTERFLY_SEEN: &[&str] = &["有蝴蝶耶！", "蝴蝶等等我～", "好漂亮的蝴蝶喔～"];
+const DRAGONFLY_SEEN: &[&str] = &["是蜻蜓！", "蜻蜓飛好快喔～", "蜻蜓你停下來嘛～"];
+const BEE_SEEN: &[&str] = &[
+    "嗡嗡嗡～是小蜜蜂！",
+    "小蜜蜂你好～",
+    "蜜蜂蜜蜂，你要去採蜜嗎？",
+];
+const POUNCED: &[&str] = &["嘿！", "差一點點！", "抓到了…咦？"];
+const CRITTER_GONE: &[&str] = &["飛走了…", "下次一定抓到你！", "掰掰～下次再來玩喔"];
 const RIDING: &[&str] = &[
     "哇～坐車車！",
     "要載我去哪裡？",
@@ -783,6 +807,7 @@ impl Chatter {
             // 跟道謝一樣是回應使用者給的東西，一定講（頭上的 ❓ 由 behavior 冒）。
             Happening::GaveUp { food: true } => self.react(GAVE_UP_FOOD, None, ctx, true),
             Happening::GaveUp { food: false } => self.react(GAVE_UP_BALL, None, ctx, true),
+            Happening::Pounced => self.react(POUNCED, None, ctx, false),
             // 今天還沒打招呼的話，接下來的 `tick` 會打招呼，這裡不搶。
             Happening::Woke { slept_secs }
                 if slept_secs >= WELCOME_BACK_SECS
@@ -920,6 +945,46 @@ impl Chatter {
                 .text
                 .replace("{m}", &minutes.to_string()),
         )
+    }
+
+    /// 牠自己拿出便當來吃。
+    pub fn bento_start(&mut self, ctx: &Ctx) -> Option<Say> {
+        self.remark(BENTO_START, ctx)
+    }
+
+    /// 自己的便當吃完了（不是使用者餵的，不道謝）。
+    pub fn bento_eaten(&mut self, ctx: &Ctx) -> Option<Say> {
+        if ctx.talk == Talk::Never {
+            return None;
+        }
+        self.react(BENTO_EATEN, None, ctx, true)
+    }
+
+    /// 有小蟲飛來了。
+    pub fn critter_seen(&mut self, kind: CritterKind, ctx: &Ctx) -> Option<Say> {
+        let lines = match kind {
+            CritterKind::Butterfly => BUTTERFLY_SEEN,
+            CritterKind::Dragonfly => DRAGONFLY_SEEN,
+            CritterKind::Bee => BEE_SEEN,
+        };
+        self.remark(lines, ctx)
+    }
+
+    /// 小蟲飛走了。
+    pub fn critter_gone(&mut self, ctx: &Ctx) -> Option<Say> {
+        self.remark(CRITTER_GONE, ctx)
+    }
+
+    /// 牠自己身邊發生的事順口講一句（不是回應使用者）：跟閒聊一樣，人不在、睡著、不方便講就不講。
+    fn remark(&mut self, lines: &[&str], ctx: &Ctx) -> Option<Say> {
+        if ctx.talk == Talk::Never
+            || !ctx.can_speak
+            || ctx.asleep
+            || ctx.idle_input_secs >= PRESENT_SECS
+        {
+            return None;
+        }
+        Some(self.say(lines, None, ctx.now))
     }
 
     /// 休息提醒按了「稍後」：`minutes` 分鐘後再提醒一次。

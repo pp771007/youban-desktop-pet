@@ -47,6 +47,7 @@ use crate::bubble::{
 use crate::card_stack::{self, CardStack};
 use crate::chatter::{self, Chatter, ChatterSaved, Moment, Say};
 use crate::countdown::{self, Countdown};
+use crate::critter::{Critter, CritterKind, CritterPainter, Sky};
 use crate::effects::Effects;
 use crate::focus_module::{self, FocusModule};
 use crate::glow::{GlowPainter, GlowStyle};
@@ -152,6 +153,12 @@ const TOY_LINGER_SECS: f64 = 4.0;
 /// 點心／球這麼久沒人碰（牠搆不到、或沒興趣）就收掉，不會永遠躺在桌面上。
 const TOY_UNTOUCHED_MAX_SECS: f64 = 60.0;
 const TOY_FADE_SECS: f64 = 0.6;
+/// 牠自己的便當：每天這段時間裡拿出來吃一次（使用者定的時間）；條件都符合時每秒有多少機率拿出來。
+const BENTO_FROM: (u32, u32) = (11, 30);
+const BENTO_UNTIL: (u32, u32) = (11, 50);
+const BENTO_CHANCE_PER_SEC: f32 = 1.0 / 90.0;
+/// 小蟲多久飛來一隻（秒，隨機範圍，平均半小時）。
+const CRITTER_EVERY_SECS: (f32, f32) = (20.0 * 60.0, 40.0 * 60.0);
 /// 站著的視窗剛被拖動過：這段時間內用高更新率，跟得才順。
 const RIDE_SMOOTH_SECS: f64 = 0.5;
 /// 「今天有見到」：使用者這麼久以內碰過滑鼠鍵盤、桌寵在桌面上。
@@ -286,6 +293,10 @@ struct RuntimeState {
     rest_at: Option<chrono::NaiveDateTime>,
     /// 使用者從選單把桌寵藏起來了：自動更新重開之後也要維持，不然一更新就跑出來。
     pet_hidden: bool,
+    /// 哪一天吃過自己的便當了：同一天重開不再吃一次。
+    bento_on: Option<chrono::NaiveDate>,
+    /// 上一隻飛來的小蟲：重開之後下一隻也不跟牠一樣。
+    last_critter: Option<CritterKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -435,6 +446,15 @@ struct App {
     toy_painter: ToyPainter,
     /// 在點心／球上按下左鍵的位置（還沒放開）：拖超過門檻就抓起來。
     toy_press: Option<(f32, f32)>,
+    /// 今天吃過自己的便當了沒（見 `RuntimeState::bento_on`）。
+    bento_on: Option<chrono::NaiveDate>,
+    /// 飛來身邊的小蟲與牠的視窗（滑鼠點得穿）。
+    critter: Option<Critter>,
+    critter_hwnd: HWND,
+    critter_painter: CritterPainter,
+    /// 下一隻小蟲什麼時候來（這次執行的秒數）、上一隻是哪一種。
+    next_critter_at: f64,
+    last_critter: Option<CritterKind>,
     glow_hwnd: HWND,
     glow: GlowPainter,
     /// 專注時桌寵頭上的倒數。
@@ -478,7 +498,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
     let pack = load_pack_or_default(&pets_dir, &config.pet)?;
     log!("loaded pet '{}' ({} states)", pack.id, pack.states.len());
 
-    let (hwnd, card_hwnd, toy_hwnd, glow_hwnd, countdown_hwnd) = create_windows()?;
+    let (hwnd, card_hwnd, toy_hwnd, glow_hwnd, countdown_hwnd, critter_hwnd) = create_windows()?;
     let gfx = Gfx::new()?;
     let wic = Wic::new()?;
     let renderer = PetRenderer::new(&gfx)?;
@@ -577,6 +597,12 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         toy: None,
         toy_hwnd,
         toy_painter: ToyPainter::new(&gfx)?,
+        bento_on: runtime.bento_on,
+        critter: None,
+        critter_hwnd,
+        critter_painter: CritterPainter::new(&gfx)?,
+        next_critter_at: CRITTER_EVERY_SECS.0 as f64,
+        last_critter: runtime.last_critter,
         toy_press: None,
         glow_hwnd,
         glow: GlowPainter::new(&gfx)?,
@@ -697,6 +723,13 @@ fn area_rect(a: Area) -> Rect {
     }
 }
 
+/// 現在是吃便當的時間、而且今天還沒吃（`eaten_on` = 上次吃是哪一天）。
+fn bento_time(clock: chrono::NaiveDateTime, eaten_on: Option<chrono::NaiveDate>) -> bool {
+    use chrono::Timelike;
+    (BENTO_FROM..BENTO_UNTIL).contains(&(clock.hour(), clock.minute()))
+        && eaten_on != Some(clock.date())
+}
+
 fn px_height(config: &Config, dpi: u32) -> f32 {
     config.size_dip as f32 * dpi as f32 / BASE_DPI as f32
 }
@@ -811,7 +844,7 @@ fn create_layered(class: PCWSTR, title: PCWSTR, instance: HINSTANCE) -> Result<H
     }
 }
 
-fn create_windows() -> Result<(HWND, HWND, HWND, HWND, HWND)> {
+fn create_windows() -> Result<(HWND, HWND, HWND, HWND, HWND, HWND)> {
     let instance = register_class(pet_class(), Some(pet_proc), IDC_HAND)?;
     register_class(CARD_CLASS, Some(card_proc), IDC_ARROW)?;
     register_class(TOY_CLASS, Some(toy_proc), IDC_HAND)?;
@@ -845,12 +878,21 @@ fn create_windows() -> Result<(HWND, HWND, HWND, HWND, HWND)> {
             GetWindowLongW(countdown, GWL_EXSTYLE) | WS_EX_TRANSPARENT.0 as i32,
         );
     }
+    // 飛來的小蟲：只是看的，滑鼠點下去穿過它。
+    let critter = create_layered(GLOW_CLASS, w!("柚伴小蟲"), instance)?;
+    unsafe {
+        SetWindowLongW(
+            critter,
+            GWL_EXSTYLE,
+            GetWindowLongW(critter, GWL_EXSTYLE) | WS_EX_TRANSPARENT.0 as i32,
+        );
+    }
     // 設定程式（可能不是系統管理員權限）也要能送指令給以系統管理員權限執行的核心。
     unsafe {
         let _ = ChangeWindowMessageFilterEx(pet, WM_COPYDATA, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(pet, ipc::WM_COMMANDS_DONE, MSGFLT_ALLOW, None);
     }
-    Ok((pet, card, toy, glow, countdown))
+    Ok((pet, card, toy, glow, countdown, critter))
 }
 
 extern "system" fn glow_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -1486,6 +1528,16 @@ impl App {
             ipc::CMD_OPEN_SETTINGS => self.open_settings(v["page"].as_str()),
             ipc::CMD_DUMP_STATUS => self.dump_status(),
             ipc::CMD_TOY => self.spawn_toy(v["kind"].as_str() == Some("ball")),
+            ipc::CMD_CRITTER => {
+                let now = self.now();
+                self.remove_critter();
+                self.spawn_critter(now);
+            }
+            ipc::CMD_BENTO => {
+                let now = self.now();
+                self.remove_toy();
+                self.spawn_bento(now);
+            }
             ipc::CMD_PREVIEW_AREA => {
                 self.area_preview = None;
                 if let Ok(area) = serde_json::from_value::<Area>(v["area"].clone()) {
@@ -1612,6 +1664,7 @@ impl App {
             "speech": self.speech.as_ref().map(|s| s.text.clone()),
             "days": self.companions.days(&self.pack.id),
             "toy": self.toy.as_ref().map(|t| serde_json::json!({ "kind": format!("{:?}", t.toy.kind), "x": t.toy.x, "y": t.toy.y, "resting": t.toy.resting, "kicks": t.toy.kicks })),
+            "critter": self.critter.as_ref().map(|c| serde_json::json!({ "kind": c.kind, "x": c.x, "y": c.y, "visiting": c.visiting() })),
             "queued": self.cards.len(),
             "platforms": self.platforms.iter().map(|p| [p.left, p.right, p.y]).collect::<Vec<_>>(),
             "hidden": self.hidden,
@@ -1827,6 +1880,7 @@ impl App {
                 .as_ref()
                 .is_some_and(AreaPreview::blinking)
             || self.now() - self.last_ride_move < RIDE_SMOOTH_SECS
+            || self.critter.is_some()
             || self
                 .toy
                 .as_ref()
@@ -1869,6 +1923,7 @@ impl App {
                 if hide {
                     self.glow.hide(self.glow_hwnd);
                     self.bubble.hide();
+                    self.remove_critter();
                 } else {
                     // 重新出現時馬上放回最上層。
                     self.last_topmost = f64::NEG_INFINITY;
@@ -1888,17 +1943,22 @@ impl App {
         self.last_topmost = now;
         // 後設的在上面：選單開著的話要蓋過桌寵。
         let menu = self.menu.as_ref().map(PopupMenu::hwnds).unwrap_or_default();
-        // 叼在嘴邊吃的點心蓋在桌寵上面，平常墊在下面（桌寵走過去會擋住它）。
-        let carried = self.toy.as_ref().is_some_and(|t| t.carried_from.is_some());
-        let (below, above) = if carried {
+        // 叼在嘴邊吃的點心、牠自己的便當（坐在便當後面吃）蓋在桌寵上面，平常墊在下面（桌寵走過去會擋住它）。
+        let in_front = self
+            .toy
+            .as_ref()
+            .is_some_and(|t| t.carried_from.is_some() || t.toy.kind.is_meal());
+        let (below, above) = if in_front {
             (self.hwnd, self.toy_hwnd)
         } else {
             (self.toy_hwnd, self.hwnd)
         };
+        // 小蟲飛在桌寵前面。
         for hwnd in [
             self.glow_hwnd,
             below,
             above,
+            self.critter_hwnd,
             self.countdown.hwnd(),
             self.card_hwnd,
         ]
@@ -2010,8 +2070,15 @@ impl App {
                     y: t.toy.y,
                     food: t.toy.kind.is_food(),
                     grounded: t.toy.grounded(),
-                    wanted: t.toy.kind.is_food() || t.toy.kicks < BALL_MAX_KICKS,
+                    wanted: t.toy.kind.edible()
+                        || (!t.toy.kind.is_food() && t.toy.kicks < BALL_MAX_KICKS),
+                    meal: t.toy.kind.is_meal(),
                 }),
+            critter: self
+                .critter
+                .as_ref()
+                .filter(|c| c.visiting())
+                .map(|c| (c.x, c.y)),
             blocks: Vec::new(),
             invisible_floor: false,
             invisible_walls: (false, false),
@@ -2206,15 +2273,33 @@ impl App {
                     .toy
                     .as_mut()
                     .is_some_and(|t| std::mem::replace(&mut t.complained, true));
+            let own_meal = happening == Happening::Ate
+                && self.toy.as_ref().is_some_and(|t| t.toy.kind.is_meal());
             let ctx = self.talk_ctx(now);
-            if let Some(say) = (!repeated)
-                .then(|| self.chatter.on(happening, &ctx))
-                .flatten()
-            {
+            let said = if own_meal {
+                self.chatter.bento_eaten(&ctx)
+            } else {
+                (!repeated)
+                    .then(|| self.chatter.on(happening, &ctx))
+                    .flatten()
+            };
+            if let Some(say) = said {
                 self.say(say, now);
             }
             match happening {
+                // 自己的便當吃完換成空便當，擺一下再淡出（跟玩夠的球一樣）。
+                Happening::Ate if own_meal => {
+                    if let Some(slot) = self.toy.as_mut() {
+                        slot.toy.kind = ToyKind::Bento { eaten: true };
+                        slot.done_at = Some(now);
+                    }
+                }
                 Happening::Ate => self.remove_toy(),
+                Happening::Pounced => {
+                    if let Some(c) = self.critter.as_mut() {
+                        c.startle(self.pet.x);
+                    }
+                }
                 Happening::Kicked { dir } => {
                     let s = self.dpi_scale();
                     if let Some(slot) = self.toy.as_mut() {
@@ -2254,7 +2339,144 @@ impl App {
         self.renderer.draw(anchor, &scene)?;
         self.renderer.canvas.present(self.hwnd, origin, 1.0)?;
         self.update_toy(now, dt)?;
+        self.update_critter(now, dt)?;
         Ok(())
+    }
+
+    /// 牠所在螢幕的工作區域（小蟲飛的範圍）。
+    fn sky(&self) -> Sky {
+        let r = work_area(monitor_at(self.pet.x, self.pet.y));
+        Sky {
+            left: r.left as f32,
+            right: r.right as f32,
+            top: r.top as f32,
+        }
+    }
+
+    /// 小蟲飛一格、畫出來；飛出螢幕就收掉。
+    fn update_critter(&mut self, now: f64, dt: f32) -> Result<()> {
+        let (pet, h, sky) = (
+            (self.pet.x, self.pet.y),
+            self.sprites.base_height,
+            self.sky(),
+        );
+        let Some(c) = self.critter.as_mut() else {
+            return Ok(());
+        };
+        if c.update(dt, pet, h, sky) {
+            self.remove_critter();
+            let ctx = self.talk_ctx(now);
+            if let Some(say) = self.chatter.critter_gone(&ctx) {
+                self.say(say, now);
+            }
+            return Ok(());
+        }
+        let (_, origin) = c.window(h);
+        self.critter_painter.draw(c, h)?;
+        self.critter_painter
+            .present(self.critter_hwnd, origin, 1.0)?;
+        unsafe {
+            if !IsWindowVisible(self.critter_hwnd).as_bool() {
+                let _ = ShowWindow(self.critter_hwnd, SW_SHOWNOACTIVATE);
+                self.last_topmost = f64::NEG_INFINITY;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_critter(&mut self) {
+        if self.critter.take().is_some() {
+            unsafe {
+                let _ = ShowWindow(self.critter_hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    /// 小蟲飛來（下一隻跟上一隻不同種）。
+    fn spawn_critter(&mut self, now: f64) {
+        let kind = CritterKind::pick_other(self.last_critter, self.rand01());
+        let picks = (self.rand01(), self.rand01());
+        let sky = self.sky();
+        self.critter = Some(Critter::arrive(
+            kind,
+            sky,
+            (self.pet.x, self.pet.y),
+            self.sprites.base_height,
+            picks,
+        ));
+        self.last_critter = Some(kind);
+        self.save_state();
+        log!("critter: {kind:?}");
+        let ctx = self.talk_ctx(now);
+        if let Some(say) = self.chatter.critter_seen(kind, &ctx) {
+            self.say(say, now);
+        }
+    }
+
+    /// 牠自己的便當：放在牠前面（往螢幕中間那側）的地上，牠就會坐下來吃。
+    fn spawn_bento(&mut self, now: f64) {
+        let h = self.sprites.base_height;
+        let work = work_area(monitor_at(self.pet.x, self.pet.y));
+        let side = if self.pet.x > (work.left + work.right) as f32 / 2.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let size = h * toy::BENTO_SIZE_PER_HEIGHT;
+        let x = (self.pet.x + side * toy::BENTO_AHEAD_HEIGHTS * h)
+            .clamp(work.left as f32 + size, work.right as f32 - size);
+        let toy = Toy::new(
+            ToyKind::Bento { eaten: false },
+            x,
+            self.pet.y,
+            0.0,
+            0.0,
+            size,
+        );
+        self.toy = Some(ToySlot {
+            toy,
+            touched: now,
+            fading: None,
+            done_at: None,
+            complained: false,
+            carried_from: None,
+        });
+        self.bento_on = Some(local_now().date());
+        self.save_state();
+        log!("bento");
+        let ctx = self.talk_ctx(now);
+        if let Some(say) = self.chatter.bento_start(&ctx) {
+            self.say(say, now);
+        }
+    }
+
+    /// 牠現在有空做自己的事（便當、追小蟲）：在桌面上、醒著、使用者在電腦前、沒有卡片、沒在專注、沒在換桌寵。
+    fn free_for_own_things(&self) -> bool {
+        !self.hidden
+            && self.cards.is_empty()
+            && self.transition.is_none()
+            && !self.focusing()
+            && self.pet.state() != states::SLEEP
+            && idle_input_secs() < PRESENT_IDLE_SECS
+    }
+
+    /// 每秒一次：中午拿出便當、小蟲飛來。
+    fn own_things_tick(&mut self, now: f64) {
+        if bento_time(local_now(), self.bento_on)
+            && self.toy.is_none()
+            && self.free_for_own_things()
+            && self.rand01() < BENTO_CHANCE_PER_SEC
+        {
+            self.spawn_bento(now);
+        }
+        if now >= self.next_critter_at && self.critter.is_none() && self.free_for_own_things() {
+            // 「安靜」是待在原地：不追，也就不叫小蟲來（時間照樣往後排）。
+            if self.config.activity != Activity::Calm {
+                self.spawn_critter(now);
+            }
+            let (lo, hi) = CRITTER_EVERY_SECS;
+            self.next_critter_at = now + (lo + (hi - lo) * self.rand01()) as f64;
+        }
     }
 
     fn rand01(&mut self) -> f32 {
@@ -2357,7 +2579,10 @@ impl App {
                 slot.touched = now;
             }
         }
-        match eating.filter(|_| slot.toy.kind.is_food() && !slot.toy.is_held()) {
+        // 點心叼到嘴邊吃；便當放在地上吃。
+        match eating
+            .filter(|_| slot.toy.kind.is_food() && !slot.toy.kind.is_meal() && !slot.toy.is_held())
+        {
             Some((progress, (mx, my))) => {
                 if slot.carried_from.is_none() {
                     slot.carried_from = Some((slot.toy.x, slot.toy.y, slot.toy.size));
@@ -2450,6 +2675,7 @@ impl App {
         if let Some(say) = self.chatter.tick(&ctx) {
             self.say(say, now);
         }
+        self.own_things_tick(now);
         let session = self.modules.session(local_now());
         let who = match self.config.given_name(&self.pack.id) {
             Some(name) => format!("{name}（{}）", petkit::APP_NAME),
@@ -3121,6 +3347,8 @@ impl App {
             cards: self.saved_cards(),
             rest_at: self.rest_at,
             pet_hidden: self.user_hidden,
+            bento_on: self.bento_on,
+            last_critter: self.last_critter,
         };
         let result = serde_json::to_vec_pretty(&state)
             .map_err(std::io::Error::other)
@@ -3249,6 +3477,48 @@ mod tests {
         let back: RuntimeState =
             serde_json::from_str(&serde_json::to_string(&hidden).unwrap()).unwrap();
         assert!(back.pet_hidden);
+    }
+
+    #[test]
+    fn eats_its_own_lunch_once_a_day_in_the_window_even_across_a_restart() {
+        let at = |d: u32, h: u32, m: u32| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, d)
+                .unwrap()
+                .and_hms_opt(h, m, 0)
+                .unwrap()
+        };
+        assert!(!bento_time(at(1, 11, 29), None));
+        assert!(bento_time(at(1, 11, 30), None));
+        assert!(bento_time(at(1, 11, 49), None));
+        assert!(!bento_time(at(1, 11, 50), None));
+
+        let ate = RuntimeState {
+            bento_on: Some(at(1, 11, 35).date()),
+            ..RuntimeState::default()
+        };
+        let back: RuntimeState =
+            serde_json::from_str(&serde_json::to_string(&ate).unwrap()).unwrap();
+        assert!(
+            !bento_time(at(1, 11, 40), back.bento_on),
+            "same day after restart"
+        );
+        assert!(bento_time(at(2, 11, 40), back.bento_on), "next day");
+    }
+
+    #[test]
+    fn next_critter_differs_from_the_last_one_even_across_a_restart() {
+        let saw = RuntimeState {
+            last_critter: Some(CritterKind::Bee),
+            ..RuntimeState::default()
+        };
+        let back: RuntimeState =
+            serde_json::from_str(&serde_json::to_string(&saw).unwrap()).unwrap();
+        for i in 0..10 {
+            assert_ne!(
+                CritterKind::pick_other(back.last_critter, i as f32 / 10.0),
+                CritterKind::Bee
+            );
+        }
     }
 
     #[test]

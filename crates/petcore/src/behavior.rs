@@ -121,6 +121,12 @@ const FETCH_SAME_LEVEL_HEIGHTS: f32 = 0.6;
 /// 東西落在搆不到的地方：放棄後這段時間不再理它。
 const FETCH_IGNORE_SECS: f64 = 20.0;
 const EAT_SECS: f32 = 2.2;
+/// 自己的便當：一整份，吃久一點。
+const MEAL_EAT_SECS: f32 = 6.0;
+/// 追小蟲：一次最多追多久、撲完喘口氣多久、追不到放棄後多久不追（秒）。
+const CRITTER_CHASE_SECS: f32 = 8.0;
+const CRITTER_BREATH_SECS: f64 = 2.5;
+const CRITTER_GIVE_UP_SECS: f64 = 6.0;
 const EAT_BITES_PER_SEC: f32 = 3.0;
 /// 甩：這段時間內被甩這麼多次（放手時快過這個速度，DIP/秒），落地後頭暈。
 const DIZZY_THROW_SPEED_DIP: f32 = 1200.0;
@@ -230,6 +236,8 @@ pub struct ItemView {
     pub grounded: bool,
     /// 桌寵還想去拿（球玩夠了就是 `false`）。
     pub wanted: bool,
+    /// 一整份正餐（牠自己的便當）：吃得比點心久。
+    pub meal: bool,
 }
 
 /// 螢幕上的一個框（實體像素）。
@@ -313,6 +321,8 @@ pub struct Env {
     pub wall_right: f32,
     pub ceiling: f32,
     pub item: Option<ItemView>,
+    /// 飛來身邊的小蟲中心點（還在繞、還沒飛走的才給）。
+    pub critter: Option<(f32, f32)>,
     /// 專注中（不含休息）這一輪過了幾成（0～1）：前段陪著、中段想睡、後段睡著。
     pub focus_progress: Option<f32>,
 }
@@ -408,6 +418,8 @@ pub enum Happening {
     Kicked { dir: f32 },
     /// 點心／球搆不到，放棄了。
     GaveUp { food: bool },
+    /// 追到飛來的小蟲底下，撲上去（小蟲會閃開）。
+    Pounced,
 }
 
 /// 被點的時候牠在做什麼（講話系統挑不同的話）。
@@ -496,11 +508,12 @@ enum Mode {
     Roll {
         dir: f32,
     },
-    /// 追著滑鼠跑。
+    /// 追著滑鼠跑；`critter` = 追的是飛來的小蟲。
     Chase {
         until: f64,
+        critter: bool,
     },
-    /// 撲向滑鼠。
+    /// 撲向滑鼠或小蟲。
     Pounce {
         dir: f32,
     },
@@ -605,6 +618,10 @@ pub struct Pet {
     last_ride_notice: f64,
     /// 放棄搆不到的東西之後，這個時間以前不再理它。
     ignore_item_until: f64,
+    /// 這一份要吃多久（點心、便當不一樣）。
+    eat_secs: f32,
+    /// 撲完小蟲喘口氣、或追不到放棄之後，這個時間以前不追。
+    ignore_critter_until: f64,
     /// 最近幾次被用力甩出去的時間（算頭暈用，只留時間窗內的）。
     throws: Vec<f64>,
     /// 甩夠多次了，下一次落地就頭暈。
@@ -657,6 +674,8 @@ impl Pet {
             riding: None,
             last_ride_notice: f64::NEG_INFINITY,
             ignore_item_until: f64::NEG_INFINITY,
+            eat_secs: EAT_SECS,
+            ignore_critter_until: f64::NEG_INFINITY,
             throws: Vec::new(),
             dizzy_pending: false,
             bump: None,
@@ -941,6 +960,16 @@ impl Pet {
             self.set_mode(
                 Mode::Chase {
                     until: now + CHASE_SECS as f64,
+                    critter: false,
+                },
+                now,
+            );
+        } else if self.notices_critter(env, now) {
+            self.emote(Emote::Alert);
+            self.set_mode(
+                Mode::Chase {
+                    until: now + CRITTER_CHASE_SECS as f64,
+                    critter: true,
                 },
                 now,
             );
@@ -1225,14 +1254,17 @@ impl Pet {
                     self.finish_after(t, ROLL_SECS, now);
                 }
             }
-            Mode::Chase { until } => {
+            Mode::Chase { until, critter } => {
                 self.stand(env, now);
                 if !matches!(self.mode, Mode::Chase { .. }) {
                     return false;
                 }
-                let target = env
-                    .cursor
-                    .filter(|c| self.cursor_reachable(*c, env, f32::INFINITY));
+                let target = if critter {
+                    env.critter
+                } else {
+                    env.cursor
+                        .filter(|c| self.cursor_reachable(*c, env, f32::INFINITY))
+                };
                 match target {
                     Some((cx, _)) if now < until => {
                         let dx = cx - self.x;
@@ -1240,6 +1272,11 @@ impl Pet {
                         self.facing_left = dir < 0.0;
                         if dx.abs() <= POUNCE_RANGE_HEIGHTS * env.pet_height {
                             self.emote(Emote::Note);
+                            if critter {
+                                self.happen(Happening::Pounced);
+                                self.ignore_critter_until =
+                                    now + POUNCE_SECS as f64 + CRITTER_BREATH_SECS;
+                            }
                             self.set_mode(Mode::Pounce { dir }, now);
                         } else {
                             let speed = env.walk_speed_dip.unwrap_or(DEFAULT_WALK_SPEED_DIP)
@@ -1248,16 +1285,12 @@ impl Pet {
                             let (lo, hi) = walk_bounds(env);
                             let x = (self.x + dir * speed * dt).clamp(lo, hi);
                             if x == self.x || !self.slide_to(x, env) {
-                                // 滑鼠在走不到的地方（範圍外、隔著禁止範圍）：放棄。
-                                self.emote(Emote::Question);
-                                self.set_idle(now);
+                                // 滑鼠（小蟲）在走不到的地方（範圍外、隔著禁止範圍）：放棄。
+                                self.give_up_chase(critter, now);
                             }
                         }
                     }
-                    _ => {
-                        self.emote(Emote::Question);
-                        self.set_idle(now);
-                    }
+                    _ => self.give_up_chase(critter, now),
                 }
             }
             Mode::Pounce { dir } => {
@@ -1283,7 +1316,7 @@ impl Pet {
             }
             Mode::Eat => {
                 self.stand(env, now);
-                if matches!(self.mode, Mode::Eat) && t >= EAT_SECS {
+                if matches!(self.mode, Mode::Eat) && t >= self.eat_secs {
                     self.happen(Happening::Ate);
                     self.emote(Emote::Hearts);
                     self.set_mode(Mode::Happy, now);
@@ -2104,6 +2137,32 @@ impl Pet {
     }
 
     /// 有想要的東西、牠正閒著（不在睡覺、沒被拎著、沒在做別的事）就去拿。
+    fn give_up_chase(&mut self, critter: bool, now: f64) {
+        if critter {
+            self.ignore_critter_until = now + CRITTER_GIVE_UP_SECS;
+        }
+        self.emote(Emote::Question);
+        self.set_idle(now);
+    }
+
+    /// 有小蟲飛來、牠閒著：去追（「安靜」與專注時待在原地，不追）。
+    fn notices_critter(&self, env: &Env, now: f64) -> bool {
+        env.critter.is_some()
+            && env.activity != Activity::Calm
+            && now >= self.ignore_critter_until
+            && matches!(
+                self.mode,
+                Mode::Idle { .. }
+                    | Mode::Walk { .. }
+                    | Mode::Sit { .. }
+                    | Mode::Look
+                    | Mode::Stretch
+                    | Mode::Yawn
+                    | Mode::Hop
+                    | Mode::Talk { .. }
+            )
+    }
+
     fn notices_item(&self, env: &Env, now: f64) -> bool {
         env.item.is_some_and(|i| i.wanted)
             && now >= self.ignore_item_until
@@ -2136,6 +2195,7 @@ impl Pet {
         }
         if same_level && item.grounded && dx.abs() <= reach {
             if item.food {
+                self.eat_secs = if item.meal { MEAL_EAT_SECS } else { EAT_SECS };
                 self.set_mode(Mode::Eat, now);
             } else {
                 let dir = if dx.abs() > 1.0 {
@@ -2178,7 +2238,7 @@ impl Pet {
     /// 正在吃點心：吃到哪裡（0～1）。點心這段時間叼在嘴邊、一口一口變小。
     pub fn eating(&self, now: f64) -> Option<f32> {
         matches!(self.mode, Mode::Eat)
-            .then(|| ((now - self.mode_start) as f32 / EAT_SECS).clamp(0.0, 1.0))
+            .then(|| ((now - self.mode_start) as f32 / self.eat_secs).clamp(0.0, 1.0))
     }
 
     /// 滑鼠在牠搆得到的地方：在地面（或牠站的視窗頂）附近、不在頭頂老高的地方，水平距離在 `max_dx` 以內。
@@ -2448,6 +2508,7 @@ mod tests {
             wall_right: 1864.0,
             ceiling: 0.0,
             item: None,
+            critter: None,
             focus_progress: None,
         }
     }
@@ -3241,6 +3302,68 @@ mod tests {
     }
 
     #[test]
+    fn chases_a_critter_and_pounces_at_it_but_not_when_calm() {
+        let mut env = env();
+        env.critter = Some((1200.0, 1000.0 - 1.25 * env.pet_height));
+        let (mut now, mut pet) = (0.0, Pet::new(500.0, 1000.0, 0.0, 4));
+        let mut pounced = false;
+        for _ in 0..(10.0 / DT) as usize {
+            now += DT as f64;
+            pet.update(now, DT, &env);
+            pounced |= pet.drain_happenings().contains(&Happening::Pounced);
+        }
+        assert!(
+            pounced && (pet.x - 1200.0).abs() < env.pet_height,
+            "ran under it and pounced: x = {}",
+            pet.x
+        );
+
+        env.activity = Activity::Calm;
+        let mut calm = Pet::new(500.0, 1000.0, now, 4);
+        for _ in 0..(10.0 / DT) as usize {
+            now += DT as f64;
+            calm.update(now, DT, &env);
+            assert!(
+                !matches!(calm.mode, Mode::Chase { .. } | Mode::Pounce { .. }),
+                "a calm pet stays put"
+            );
+        }
+    }
+
+    #[test]
+    fn its_own_lunch_takes_longer_to_eat_than_a_snack() {
+        for (meal, secs) in [(false, EAT_SECS), (true, MEAL_EAT_SECS)] {
+            let mut env = env();
+            env.item = Some(ItemView {
+                x: 520.0,
+                y: 1000.0,
+                food: true,
+                grounded: true,
+                wanted: true,
+                meal,
+            });
+            let (mut now, mut pet) = (0.0, Pet::new(500.0, 1000.0, 0.0, 4));
+            let (mut started, mut ate) = (None, None);
+            for _ in 0..(20.0 / DT) as usize {
+                now += DT as f64;
+                pet.update(now, DT, &env);
+                if started.is_none() && pet.eating(now).is_some() {
+                    started = Some(now);
+                }
+                if pet.drain_happenings().contains(&Happening::Ate) {
+                    ate = Some(now);
+                    break;
+                }
+            }
+            let took = ate.unwrap() - started.unwrap();
+            assert!(
+                (took - f64::from(secs)).abs() < 0.1,
+                "meal {meal}: took {took}s"
+            );
+        }
+    }
+
+    #[test]
     fn dropped_inside_a_forbidden_area_walks_out() {
         let mut env = env();
         env.blocks = vec![Rect {
@@ -3348,6 +3471,7 @@ mod tests {
             food: true,
             grounded: true,
             wanted: true,
+            meal: false,
         });
         let (mut now, mut pet) = (0.0, Pet::new(500.0, 1000.0, 0.0, 4));
         let mut ate = false;
@@ -3376,6 +3500,7 @@ mod tests {
             food: false,
             grounded: true,
             wanted: true,
+            meal: false,
         });
         let (mut now, mut pet) = (0.0, Pet::new(500.0, 1000.0, 0.0, 4));
         let mut kicked = None;
@@ -3415,6 +3540,7 @@ mod tests {
             food: true,
             grounded: true,
             wanted: true,
+            meal: false,
         });
         let (mut now, mut pet) = (0.0, Pet::new(500.0, 1000.0, 0.0, 4));
         // 一看到就放棄，不在原地踏步好幾秒。
@@ -3437,6 +3563,7 @@ mod tests {
             food: true,
             grounded: true,
             wanted: true,
+            meal: false,
         });
         let mut went = false;
         for _ in 0..(3.0 / DT) as usize {

@@ -130,6 +130,7 @@ pub fn pet(out: &Path, dpi: u32) -> Result<()> {
         wall_right: 10_000.0,
         ceiling: 0.0,
         item: None,
+        critter: None,
         focus_progress: None,
     };
     let mut sim = Sim {

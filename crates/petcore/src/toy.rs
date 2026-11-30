@@ -68,7 +68,16 @@ pub fn carried(from: CarryStart, mouth: (f32, f32), progress: f32) -> (f32, f32,
 pub enum ToyKind {
     Food(usize),
     Ball(usize),
+    /// 牠中午自己拿出來吃的便當；`eaten` = 吃完的空便當。
+    Bento {
+        eaten: bool,
+    },
 }
+
+/// 便當放在牠前面多遠（以身高計）：幾乎在正前方，蓋在牠身前，像坐在便當後面吃。
+pub const BENTO_AHEAD_HEIGHTS: f32 = 0.12;
+/// 便當比點心大（以桌寵身高計）。
+pub const BENTO_SIZE_PER_HEIGHT: f32 = 0.5;
 
 const FOOD_ART: [&[u8]; 10] = [
     include_bytes!("../assets/toys/food_cake.png"),
@@ -110,16 +119,30 @@ impl ToyKind {
         (0..FOOD_ART.len())
             .map(ToyKind::Food)
             .chain((0..BALL_ART.len()).map(ToyKind::Ball))
+            .chain([false, true].map(|eaten| ToyKind::Bento { eaten }))
     }
 
+    /// 吃的東西（落地不太彈、桌寵不會去踢）；吃完的空便當也算。
     pub fn is_food(self) -> bool {
-        matches!(self, ToyKind::Food(_))
+        matches!(self, ToyKind::Food(_) | ToyKind::Bento { .. })
+    }
+
+    /// 桌寵會去吃的：點心、還沒吃的便當。
+    pub fn edible(self) -> bool {
+        matches!(self, ToyKind::Food(_) | ToyKind::Bento { eaten: false })
+    }
+
+    /// 牠自己的一整份便當（吃得久、吃的時候放在地上不叼起來）。
+    pub fn is_meal(self) -> bool {
+        matches!(self, ToyKind::Bento { .. })
     }
 
     fn art(self) -> &'static [u8] {
         match self {
             ToyKind::Food(i) => FOOD_ART[i],
             ToyKind::Ball(i) => BALL_ART[i],
+            ToyKind::Bento { eaten: false } => include_bytes!("../assets/life/bento_01.png"),
+            ToyKind::Bento { eaten: true } => include_bytes!("../assets/life/bento_02.png"),
         }
     }
 }

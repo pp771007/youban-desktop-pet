@@ -10,6 +10,7 @@ mod bubble;
 mod card_stack;
 mod chatter;
 mod countdown;
+mod critter;
 mod effects;
 mod focus_module;
 mod glow;
