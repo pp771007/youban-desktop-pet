@@ -2374,7 +2374,7 @@ impl App {
         let (_, origin) = c.window(h);
         self.critter_painter.draw(c, h)?;
         self.critter_painter
-            .present(self.critter_hwnd, origin, 1.0)?;
+            .present(self.critter_hwnd, origin, c.opacity())?;
         unsafe {
             if !IsWindowVisible(self.critter_hwnd).as_bool() {
                 let _ = ShowWindow(self.critter_hwnd, SW_SHOWNOACTIVATE);

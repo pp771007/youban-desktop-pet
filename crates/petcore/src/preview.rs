@@ -135,7 +135,9 @@ const CRITTER_SCRIPTS: &[(&str, CritterKind)] = &[
     ("32-dragonfly", CritterKind::Dragonfly),
     ("33-bee", CritterKind::Bee),
 ];
-const CRITTER_SCRIPT_SECS: f32 = 14.0;
+/// 劇本長度涵蓋整段來去：繞最短的時間（`CRITTER_STAY_PICK` = 0）再淡出完。
+const CRITTER_SCRIPT_SECS: f32 = 33.0;
+const CRITTER_STAY_PICK: f32 = 0.0;
 /// 點心從桌寵右邊幾個身高、地面往上幾個身高的地方掉下來。
 const FOOD_DROP_SIDE_HEIGHTS: f32 = 1.4;
 const FOOD_DROP_HEIGHTS: f32 = 2.0;
@@ -564,7 +566,9 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
         let mut critter = CRITTER_SCRIPTS
             .iter()
             .find(|(name, _)| *name == script.name)
-            .map(|&(_, kind)| Critter::arrive(kind, sky, (pet.x, pet.y), h, (0.5, 0.25)));
+            .map(|&(_, kind)| {
+                Critter::arrive(kind, sky, (pet.x, pet.y), h, (CRITTER_STAY_PICK, 0.25))
+            });
         let mut critter_painter = CritterPainter::new(&gfx)?;
         let mut toy_painter = ToyPainter::new(&gfx)?;
         let mut effects = Effects::default();
@@ -745,7 +749,7 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
                     side as usize,
                     origin.x,
                     origin.y,
-                    1.0,
+                    c.opacity(),
                 );
             }
             wic.save_png(

@@ -1,4 +1,5 @@
-//! 偶爾飛來桌寵身邊的小蟲（蝴蝶、蜻蜓、蜜蜂）：從螢幕邊飛進來、在牠頭上前方繞一陣子、被撲就閃開，最後飛走。
+//! 偶爾飛來桌寵身邊的小蟲（蝴蝶、蜻蜓、蜜蜂）：在牠旁邊淡入、在牠頭上前方繞一陣子、被撲就閃開，最後原地淡出。
+//! 只待在桌寵附近，不橫越螢幕；使用者嫌擋路，把桌寵搬走，蟲就跟過去。
 //! 飛行是純邏輯（時間由呼叫端餵、可以測），畫在自己的分層視窗（滑鼠點得穿）。
 
 use serde::{Deserialize, Serialize};
@@ -11,19 +12,27 @@ use windows_numerics::Matrix3x2;
 use crate::render::{Canvas, Gfx, TRANSPARENT};
 use crate::sprites::Wic;
 
-/// 在桌寵身邊繞多久（秒，隨機範圍）才飛走。
+/// 在桌寵身邊繞多久（秒，隨機範圍）才離開。
 const VISIT_SECS: (f32, f32) = (30.0, 45.0);
-/// 繞的中心：在桌寵腳底上方幾個身高、左右最多離牠幾個身高（中心會慢慢左右移，牠才會跑來跑去）。
+/// 繞的中心：在「家」（蟲來的時候桌寵站的地方）上方幾個身高、左右最多晃幾個身高（中心慢慢左右移，牠才會跑來跑去）。
+/// 中心不跟著桌寵現在的位置走 —— 跟著走的話，牠追過去中心也移過去，追著追著就被帶到螢幕另一頭。
 const HOVER_ABOVE_HEIGHTS: f32 = 1.25;
-const HOVER_SWAY_HEIGHTS: f32 = 1.6;
+const HOVER_SWAY_HEIGHTS: f32 = 0.8;
 const HOVER_SWAY_HZ: f32 = 0.07;
+/// 桌寵離「家」這麼遠（以身高計）就是被使用者搬走了（或從視窗上掉下來）：家搬過去，蟲跟過去。
+/// 要比牠追蟲、撲過去會跑到的範圍大。
+const REHOME_HEIGHTS: f32 = 2.5;
+/// 出現在桌寵旁邊幾個身高的地方；淡入、淡出各花多久（秒）。
+const APPEAR_SIDE_HEIGHTS: f32 = 1.0;
+const FADE_IN_SECS: f32 = 0.6;
+const FADE_OUT_SECS: f32 = 1.0;
 /// 被撲：往上、往旁邊閃多遠（以身高計）、閃多久、閃的時候快幾倍。
-const DODGE_UP_HEIGHTS: f32 = 1.1;
-const DODGE_SIDE_HEIGHTS: f32 = 1.3;
+const DODGE_UP_HEIGHTS: f32 = 0.9;
+const DODGE_SIDE_HEIGHTS: f32 = 0.8;
 const DODGE_SECS: f32 = 1.2;
 const DODGE_SPEED_MUL: f32 = 2.0;
-/// 飛走：往上飛的速度佔水平速度多少。
-const LEAVE_RISE: f32 = 0.6;
+/// 離開：邊淡出邊往上飄多遠（以身高計）。
+const LEAVE_RISE_HEIGHTS: f32 = 0.6;
 /// 轉向有多快（越大越跟得上目標點；太大會像瞬移）。
 const STEER: f32 = 3.0;
 /// 視窗比蟲大多少（翻面、晃動時不會被切掉）。
@@ -112,9 +121,9 @@ enum Phase {
     Visiting {
         until: f32,
     },
-    /// 往 `dir`（-1 左、1 右）飛出螢幕。
+    /// 從 `since`（`age`）開始原地淡出。
     Leaving {
-        dir: f32,
+        since: f32,
     },
 }
 
@@ -133,10 +142,12 @@ pub struct Critter {
     /// 繞的中心從哪個相位開始晃（每隻不一樣）。
     sway_phase: f32,
     facing_left: bool,
+    /// 「家」：蟲來的時候桌寵站的地方（底部中心）；桌寵被搬走才跟著搬。
+    home: (f32, f32),
 }
 
 impl Critter {
-    /// 從桌寵離得比較遠的那一側螢幕邊飛進來；`picks` 是兩個 0～1 的亂數（停留多久、從哪個相位開始晃）。
+    /// 在桌寵旁邊（空間比較大的那一側）淡入；`picks` 是兩個 0～1 的亂數（停留多久、從哪個相位開始晃）。
     pub fn arrive(
         kind: CritterKind,
         sky: Sky,
@@ -144,14 +155,15 @@ impl Critter {
         pet_height: f32,
         picks: (f32, f32),
     ) -> Self {
-        let from_left = pet.0 - sky.left > sky.right - pet.0;
-        let size = kind.flight().size * pet_height;
-        let x = if from_left {
-            sky.left - size
+        let side = if pet.0 - sky.left > sky.right - pet.0 {
+            -1.0
         } else {
-            sky.right + size
+            1.0
         };
-        let y = (pet.1 - pet_height * HOVER_ABOVE_HEIGHTS * 1.4).max(sky.top + size);
+        let size = kind.flight().size * pet_height;
+        let x = (pet.0 + side * APPEAR_SIDE_HEIGHTS * pet_height)
+            .clamp(sky.left + size, sky.right - size);
+        let y = (pet.1 - pet_height * HOVER_ABOVE_HEIGHTS).max(sky.top + size);
         Self {
             kind,
             x,
@@ -164,7 +176,16 @@ impl Critter {
             },
             dodge: None,
             sway_phase: picks.1 * std::f32::consts::TAU,
-            facing_left: !from_left,
+            facing_left: side > 0.0,
+            home: pet,
+        }
+    }
+
+    /// 淡入、淡出時的透明度（0～1）。
+    pub fn opacity(&self) -> f32 {
+        match self.phase {
+            Phase::Visiting { .. } => (self.age / FADE_IN_SECS).min(1.0),
+            Phase::Leaving { since } => (1.0 - (self.age - since) / FADE_OUT_SECS).max(0.0),
         }
     }
 
@@ -184,32 +205,34 @@ impl Critter {
         matches!(self.phase, Phase::Visiting { .. })
     }
 
-    /// 推進一格；回傳 `true` = 飛出螢幕了，可以收掉。
+    /// 推進一格；回傳 `true` = 淡出完了，可以收掉。
     pub fn update(&mut self, dt: f32, pet: (f32, f32), pet_height: f32, sky: Sky) -> bool {
         self.age += dt;
         let f = self.kind.flight();
         let h = pet_height;
+        if (pet.0 - self.home.0).abs() > REHOME_HEIGHTS * h
+            || (pet.1 - self.home.1).abs() > REHOME_HEIGHTS * h
+        {
+            self.home = pet;
+        }
         if let Phase::Visiting { until } = self.phase
             && self.age >= until
         {
-            let dir = if self.x - sky.left < sky.right - self.x {
-                -1.0
-            } else {
-                1.0
-            };
-            self.phase = Phase::Leaving { dir };
+            self.phase = Phase::Leaving { since: self.age };
         }
         let mut speed = f.speed * h;
         let (tx, ty) = match self.phase {
-            Phase::Leaving { dir } => (self.x + dir * h * 4.0, self.y - h * 4.0 * LEAVE_RISE),
+            // 一直朝頭上一小段的地方飄：邊淡出邊慢慢往上。
+            Phase::Leaving { .. } => (self.x, self.y - LEAVE_RISE_HEIGHTS * h),
             Phase::Visiting { .. } => {
+                let home = self.home;
                 let sway =
                     (self.age * HOVER_SWAY_HZ * std::f32::consts::TAU + self.sway_phase).sin();
-                let mut tx = pet.0 + sway * HOVER_SWAY_HEIGHTS * h;
-                let mut ty = pet.1 - HOVER_ABOVE_HEIGHTS * h;
+                let mut tx = home.0 + sway * HOVER_SWAY_HEIGHTS * h;
+                let mut ty = home.1 - HOVER_ABOVE_HEIGHTS * h;
                 if let Some((left, away)) = self.dodge.as_mut() {
                     *left -= dt;
-                    tx = pet.0 + *away * DODGE_SIDE_HEIGHTS * h;
+                    tx = home.0 + *away * DODGE_SIDE_HEIGHTS * h;
                     ty -= DODGE_UP_HEIGHTS * h;
                     speed *= DODGE_SPEED_MUL;
                 }
@@ -236,11 +259,7 @@ impl Critter {
         if self.vx.abs() > h * 0.05 {
             self.facing_left = self.vx < 0.0;
         }
-        let margin = self.size(h);
-        matches!(self.phase, Phase::Leaving { .. })
-            && (self.x < sky.left - margin
-                || self.x > sky.right + margin
-                || self.y < sky.top - margin)
+        matches!(self.phase, Phase::Leaving { .. }) && self.opacity() <= 0.0
     }
 
     /// 這一格畫哪一張（翅膀拍動）。
@@ -366,31 +385,73 @@ mod tests {
     }
 
     #[test]
-    fn flies_in_hovers_near_the_pet_then_leaves_the_screen() {
+    fn fades_in_next_to_the_pet_stays_close_then_fades_out_without_crossing_the_screen() {
         for kind in CritterKind::ALL {
             let pet = (1400.0, 1000.0);
             let mut c = Critter::arrive(kind, SKY, pet, H, (0.0, 0.3));
-            assert!(c.x < SKY.left, "{kind:?} enters from the far side (left)");
-            let mut near = 0.0;
+            assert_eq!(c.opacity(), 0.0, "{kind:?} starts invisible");
             let mut gone_at = None;
             for i in 0..(120.0 / DT) as usize {
+                assert!(
+                    (c.x - pet.0).abs() < 2.0 * H && c.y > pet.1 - 3.0 * H,
+                    "{kind:?} wandered to ({}, {})",
+                    c.x,
+                    c.y
+                );
                 if c.update(DT, pet, H, SKY) {
                     gone_at = Some(i as f32 * DT);
                     break;
                 }
-                if (c.x - pet.0).abs() < 2.5 * H && c.y < pet.1 && c.y > pet.1 - 3.0 * H {
-                    near += DT;
-                }
             }
-            assert!(
-                near > 20.0,
-                "{kind:?} spends most of its visit around the pet: {near}s"
-            );
             assert!(
                 gone_at.is_some_and(|t| t > VISIT_SECS.0),
                 "{kind:?} leaves after visiting: {gone_at:?}"
             );
         }
+    }
+
+    /// 桌寵追著蟲跑：蟲繞的中心固定在牠原本站的地方，牠不會被一路帶走。
+    #[test]
+    fn chasing_it_does_not_lead_the_pet_away() {
+        let start = 900.0;
+        let mut pet = (start, 1000.0);
+        let mut c = Critter::arrive(CritterKind::Dragonfly, SKY, pet, H, (1.0, 0.0));
+        let chase_speed = 2.4 * 32.0;
+        // 追到底下就撲（蟲往離牠遠的那邊閃），喘口氣再追 —— 跟 `behavior` 追小蟲一樣。
+        let breath = 3.0;
+        let mut next_pounce = 0.0;
+        for i in 0..(40.0 / DT) as usize {
+            let t = i as f32 * DT;
+            let dx = c.x - pet.0;
+            if dx.abs() > 0.6 * H {
+                pet.0 += dx.signum() * chase_speed * DT;
+            } else if t >= next_pounce {
+                c.startle(pet.0);
+                next_pounce = t + breath;
+            }
+            c.update(DT, pet, H, SKY);
+            assert!((pet.0 - start).abs() < 2.0 * H, "led away to x = {}", pet.0);
+        }
+    }
+
+    /// 使用者嫌擋路，把桌寵搬到別處：蟲跟過去。
+    #[test]
+    fn follows_when_the_pet_is_carried_somewhere_else() {
+        let mut pet = (600.0, 1000.0);
+        let mut c = Critter::arrive(CritterKind::Butterfly, SKY, pet, H, (1.0, 0.0));
+        for _ in 0..(5.0 / DT) as usize {
+            c.update(DT, pet, H, SKY);
+        }
+        pet = (1500.0, 700.0);
+        for _ in 0..(8.0 / DT) as usize {
+            c.update(DT, pet, H, SKY);
+        }
+        assert!(
+            (c.x - pet.0).abs() < 1.5 * H && (c.y - (pet.1 - HOVER_ABOVE_HEIGHTS * H)).abs() < H,
+            "caught up: ({}, {})",
+            c.x,
+            c.y
+        );
     }
 
     #[test]
