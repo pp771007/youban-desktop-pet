@@ -30,7 +30,7 @@ use crate::platforms::is_click_through;
 /// 螢幕接上時 WM_DISPLAYCHANGE 會在約 1 秒內連發，Windows 也會在那之後約 1 秒內停止搬視窗；
 /// 太早恢復會被 Windows 再搬一次（session-window-manager 實測）。
 const DISPLAY_SETTLE: Duration = Duration::from_secs(3);
-/// 多久掃一次新開的視窗。
+/// 多久掃一次新開的視窗。新視窗要連續兩輪位置沒變才記，所以開了之後一到兩分鐘內可以搬。
 const AUTO_RECORD_EVERY: Duration = Duration::from_secs(60);
 /// 桌寵說「記住了某某」時，視窗標題最多念幾個字（瀏覽器的標題常常一長串）。
 const ANNOUNCE_TITLE_MAX_CHARS: usize = 12;
@@ -67,6 +67,36 @@ pub struct Entry {
     pub top: i32,
     pub width: i32,
     pub height: i32,
+}
+
+impl Entry {
+    fn rect(&self) -> (i32, i32, i32, i32) {
+        (self.left, self.top, self.width, self.height)
+    }
+}
+
+/// 這一輪掃到、還沒記的視窗：上一輪就在而且位置沒變才記進 `windows`，其餘留到下一輪再看。
+/// 只比位置不比標題 —— 瀏覽器換分頁標題就變，比標題會一直記不下來。回傳新記下的視窗標題。
+fn stage_new(
+    windows: &mut BTreeMap<i64, Entry>,
+    pending: &mut BTreeMap<i64, Entry>,
+    scan: Vec<(i64, Entry)>,
+) -> Vec<String> {
+    let mut next = BTreeMap::new();
+    let mut added = Vec::new();
+    for (hwnd, entry) in scan {
+        if windows.contains_key(&hwnd) {
+            continue;
+        }
+        if pending.get(&hwnd).is_some_and(|p| p.rect() == entry.rect()) {
+            added.push(entry.title.clone());
+            windows.insert(hwnd, entry);
+        } else {
+            next.insert(hwnd, entry);
+        }
+    }
+    *pending = next;
+    added
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,6 +178,8 @@ fn place(hwnd: HWND, e: &Entry) -> Placed {
 pub struct WindowRestore {
     path: PathBuf,
     layout: Layout,
+    /// 上一輪看到、還在等位置穩定的新視窗。不存檔：柚伴重開頂多多等一輪。
+    pending: BTreeMap<i64, Entry>,
     display_changed: Option<Instant>,
     last_auto: Instant,
 }
@@ -165,6 +197,7 @@ impl WindowRestore {
         let mut m = Self {
             path,
             layout,
+            pending: BTreeMap::new(),
             display_changed: None,
             last_auto: Instant::now(),
         };
@@ -200,13 +233,7 @@ impl WindowRestore {
 
     /// 只補記新開的視窗（記下之後再拖動不會更新，要按「儲存視窗位置」）。回傳新記下的視窗標題。
     fn record_new(&mut self) -> Vec<String> {
-        let mut added = Vec::new();
-        for (hwnd, entry) in snapshot() {
-            if let std::collections::btree_map::Entry::Vacant(v) = self.layout.windows.entry(hwnd) {
-                added.push(entry.title.clone());
-                v.insert(entry);
-            }
-        }
+        let added = stage_new(&mut self.layout.windows, &mut self.pending, snapshot());
         if !added.is_empty() {
             self.persist();
         }
@@ -507,6 +534,36 @@ mod tests {
             !should_exclude("", "不知道是誰"),
             "unknown exe is kept, like the original"
         );
+    }
+
+    #[test]
+    fn new_window_is_recorded_only_after_staying_put_for_a_round() {
+        let at = |left: i32, title: &str| Entry {
+            title: title.into(),
+            exe: "c:\\app.exe".into(),
+            left,
+            top: 0,
+            width: 800,
+            height: 600,
+        };
+        let (mut windows, mut pending) = (BTreeMap::new(), BTreeMap::new());
+
+        let added = stage_new(&mut windows, &mut pending, vec![(1, at(0, "新視窗"))]);
+        assert!(
+            added.is_empty() && windows.is_empty(),
+            "first sighting waits"
+        );
+
+        let added = stage_new(&mut windows, &mut pending, vec![(1, at(500, "新視窗"))]);
+        assert!(added.is_empty() && windows.is_empty(), "still being moved");
+
+        let added = stage_new(&mut windows, &mut pending, vec![(1, at(500, "換了分頁"))]);
+        assert_eq!(
+            added,
+            vec!["換了分頁".to_owned()],
+            "title change doesn't matter"
+        );
+        assert_eq!(windows[&1].left, 500, "recorded where the user left it");
     }
 
     #[test]
