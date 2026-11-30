@@ -148,8 +148,10 @@ Bottom row:
 
 The two frames of each prop are the same size and the same position in their cells, so they can alternate smoothly. Each prop fills most of its cell. Keep shapes simple and chunky so the insects still read when shown about 32 pixels wide and the lunch box about 48 pixels wide.
 No character, no text, no labels, no frames or circles behind them, no motion lines, no chopsticks.
-Transparent background PNG with a real alpha channel; if you can't do that, use a solid magenta #FF00FF background instead.
+Background: one solid flat magenta color #FF00FF filling the whole image — no gradient, no texture, no shadow, no checkerboard. Do not use magenta or hot pink anywhere inside the props.
 ```
+
+背景用洋紅：Gemini 這類給不出真正透明的，洋紅跟這幾樣道具的顏色都撞不到，去背照下面「拿到圖之後」前面那條洋紅底的做法。
 
 ### 拿到圖之後（進桌寵包之前）
 
