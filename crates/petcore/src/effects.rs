@@ -83,12 +83,22 @@ pub enum WeatherFx {
 const WEATHER_SECS: f32 = 6.0;
 /// 進場、退場各佔幾秒（雲飄進來、淡出去）。
 const WEATHER_FADE_SECS: f32 = 0.8;
-/// 天氣的圖解碼成多大（長邊，以桌寵身高計）：雲最大，比表情符號大。
-const WEATHER_ART_PER_HEIGHT: f32 = 0.6;
+/// 天氣的圖解碼成多大（長邊，以桌寵身高計）：傘最大，畫的時候只縮不放才不會糊。
+const WEATHER_ART_PER_HEIGHT: f32 = UMBRELLA_PER_HEIGHT;
 /// 雨滴、雪花同時幾顆、多久從雲底掉到腳邊。
 const DROP_COUNT: usize = 10;
 const RAIN_FALL_SECS: f32 = 0.7;
 const SNOW_FALL_SECS: f32 = 2.6;
+/// 撐傘時的雨從頭頂上方多高落下、左右散多寬（以桌寵身高計；視窗頭上約有一個身高的空間）。
+const RAIN_FROM_HEIGHTS: f32 = 0.85;
+const RAIN_SPREAD_HEIGHTS: f32 = 1.3;
+/// 傘多大（圖的長邊，以桌寵身高計）、傘面下緣離頭頂多高。
+const UMBRELLA_PER_HEIGHT: f32 = 0.85;
+const UMBRELLA_GAP_HEIGHTS: f32 = 0.04;
+/// 傘的圖（`assets/weather/umbrella.png`）裡傘面在哪：上緣、下緣在圖高的幾成，傘面半寬佔圖寬的幾成。
+const CANOPY_TOP: f32 = 0.07;
+const CANOPY_BOTTOM: f32 = 0.46;
+const CANOPY_HALF: f32 = 0.48;
 
 #[derive(Debug, Clone, Copy)]
 enum WeatherArt {
@@ -99,10 +109,11 @@ enum WeatherArt {
     Splash,
     Snowflake1,
     Snowflake2,
+    Umbrella,
 }
 
 /// 跟 `WeatherArt` 同順序。
-const WEATHER_FILES: [&[u8]; 7] = [
+const WEATHER_FILES: [&[u8]; 8] = [
     include_bytes!("../assets/weather/cloud_rain.png"),
     include_bytes!("../assets/weather/cloud_storm.png"),
     include_bytes!("../assets/weather/sun.png"),
@@ -110,7 +121,46 @@ const WEATHER_FILES: [&[u8]; 7] = [
     include_bytes!("../assets/weather/splash.png"),
     include_bytes!("../assets/weather/snowflake_01.png"),
     include_bytes!("../assets/weather/snowflake_02.png"),
+    include_bytes!("../assets/weather/umbrella.png"),
 ];
+
+/// 傘撐在哪：圖的中心與大小（長邊），以及傘面的範圍（雨滴打在上面）。
+struct UmbrellaPlace {
+    center: Vector2,
+    size: f32,
+    /// 傘面頂端（正中間）的 y、半寬、從中間到邊緣往下彎多少。
+    top: f32,
+    half: f32,
+    droop: f32,
+}
+
+impl UmbrellaPlace {
+    /// `x` 這裡落下的雨打在傘面的哪個高度；傘外是 `None`。
+    fn surface(&self, x: f32) -> Option<f32> {
+        let d = (x - self.center.X) / self.half;
+        (d.abs() < 1.0).then(|| self.top + d * d * self.droop)
+    }
+}
+
+/// 傘面下緣在頭頂上方一點，傘柄往下藏在頭後；剛開始那一下從小彈開。
+fn umbrella_place(a: Anchor, age: f32) -> UmbrellaPlace {
+    let open = theme::ease(
+        theme::MOTION_SPRING,
+        (age / WEATHER_FADE_SECS).clamp(0.0, 1.0),
+    );
+    let size = UMBRELLA_PER_HEIGHT * a.height * (0.4 + 0.6 * open);
+    let image_top = a.head.Y - UMBRELLA_GAP_HEIGHTS * a.height - CANOPY_BOTTOM * size;
+    UmbrellaPlace {
+        center: Vector2 {
+            X: a.head.X,
+            Y: image_top + size / 2.0,
+        },
+        size,
+        top: image_top + CANOPY_TOP * size,
+        half: CANOPY_HALF * size,
+        droop: (CANOPY_BOTTOM - CANOPY_TOP) * size * 0.8,
+    }
+}
 
 #[derive(Default)]
 pub struct Effects {
@@ -473,23 +523,36 @@ impl EffectPainter {
             self.put_weather(rt, WeatherArt::Sun, c, 0.4 * h * pulse, alpha);
             return;
         }
-        let cloud_w = 0.55 * h;
         // 雷雨的雲每隔一陣子抖一下（打雷）。
         let shake = if kind == WeatherFx::Storm && (age * 0.9).fract() < 0.12 {
             (age * 60.0).sin() * 0.012 * h
         } else {
             0.0
         };
-        let cloud = Vector2 {
-            X: a.head.X + front * slide * 0.4 * h + shake,
-            Y: a.head.Y - 0.36 * h + (age * 2.0).sin() * 0.015 * h,
-        };
-        let fall = if kind == WeatherFx::Snow {
-            SNOW_FALL_SECS
+        let bob = (age * 2.0).sin() * 0.015 * h;
+        // 下雪：一朵雲在頭上飄雪。下雨、打雷：撐著傘（傘在 `draw_weather_behind`），雨從天上落下，
+        // 打到傘面的在傘上濺開、傘外的落到地上；打雷時後上方多一朵小雷雲。
+        let snow = kind == WeatherFx::Snow;
+        let (cloud, cloud_w) = if snow {
+            let c = Vector2 {
+                X: a.head.X + front * slide * 0.4 * h,
+                Y: a.head.Y - 0.36 * h + bob,
+            };
+            (c, 0.55 * h)
         } else {
-            RAIN_FALL_SECS
+            let c = Vector2 {
+                X: a.head.X - front * 0.42 * h + shake,
+                Y: a.head.Y - 0.74 * h + bob,
+            };
+            (c, 0.38 * h)
         };
-        let top = cloud.Y + cloud_w * 0.3;
+        let umbrella = umbrella_place(a, age);
+        let fall = if snow { SNOW_FALL_SECS } else { RAIN_FALL_SECS };
+        let top = if snow {
+            cloud.Y + cloud_w * 0.3
+        } else {
+            a.head.Y - RAIN_FROM_HEIGHTS * h
+        };
         let ground = a.feet.Y - 0.03 * h;
         let last_start = WEATHER_SECS - WEATHER_FADE_SECS - fall;
         let running = age - WEATHER_FADE_SECS;
@@ -509,7 +572,11 @@ impl EffectPainter {
             let hash = ((i as f32 * 12.9898 + cycle * 78.233).sin() * 43_758.547)
                 .fract()
                 .abs();
-            let x0 = cloud.X + (hash - 0.5) * cloud_w * 0.7;
+            let x0 = if snow {
+                cloud.X + (hash - 0.5) * cloud_w * 0.7
+            } else {
+                a.head.X + (hash - 0.5) * RAIN_SPREAD_HEIGHTS * h
+            };
             match kind {
                 WeatherFx::Snow => {
                     let x = x0 + (phase * TAU + hash * 6.0).sin() * 0.05 * h;
@@ -524,28 +591,55 @@ impl EffectPainter {
                 }
                 _ => {
                     const SPLASH_FROM: f32 = 0.85;
+                    // 落點：傘面上（傘是圓頂，越外側越低），或傘外的地上。
+                    let (land, splash) = match umbrella.surface(x0) {
+                        Some(y) => (y, 0.08 * h),
+                        None => (ground - 0.02 * h, 0.1 * h),
+                    };
                     if phase < SPLASH_FROM {
-                        let y = top + (ground - top) * (phase / SPLASH_FROM);
+                        let y = top + (land - top) * (phase / SPLASH_FROM);
                         let drop = Vector2 { X: x0, Y: y };
                         self.put_weather(rt, WeatherArt::Raindrop, drop, 0.085 * h, alpha);
                     } else {
                         let k = (phase - SPLASH_FROM) / (1.0 - SPLASH_FROM);
-                        let c = Vector2 {
-                            X: x0,
-                            Y: ground - 0.02 * h,
-                        };
-                        self.put_weather(rt, WeatherArt::Splash, c, 0.1 * h, alpha * (1.0 - k));
+                        let c = Vector2 { X: x0, Y: land };
+                        self.put_weather(rt, WeatherArt::Splash, c, splash, alpha * (1.0 - k));
                     }
                 }
             }
         }
-        let art = if kind == WeatherFx::Storm {
-            WeatherArt::CloudStorm
-        } else {
+        if kind == WeatherFx::Rain {
+            return;
+        }
+        let art = if snow {
             WeatherArt::CloudRain
+        } else {
+            WeatherArt::CloudStorm
         };
-        // 雲最後畫：雨滴剛冒出來的那一截被雲蓋住，看起來才像從雲裡掉出來。
+        // 雲最後畫：雪花剛冒出來的那一截被雲蓋住，看起來才像從雲裡掉出來。
         self.put_weather(rt, art, cloud, cloud_w, alpha);
+    }
+
+    /// 畫在桌寵後面的天氣：下雨、打雷時撐的傘（傘柄藏在頭後面）。開的時候彈開，收的時候淡出。
+    pub fn draw_behind(
+        &mut self,
+        rt: &ID2D1RenderTarget,
+        effects: &Effects,
+        now: f64,
+        a: Anchor,
+    ) -> Result<()> {
+        let Some((kind, born)) = effects.weather else {
+            return Ok(());
+        };
+        if !matches!(kind, WeatherFx::Rain | WeatherFx::Storm) {
+            return Ok(());
+        }
+        self.ensure_weather_sprites(rt, a.height)?;
+        let age = (now - born) as f32;
+        let fade_out = ((WEATHER_SECS - age) / WEATHER_FADE_SECS).clamp(0.0, 1.0);
+        let u = umbrella_place(a, age);
+        self.put_weather(rt, WeatherArt::Umbrella, u.center, u.size, fade_out);
+        Ok(())
     }
 
     /// 睡覺：頭的前上方一個接一個飄出 Z，越飄越大、越淡。

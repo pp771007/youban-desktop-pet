@@ -214,6 +214,11 @@ impl PetRenderer {
             rt.BeginDraw();
             rt.Clear(Some(&TRANSPARENT));
             let f = scene.frame;
+            let fx_anchor = effect_anchor(anchor, scene);
+            // 畫在桌寵後面的（撐的傘）先畫。
+            let behind =
+                self.effects
+                    .draw_behind(&self.target, scene.effects, scene.now, fx_anchor);
             // 站在地上時腳底對齊身體重心；貼在牆上時要的是外框邊緣碰到牆，所以用外框中心。
             let left = if scene.pose.climb.is_some() {
                 anchor.X - f.width / 2.0
@@ -264,34 +269,39 @@ impl PetRenderer {
                 ),
                 None => Ok(()),
             };
-            let (scale_y, lift) = if scene.procedural {
-                (scene.pose.scale_y, scene.pose.lift)
-            } else {
-                (1.0, 0.0)
-            };
-            let head = match scene.pose.climb {
-                // 轉 90 度貼在牆上時，頭在離牆一個身高的地方。
-                Some(side) if !scene.own_frames => Vector2 {
-                    X: anchor.X - side * f.height,
-                    Y: anchor.Y - f.width / 2.0,
-                },
-                _ => Vector2 {
-                    X: anchor.X,
-                    Y: anchor.Y - f.height * scale_y + lift * scene.base_height,
-                },
-            };
-            let fx_anchor = Anchor {
-                head,
-                feet: anchor,
-                height: scene.base_height,
-                facing_left: scene.pose.flip,
-            };
             let fx = self
                 .effects
                 .draw(&self.target, scene.effects, scene.now, fx_anchor);
             let end = rt.EndDraw(None, None);
-            zzz.and(fx).and(end)
+            behind.and(zzz).and(fx).and(end)
         }
+    }
+}
+
+/// 特效貼在桌寵身上的哪裡：頭頂跟著動作的伸縮、彈跳走。
+fn effect_anchor(anchor: Vector2, scene: &Scene) -> Anchor {
+    let f = scene.frame;
+    let (scale_y, lift) = if scene.procedural {
+        (scene.pose.scale_y, scene.pose.lift)
+    } else {
+        (1.0, 0.0)
+    };
+    let head = match scene.pose.climb {
+        // 轉 90 度貼在牆上時，頭在離牆一個身高的地方。
+        Some(side) if !scene.own_frames => Vector2 {
+            X: anchor.X - side * f.height,
+            Y: anchor.Y - f.width / 2.0,
+        },
+        _ => Vector2 {
+            X: anchor.X,
+            Y: anchor.Y - f.height * scale_y + lift * scene.base_height,
+        },
+    };
+    Anchor {
+        head,
+        feet: anchor,
+        height: scene.base_height,
+        facing_left: scene.pose.flip,
     }
 }
 
