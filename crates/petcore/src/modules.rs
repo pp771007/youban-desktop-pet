@@ -75,8 +75,8 @@ pub trait Module {
     fn name(&self) -> &'static str;
     fn tick(&mut self, _ctx: &mut Ctx) {}
     fn on_event(&mut self, _event: &ModuleEvent, _ctx: &mut Ctx) {}
-    /// 這個模組要放進右鍵選單的項目：(模組自己的編號, 文字, 圖示)。選單上會放在 `name` 這個小標題底下。
-    fn menu(&self, _now: NaiveDateTime, _config: &Config) -> Vec<(u32, String, Icon)> {
+    /// 這個模組要放進右鍵選單的項目（編號是模組自己的）。選單上沒有功能名稱的小標題，文字要自己看得懂。
+    fn menu(&self, _now: NaiveDateTime, _config: &Config) -> Vec<MenuRow> {
         Vec::new()
     }
     /// 正在進行的專注／休息（只有專注模組會有）：核心依它讓桌寵安靜、暫停休息提醒、顯示倒數。
@@ -109,12 +109,30 @@ pub struct Session {
     pub since: Option<NaiveDateTime>,
 }
 
+/// 右鍵選單上的一個項目：(編號, 文字, 圖示)。
+pub type MenuItem = (u32, String, Icon);
+
+/// 右鍵選單上的一行：一個項目，或成對的兩個左右並排（今天／明天天氣之類）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum MenuRow {
+    One(MenuItem),
+    Pair(MenuItem, MenuItem),
+}
+
+impl MenuRow {
+    fn renumber(self, f: impl Fn(u32) -> u32) -> Self {
+        match self {
+            Self::One((id, label, icon)) => Self::One((f(id), label, icon)),
+            Self::Pair((a, la, ia), (b, lb, ib)) => Self::Pair((f(a), la, ia), (f(b), lb, ib)),
+        }
+    }
+}
+
 /// 右鍵選單上一個模組的那一組。
 pub struct MenuGroup {
     pub module: &'static str,
-    pub name: &'static str,
-    /// (選單編號, 文字, 圖示)。
-    pub items: Vec<(u32, String, Icon)>,
+    /// 編號已換成選單編號。
+    pub rows: Vec<MenuRow>,
 }
 
 /// 選單編號：模組 `i` 的項目是 `MENU_BASE + i * MENU_STRIDE + 自己的編號`。
@@ -194,13 +212,10 @@ impl ModuleHost {
             .enumerate()
             .map(|(i, m)| MenuGroup {
                 module: m.id(),
-                name: m.name(),
-                items: m
+                rows: m
                     .menu(now, config)
                     .into_iter()
-                    .map(|(local, label, icon)| {
-                        (MENU_BASE + i as u32 * MENU_STRIDE + local, label, icon)
-                    })
+                    .map(|row| row.renumber(|local| MENU_BASE + i as u32 * MENU_STRIDE + local))
                     .collect(),
             })
             .collect()
@@ -320,8 +335,8 @@ mod tests {
         fn restore_card(&mut self, _key: &str, card: Card, _now: NaiveDateTime) -> Option<Card> {
             Some(card)
         }
-        fn menu(&self, _now: NaiveDateTime, _config: &Config) -> Vec<(u32, String, Icon)> {
-            vec![(3, "做事".into(), Icon::Check)]
+        fn menu(&self, _now: NaiveDateTime, _config: &Config) -> Vec<MenuRow> {
+            vec![MenuRow::One((3, "做事".into(), Icon::Check))]
         }
         fn on_event(&mut self, event: &ModuleEvent, ctx: &mut Ctx) {
             if let ModuleEvent::Menu(3) = event {
@@ -380,7 +395,10 @@ mod tests {
         let menu = host.menu(now, &config);
         assert_eq!(menu.len(), 1);
         out.clear();
-        host.menu_clicked(menu[0].items[0].0, now, &config, &mut out);
+        let MenuRow::One((id, ..)) = &menu[0].rows[0] else {
+            panic!("one item");
+        };
+        host.menu_clicked(*id, now, &config, &mut out);
         assert!(
             matches!(&out[0].1, Request::Card { card: Card::Info { title, .. }, .. } if title == "menu")
         );

@@ -1,5 +1,5 @@
 //! 右鍵選單（桌寵身上、托盤圖示共用）：自己畫的分層視窗，跟提醒卡同一套長相 ——
-//! Windows 內建的選單跟桌寵的畫風搭不起來。項目依功能分組，每組一個小標題；
+//! Windows 內建的選單跟桌寵的畫風搭不起來。成對的兩個項目（今天／明天天氣）左右並排在同一行；
 //! 放哪些項目由呼叫端決定（沒開的功能整組不放）。
 //!
 //! 有下一層的項目，滑鼠移上去就在旁邊展開第二個視窗（只支援兩層）。第二層不搶焦點：
@@ -62,6 +62,8 @@ pub struct Item {
     pub checked: bool,
     /// 第二層；有的話右邊畫箭頭，滑鼠移上去就展開。
     pub children: Vec<Entry>,
+    /// 跟上一個項目並排在同一行，佔右半邊（兩個都不能有下一層）。
+    pub beside: bool,
 }
 
 impl Item {
@@ -74,8 +76,22 @@ impl Item {
             picture: None,
             checked: false,
             children: Vec::new(),
+            beside: false,
         })
     }
+
+    /// 跟上一個項目並排的右半邊。
+    pub fn beside(id: u32, label: impl Into<String>, icon: Icon) -> Entry {
+        let mut entry = Self::entry(id, label, icon);
+        if let Entry::Item(item) = &mut entry {
+            item.beside = true;
+        }
+        entry
+    }
+}
+
+fn is_beside(entry: &Entry) -> bool {
+    matches!(entry, Entry::Item(Item { beside: true, .. }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -203,7 +219,8 @@ impl MenuPainter {
         self.lead = if has_picture { PICTURE_DIP } else { ICON_DIP } * s;
         let text_left = side + self.lead + side;
         let mut texts = Vec::new();
-        let mut width = MIN_WIDTH_DIP * s;
+        // 每一項至少要多寬（文字加兩邊）；並排的一行兩格一樣寬，要兩倍。
+        let mut needs = Vec::new();
         for e in &entries {
             let text = match e {
                 Entry::Header(label) => Some((label.as_str(), &caption, side + side)),
@@ -231,11 +248,20 @@ impl MenuPainter {
                     };
                     let mut m = DWRITE_TEXT_METRICS::default();
                     unsafe { layout.GetMetrics(&mut m)? };
-                    width = width.max((m.widthIncludingTrailingWhitespace + extra).ceil());
+                    needs.push((m.widthIncludingTrailingWhitespace + extra).ceil());
                     Some((layout, m.height))
                 }
-                None => None,
+                None => {
+                    needs.push(0.0);
+                    None
+                }
             });
+        }
+        let mut width = MIN_WIDTH_DIP * s;
+        for (i, (e, need)) in entries.iter().zip(&needs).enumerate() {
+            let paired = is_beside(e) || entries.get(i + 1).is_some_and(is_beside);
+            // 並排的左半格文字後面是分隔線，多留一段空才不會貼上去。
+            width = width.max(if paired { (need + side) * 2.0 } else { *need });
         }
         let margin = (theme::SHADOW_POPUP_BLUR * s).ceil();
         let pad = theme::SPACE_1 * s;
@@ -248,17 +274,28 @@ impl MenuPainter {
                 Entry::Item(_) => ROW_DIP,
                 Entry::Separator => SEPARATOR_DIP,
             } * s;
-            let rect = D2D_RECT_F {
+            let mut rect = D2D_RECT_F {
                 left,
                 top: y,
                 right: left + width,
                 bottom: y + h,
             };
+            if is_beside(e) {
+                // 跟上一個項目同一行：上一個縮成左半邊，這個佔右半邊。
+                rect.top -= h;
+                rect.bottom -= h;
+                y -= h;
+                let mid = (left + width / 2.0).round();
+                if let Some(prev) = self.rows.last_mut() {
+                    prev.rect.right = mid;
+                }
+                rect.left = mid;
+            }
             let text = text.map(|(layout, th)| {
                 let x = if matches!(e, Entry::Header(_)) {
                     left + side
                 } else {
-                    left + text_left
+                    rect.left + text_left
                 };
                 // 小標題貼著下面那組，不置中。
                 let ty = if matches!(e, Entry::Header(_)) {
@@ -395,6 +432,26 @@ impl MenuPainter {
                                 brush,
                             );
                         }
+                        // 並排的兩格中間一條短直線，看得出是兩個項目；滑過其中一格時反白已經分得出來，不畫。
+                        let lit = |k: usize| hover == Some(k) || pressed == Some(k);
+                        if item.beside && !lit(i) && !lit(i - 1) {
+                            let x = r.left.floor() + 0.5;
+                            let inset = theme::SPACE_2 * s;
+                            brush.SetColor(&palette.border.d2d());
+                            rt.DrawLine(
+                                Vector2 {
+                                    X: x,
+                                    Y: r.top + inset,
+                                },
+                                Vector2 {
+                                    X: x,
+                                    Y: r.bottom - inset,
+                                },
+                                brush,
+                                s,
+                                None,
+                            );
+                        }
                         let mid_y = (r.top + r.bottom) / 2.0;
                         if let Some((bitmap, bw, bh)) =
                             item.picture.as_ref().and_then(|p| self.pictures.get(p))
@@ -447,19 +504,12 @@ impl MenuPainter {
         }
     }
 
-    /// 能點的項目裡，從 `from` 往上或往下一個（鍵盤）。
     fn step(&self, from: Option<usize>, down: bool) -> Option<usize> {
-        let items: Vec<usize> = (0..self.entries.len())
-            .filter(|&i| self.item(i).is_some())
-            .collect();
-        let pos = from.and_then(|h| items.iter().position(|&i| i == h));
-        let next = match (pos, down) {
-            (None, true) => 0,
-            (None, false) => items.len().checked_sub(1)?,
-            (Some(p), true) => (p + 1) % items.len(),
-            (Some(p), false) => (p + items.len() - 1) % items.len(),
-        };
-        items.get(next).copied()
+        step(&self.entries, from, down)
+    }
+
+    fn across(&self, from: usize, right: bool) -> Option<usize> {
+        across(&self.entries, from, right)
     }
 
     /// 截圖工具用：排版並畫一個選單（不開視窗）。
@@ -473,6 +523,34 @@ impl MenuPainter {
         let size = self.layout(entries, s)?;
         self.paint(palette, hover, None)?;
         Ok(size)
+    }
+}
+
+/// 能點的項目裡，從 `from` 往上或往下一行（鍵盤）：並排的一行停在左半格。
+fn step(entries: &[Entry], from: Option<usize>, down: bool) -> Option<usize> {
+    let items: Vec<usize> = (0..entries.len())
+        .filter(|&i| matches!(&entries[i], Entry::Item(it) if !it.beside))
+        .collect();
+    let from = from.map(|h| if is_beside(&entries[h]) { h - 1 } else { h });
+    let pos = from.and_then(|h| items.iter().position(|&i| i == h));
+    let next = match (pos, down) {
+        (None, true) => 0,
+        (None, false) => items.len().checked_sub(1)?,
+        (Some(p), true) => (p + 1) % items.len(),
+        (Some(p), false) => (p + items.len() - 1) % items.len(),
+    };
+    items.get(next).copied()
+}
+
+/// 同一行並排的另一格（左右鍵）：`right` = 從左半格往右。
+fn across(entries: &[Entry], from: usize, right: bool) -> Option<usize> {
+    if right {
+        entries
+            .get(from + 1)
+            .is_some_and(is_beside)
+            .then_some(from + 1)
+    } else {
+        is_beside(entries.get(from)?).then(|| from - 1)
     }
 }
 
@@ -874,9 +952,16 @@ impl PopupMenu {
         if is(VK_ESCAPE) {
             return Ok(Some(Outcome::Close));
         }
+        let across = (is(VK_LEFT) || is(VK_RIGHT))
+            .then_some(self.main.hover)
+            .flatten()
+            .and_then(|i| self.painter.across(i, is(VK_RIGHT)));
         if is(VK_DOWN) || is(VK_UP) {
             self.close_sub();
             self.main.hover = self.painter.step(self.main.hover, is(VK_DOWN));
+            self.redraw_main()?;
+        } else if let Some(j) = across {
+            self.main.hover = Some(j);
             self.redraw_main()?;
         } else if is(VK_RETURN) || is(VK_SPACE) || is(VK_RIGHT) {
             let Some(i) = self.main.hover else {
@@ -895,5 +980,42 @@ impl PopupMenu {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 0 標題、1 一般、2+3 並排、4 分隔線、5 一般。
+    fn entries() -> Vec<Entry> {
+        vec![
+            Entry::Header("小柚".into()),
+            Item::entry(1, "新增提醒…", Icon::Bell),
+            Item::entry(2, "今天天氣", Icon::Sun),
+            Item::beside(3, "明天天氣", Icon::Cloud),
+            Entry::Separator,
+            Item::entry(4, "結束", Icon::Power),
+        ]
+    }
+
+    #[test]
+    fn up_down_moves_by_row_and_left_right_moves_within_a_pair() {
+        let e = entries();
+        assert_eq!(
+            step(&e, Some(1), true),
+            Some(2),
+            "down lands on the left half"
+        );
+        assert_eq!(across(&e, 2, true), Some(3));
+        assert_eq!(
+            step(&e, Some(3), true),
+            Some(5),
+            "down from the right half goes to the next row"
+        );
+        assert_eq!(step(&e, Some(3), false), Some(1));
+        assert_eq!(across(&e, 3, false), Some(2));
+        assert_eq!(across(&e, 3, true), None, "no third cell");
+        assert_eq!(across(&e, 1, true), None, "a single row has no other half");
     }
 }

@@ -424,6 +424,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                 picture: Some(picture),
                 checked: i == 1,
                 children: Vec::new(),
+                beside: false,
             })
         })
         .collect();
@@ -436,16 +437,17 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         picture: None,
         checked: false,
         children: children.clone(),
+        beside: false,
     };
     let play = vec![
         Item::entry(33, "幫我決定…", Icon::Dice),
         Item::entry(31, "餵點心", Icon::Cookie),
         Item::entry(32, "丟球", Icon::Ball),
     ];
+    // 功能全開：天氣、視窗歸位是並排的兩格。
     let main = vec![
-        Entry::Header("桌寵".into()),
+        Entry::Header("小柚・陪你第 12 天".into()),
         Item::entry(20, "隱藏桌寵", Icon::EyeOff),
-        Item::entry(1, "陪你第 12 天", Icon::Heart),
         Entry::Item(switch.clone()),
         Entry::Item(Item {
             id: 3,
@@ -454,21 +456,24 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             picture: None,
             checked: false,
             children: play.clone(),
+            beside: false,
         }),
-        Entry::Header("提醒".into()),
+        Entry::Separator,
+        Item::entry(4, "開始專注 25 分鐘", Icon::Clock),
         Item::entry(5, "新增提醒…", Icon::Bell),
-        Entry::Header("視窗歸位".into()),
-        Item::entry(6, "記住目前位置", Icon::Save),
-        Item::entry(7, "恢復位置", Icon::RotateCcw),
+        Item::entry(22, "今天天氣", Icon::Sun),
+        Item::beside(23, "明天天氣", Icon::CloudRain),
+        Item::entry(6, "記住視窗位置", Icon::Save),
+        Item::beside(7, "恢復視窗位置", Icon::RotateCcw),
+        Item::entry(24, "傳話紀錄（2）", Icon::History),
         Entry::Separator,
         Item::entry(8, "設定…", Icon::Settings),
         Item::entry(9, "結束", Icon::Power),
     ];
     // 藏起來時從托盤打開的選單：第一項是「顯示桌寵」，沒有點心和球。
     let hidden = vec![
-        Entry::Header("桌寵".into()),
+        Entry::Header("小柚・陪你第 12 天".into()),
         Item::entry(21, "顯示桌寵", Icon::Eye),
-        Item::entry(1, "陪你第 12 天", Icon::Heart),
         Entry::Item(switch.clone()),
         Entry::Separator,
         Item::entry(8, "設定…", Icon::Settings),
@@ -492,6 +497,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     for palette in [&theme::LIGHT, &theme::DARK] {
         for (entries, hover) in [
             (main.clone(), Some(3)),
+            (main.clone(), Some(8)),
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
             (hidden.clone(), Some(1)),

@@ -24,7 +24,7 @@ use windows::core::{BOOL, PWSTR};
 
 use crate::icons::Icon;
 use crate::log;
-use crate::modules::{Ctx, Module, ModuleEvent};
+use crate::modules::{Ctx, MenuRow, Module, ModuleEvent};
 use crate::platforms::is_click_through;
 
 /// 螢幕接上時 WM_DISPLAYCHANGE 會在約 1 秒內連發，Windows 也會在那之後約 1 秒內停止搬視窗；
@@ -365,16 +365,12 @@ impl Module for WindowRestore {
         }
     }
 
-    /// 跟設定程式那一頁的按鈕同名。
-    fn menu(
-        &self,
-        _now: chrono::NaiveDateTime,
-        _config: &petkit::config::Config,
-    ) -> Vec<(u32, String, Icon)> {
-        vec![
-            (MENU_SAVE, "記住目前位置".into(), Icon::Save),
-            (MENU_RESTORE, "恢復位置".into(), Icon::RotateCcw),
-        ]
+    /// 跟設定程式那一頁的按鈕同名；選單上沒有「視窗歸位」的小標題，字裡要講出是視窗。
+    fn menu(&self, _now: chrono::NaiveDateTime, _config: &petkit::config::Config) -> Vec<MenuRow> {
+        vec![MenuRow::Pair(
+            (MENU_SAVE, "記住視窗位置".into(), Icon::Save),
+            (MENU_RESTORE, "恢復視窗位置".into(), Icon::RotateCcw),
+        )]
     }
 
     /// 只丟會自己消失的通知卡（「搬回原位囉」），沒有要按完成的卡；重開不用再跳。

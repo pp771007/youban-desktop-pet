@@ -55,7 +55,7 @@ use crate::holiday_sync::{self, WM_HOLIDAYS_UPDATED};
 use crate::icons::Icon;
 use crate::log;
 use crate::memwatch::{self, MemWatch};
-use crate::modules::{ModuleEvent, ModuleHost, Request};
+use crate::modules::{MenuRow, ModuleEvent, ModuleHost, Request};
 use crate::paths;
 use crate::pet_fetch::{self, WM_PET_DOWNLOADED};
 use crate::platforms;
@@ -195,7 +195,6 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const MENU_EXIT: u32 = 1;
 const MENU_ADD_REMINDER: u32 = 10;
 const MENU_SETTINGS: u32 = 11;
-const MENU_DAYS: u32 = 12;
 const MENU_FEED: u32 = 13;
 const MENU_BALL: u32 = 14;
 /// 打開桌寵清單那一層（本身不會被選到）。
@@ -1832,22 +1831,14 @@ impl App {
         })
     }
 
-    /// 右鍵選單：桌寵自己的一組，再來每個開著的功能一組（標題是功能名稱），最後是設定與結束。
+    /// 右鍵選單：標題是名字和陪伴天數，底下桌寵自己的一組，分隔線後是開著的功能（沒有各功能的小標題，
+    /// 選單才不會長到一個螢幕放不下），最後是設定與結束。
     fn menu_entries(&self, pets: &[PetChoice]) -> Vec<Entry> {
-        let mut entries = vec![Entry::Header(
-            self.config
-                .given_name(&self.pack.id)
-                .unwrap_or("桌寵")
-                .into(),
-        )];
-        let days = self.companions.days(&self.pack.id);
-        if days > 0 {
-            entries.push(Item::entry(
-                MENU_DAYS,
-                format!("陪你第 {days} 天"),
-                Icon::Heart,
-            ));
-        }
+        let name = self.config.given_name(&self.pack.id).unwrap_or("桌寵");
+        let mut entries = vec![Entry::Header(match self.companions.days(&self.pack.id) {
+            0 => name.to_string(),
+            days => format!("{name}・陪你第 {days} 天"),
+        })];
         let mut choices: Vec<Entry> = pets
             .iter()
             .enumerate()
@@ -1859,6 +1850,7 @@ impl App {
                     picture: Some(p.picture.clone()),
                     checked: p.id == self.pack.id,
                     children: Vec::new(),
+                    beside: false,
                 })
             })
             .collect();
@@ -1871,6 +1863,7 @@ impl App {
             picture: None,
             checked: false,
             children: choices,
+            beside: false,
         }));
         // 隱藏／顯示是同一個開關，兩種狀態都在標題下第一格（藏著時選單從托盤打開，要一眼找到）。
         // 藏著時點心和球沒有桌寵接，不放。
@@ -1894,16 +1887,13 @@ impl App {
                     Item::entry(MENU_FEED, "餵點心", Icon::Cookie),
                     Item::entry(MENU_BALL, "丟球", Icon::Ball),
                 ],
+                beside: false,
             }));
         }
+        let mut features = Vec::new();
         for group in self.modules.menu(local_now(), &self.config) {
-            let mut items: Vec<Entry> = group
-                .items
-                .into_iter()
-                .map(|(id, label, icon)| Item::entry(id, label, icon))
-                .collect();
             if group.module == reminder_module::ID {
-                items.insert(0, Item::entry(MENU_ADD_REMINDER, "新增提醒…", Icon::Bell));
+                features.push(Item::entry(MENU_ADD_REMINDER, "新增提醒…", Icon::Bell));
             }
             if group.module == relay_module::ID {
                 let unread = RelayLog::load(&paths::relay_log_file()).map_or(0, |l| l.unread());
@@ -1911,12 +1901,21 @@ impl App {
                     0 => "傳話紀錄".to_string(),
                     n => format!("傳話紀錄（{n}）"),
                 };
-                items.insert(0, Item::entry(MENU_RELAY_LOG, label, Icon::History));
+                features.push(Item::entry(MENU_RELAY_LOG, label, Icon::History));
             }
-            if !items.is_empty() {
-                entries.push(Entry::Header(group.name.into()));
-                entries.extend(items);
+            for row in group.rows {
+                match row {
+                    MenuRow::One((id, label, icon)) => features.push(Item::entry(id, label, icon)),
+                    MenuRow::Pair((a, la, ia), (b, lb, ib)) => {
+                        features.push(Item::entry(a, la, ia));
+                        features.push(Item::beside(b, lb, ib));
+                    }
+                }
             }
+        }
+        if !features.is_empty() {
+            entries.push(Entry::Separator);
+            entries.extend(features);
         }
         entries.push(Entry::Separator);
         entries.push(Item::entry(MENU_SETTINGS, "設定…", Icon::Settings));
@@ -1966,7 +1965,7 @@ impl App {
             MENU_ADD_REMINDER => self.open_settings(Some(SETTINGS_PAGE_REMINDERS)),
             MENU_RELAY_LOG => self.open_settings(Some(SETTINGS_PAGE_RELAY)),
             MENU_SETTINGS => self.open_settings(None),
-            MENU_DAYS | MENU_PET_SETTINGS => self.open_settings(Some(SETTINGS_PAGE_PETS)),
+            MENU_PET_SETTINGS => self.open_settings(Some(SETTINGS_PAGE_PETS)),
             MENU_FEED => self.spawn_toy(false),
             MENU_BALL => self.spawn_toy(true),
             MENU_DECIDE => self.open_decide(),

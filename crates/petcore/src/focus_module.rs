@@ -9,7 +9,7 @@ use petkit::reminders::Style;
 
 use crate::bubble::{Card, CardAction};
 use crate::icons::Icon;
-use crate::modules::{Ctx, Module, ModuleEvent, Session};
+use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Session};
 
 /// 模組代號（設定的功能開關、卡片歸屬都用它）。
 pub const ID: &str = "focus";
@@ -262,11 +262,11 @@ impl Module for FocusModule {
         }
     }
 
-    fn menu(&self, now: NaiveDateTime, config: &Config) -> Vec<(u32, String, Icon)> {
-        match self.status() {
-            None => vec![(MENU_START, start_label(config.focus_minutes), Icon::Clock)],
-            Some(s) => vec![(MENU_STOP, s.stop_label(now), Icon::Stop)],
-        }
+    fn menu(&self, now: NaiveDateTime, config: &Config) -> Vec<MenuRow> {
+        vec![MenuRow::One(match self.status() {
+            None => (MENU_START, start_label(config.focus_minutes), Icon::Clock),
+            Some(s) => (MENU_STOP, s.stop_label(now), Icon::Stop),
+        })]
     }
 
     fn session(&self, now: NaiveDateTime) -> Option<Session> {

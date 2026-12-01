@@ -509,7 +509,7 @@ for (const scheme of ['light', 'dark']) {
 
     // 視窗歸位：送指令給核心
     await page.locator('.nav-item[data-page="windows"]').click();
-    await page.getByRole('button', { name: '記住目前位置' }).click();
+    await page.getByRole('button', { name: '記住視窗位置' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'saveLayout')), 'save layout sends command');
     await page.getByRole('checkbox', { name: '記住新視窗時說一聲' }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.announceNewWindows) === false, 'new-window announcement switch writes config');
@@ -642,7 +642,7 @@ for (const scheme of ['light', 'dark']) {
     await page.evaluate(() => { window.__mock.running = false; });
     await page.waitForSelector('#core-banner:not([hidden])', { timeout: 5000 });
     await page.locator('.nav-item[data-page="windows"]').click();
-    check(await page.getByRole('button', { name: '記住目前位置' }).isDisabled(), 'core-dependent button disabled when core stopped');
+    check(await page.getByRole('button', { name: '記住視窗位置' }).isDisabled(), 'core-dependent button disabled when core stopped');
   }
 
   await page.locator('.nav-item[data-page="reminders"]').click();

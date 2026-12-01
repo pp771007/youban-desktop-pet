@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::bubble::{Card, CardAction, Tone};
 use crate::icons::Icon;
 use crate::log;
-use crate::modules::{Ctx, Module, ModuleEvent};
+use crate::modules::{Ctx, MenuRow, Module, ModuleEvent};
 
 pub const ID: &str = "weather";
 
@@ -493,11 +493,11 @@ impl Module for WeatherModule {
         }
     }
 
-    fn menu(&self, now: NaiveDateTime, config: &Config) -> Vec<(u32, String, Icon)> {
+    fn menu(&self, now: NaiveDateTime, config: &Config) -> Vec<MenuRow> {
         if Self::town(config).is_none() {
             return Vec::new();
         }
-        vec![
+        vec![MenuRow::Pair(
             (
                 MENU_TODAY,
                 "今天天氣".to_owned(),
@@ -508,7 +508,7 @@ impl Module for WeatherModule {
                 "明天天氣".to_owned(),
                 self.summary_icon(config, now, Day::Tomorrow),
             ),
-        ]
+        )]
     }
 
     /// 要按完成的天氣框重開後：同一天的照樣再跳，過了那天就不跳（「今天」的框隔天看是錯的）。
