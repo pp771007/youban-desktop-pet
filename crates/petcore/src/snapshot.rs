@@ -501,7 +501,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     }
     // 幫我決定：便條紙（空的、有最近用過的、打到一半在組字、滿了），打開的紙條（平常、滑過、問要不要）。
     let mut note = NotePainter::new(&gfx)?;
-    let recent = vec![
+    let recent = [
         vec!["拉麵".to_string(), "便當".into(), "滷肉飯".into()],
         vec!["要不要去運動".to_string()],
     ];
@@ -513,7 +513,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         for (text, recent, slips, full, hover) in [
             (&empty, &[][..], 0, false, None),
             (&typing, &recent[..], 2, false, Some(NoteHit::Recent(0))),
-            (&empty, &recent[..1], 8, true, Some(NoteHit::Start)),
+            (&empty, &recent[..1], 8, true, Some(NoteHit::Forget(0))),
         ] {
             note.draw(&NoteScene {
                 text,
@@ -523,6 +523,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                 hover,
                 pressed: None,
                 caret_on: true,
+                // 滿了那張畫成按著 Enter 的樣子（鍵帽沉下去）。
+                enter_down: full,
                 palette,
                 s,
             })?;

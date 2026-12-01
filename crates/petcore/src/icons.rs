@@ -54,6 +54,7 @@ pub enum Icon {
     Snowflake,
     Yarn,
     Dice,
+    EnterKey,
 }
 
 impl Icon {
@@ -93,6 +94,7 @@ impl Icon {
             Icon::Snowflake => include_str!("../../petsettings/ui/icons/snowflake.svg"),
             Icon::Yarn => include_str!("../../petsettings/ui/icons/yarn.svg"),
             Icon::Dice => include_str!("../../petsettings/ui/icons/dice.svg"),
+            Icon::EnterKey => include_str!("../../petsettings/ui/icons/enter-key.svg"),
         }
     }
 }

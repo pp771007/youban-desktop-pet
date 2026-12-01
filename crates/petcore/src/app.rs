@@ -3039,11 +3039,14 @@ impl App {
     /// - 柚伴剛打開那一分鐘：從不離開電腦、下班直接關機的人，只等「離開時」就永遠換不上。
     /// - 人離開電腦一陣子：但全螢幕看影片、專注時也會很久不碰滑鼠，那兩種不算。
     ///
-    /// 頭上有框時不換：自己消失的那種重開就沒了。
+    /// 頭上有框時不換：自己消失的那種重開就沒了。正在幫忙決定也不換（重開就斷在一半）。
     fn quiet_for_update(&self, now: f64) -> bool {
         let starting = now < UPDATE_AT_START_SECS;
         let away = idle_input_secs() >= UPDATE_AWAY_SECS && !self.fullscreen && !self.focusing();
-        (starting || away) && self.cards.is_empty() && self.transition.is_none()
+        (starting || away)
+            && self.cards.is_empty()
+            && self.transition.is_none()
+            && self.decide.is_none()
     }
 
     /// 設定裡按了「檢查更新」：不等每天的定時檢查，也不管自動更新有沒有開。

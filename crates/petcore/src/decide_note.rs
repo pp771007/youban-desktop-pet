@@ -14,7 +14,7 @@ use crate::bubble::popup_shadow;
 use crate::decide::MAX_CHARS;
 use crate::icons::{Icon, Icons};
 use crate::render::{Canvas, Gfx, TRANSPARENT};
-use crate::theme::{self, Palette};
+use crate::theme::{self, Palette, Rgba};
 
 const WIDTH_DIP: f32 = 260.0;
 const PAD_DIP: f32 = theme::SPACE_4;
@@ -25,8 +25,22 @@ const CHIP_DIP: f32 = 28.0;
 const CHIP_ICON_DIP: f32 = 14.0;
 const INPUT_DIP: f32 = 36.0;
 const BUTTON_DIP: f32 = 36.0;
-const BUTTON_WIDTH_DIP: f32 = 104.0;
+/// 寬到放得下「交給我～」加上 Enter 鍵帽（有沒有鍵帽都一樣寬，按鈕才不會一下長一下短）。
+const BUTTON_WIDTH_DIP: f32 = 160.0;
 const CARET_WIDTH_DIP: f32 = 1.5;
+/// 最近用過那一列右邊的 ✕。
+const FORGET_GLYPH_DIP: f32 = 12.0;
+/// Enter 鍵帽：標在「現在按 Enter 會做的事」上 —— 輸入框有字時在框的右邊（放進去），
+/// 框空了、地上有紙條時在「交給我～」上（開始抽）。
+const KEY_WIDTH_DIP: f32 = 58.0;
+const KEY_HEIGHT_DIP: f32 = 20.0;
+const KEY_PAD_DIP: f32 = 5.0;
+const KEY_GLYPH_DIP: f32 = 12.0;
+/// 鍵帽的厚度（底下那條邊）：按下去時鍵面沉這麼多、邊不見。
+const KEY_DEPTH_DIP: f32 = 2.0;
+/// 底邊比鍵面的外框深多少（往黑混）。
+const KEY_EDGE_ALPHA: f32 = 0.55;
+const KEY_LABEL: &str = "Enter";
 /// 最近用過的那幾組，選項之間用這個隔開。
 const CHIP_JOIN: &str = "・";
 const LOCALE: &str = "zh-tw";
@@ -130,8 +144,10 @@ impl NoteText {
 /// 便條紙上可以點的地方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteHit {
-    /// 最近用過的第幾組。
+    /// 最近用過的第幾組（整組叫回來）。
     Recent(usize),
+    /// 那一組右邊的 ✕（從紀錄裡拿掉）。
+    Forget(usize),
     Close,
     Start,
 }
@@ -146,6 +162,8 @@ pub struct NoteScene<'a> {
     pub pressed: Option<NoteHit>,
     /// 游標這一格亮著（閃爍）。
     pub caret_on: bool,
+    /// Enter 正被按著：鍵帽沉下去。
+    pub enter_down: bool,
     pub palette: &'a Palette,
     pub s: f32,
 }
@@ -156,6 +174,7 @@ struct Formats {
     body: IDWriteTextFormat,
     chip: IDWriteTextFormat,
     button: IDWriteTextFormat,
+    key: IDWriteTextFormat,
 }
 
 pub struct NotePainter {
@@ -194,6 +213,11 @@ impl NotePainter {
             (w * s + 2.0 * margin).ceil() as i32,
             (h * s + 2.0 * margin).ceil() as i32,
         )
+    }
+
+    /// 某個可點的地方在哪（測試指令拿來模擬點它）。
+    pub fn rect_of(&self, hit: NoteHit) -> Option<D2D_RECT_F> {
+        self.hits.iter().find(|(h, _)| *h == hit).map(|(_, r)| *r)
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<NoteHit> {
@@ -237,6 +261,7 @@ impl NotePainter {
             body: make(theme::FONT_SIZE_BODY, false, false)?,
             chip: make(theme::FONT_SIZE_CAPTION, false, false)?,
             button: make(theme::FONT_SIZE_BODY, true, true)?,
+            key: make(theme::FONT_SIZE_CAPTION, true, true)?,
         });
         Ok(())
     }
@@ -260,6 +285,13 @@ impl NotePainter {
             .icons
             .doc(Icon::Close, p.text_muted, CLOSE_GLYPH_DIP * s);
         let recent_doc = self.icons.doc(Icon::History, p.accent, CHIP_ICON_DIP * s);
+        let forget_doc = self
+            .icons
+            .doc(Icon::Close, p.text_muted, FORGET_GLYPH_DIP * s);
+        // ↵：輸入框裡的用淡色，按鈕上的用按鈕字的顏色。
+        let enter_docs = [p.text_muted, p.on_accent]
+            .map(|c| self.icons.doc(Icon::EnterKey, c, KEY_GLYPH_DIP * s));
+        let mut enter_at: Vec<(D2D_RECT_F, usize)> = Vec::new();
         self.hits.clear();
         let f = self.formats.as_ref().expect("formats ready");
         let rt = &self.canvas.rt;
@@ -330,13 +362,31 @@ impl NotePainter {
                 let st = state(NoteHit::Recent(i));
                 b.SetColor(&[p.surface_sunken, p.border, p.border_strong][st].d2d());
                 rt.FillRoundedRectangle(&round(chip, theme::RADIUS_SM * s), b);
+                let forget = D2D_RECT_F {
+                    left: chip.right - CHIP_DIP * s,
+                    ..chip
+                };
+                let fst = state(NoteHit::Forget(i));
+                if fst > 0 {
+                    b.SetColor(&[p.border, p.border, p.border_strong][fst].d2d());
+                    rt.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: center(forget),
+                            radiusX: CHIP_DIP * s * 0.38,
+                            radiusY: CHIP_DIP * s * 0.38,
+                        },
+                        b,
+                    );
+                }
                 let label = D2D_RECT_F {
                     left: chip.left + (theme::SPACE_2 + CHIP_ICON_DIP + theme::SPACE_2) * s,
-                    right: chip.right - theme::SPACE_2 * s,
+                    right: forget.left,
                     ..chip
                 };
                 b.SetColor(&p.text.d2d());
                 text_trimmed(rt, &self.gfx, &set.join(CHIP_JOIN), &f.chip, label, b)?;
+                // ✕ 排前面：點的判斷先找到它，才不會被整列吃掉。
+                self.hits.push((NoteHit::Forget(i), forget));
                 self.hits.push((NoteHit::Recent(i), chip));
                 y += CHIP_DIP * s + theme::SPACE_1 * s;
             }
@@ -356,12 +406,28 @@ impl NotePainter {
             rt.FillRoundedRectangle(&round(input, r), b);
             b.SetColor(&if sc.full { p.border } else { p.focus }.d2d());
             rt.DrawRoundedRectangle(&round(input, r), b, if sc.full { s } else { 2.0 * s }, None);
+            let (line, comp, caret_at) = sc.text.display();
+            let enter_adds = !line.is_empty() && !sc.full;
+            let key_room = if enter_adds {
+                (KEY_WIDTH_DIP + theme::SPACE_2) * s
+            } else {
+                0.0
+            };
             let inner = D2D_RECT_F {
                 left: input.left + theme::SPACE_3 * s,
-                right: input.right - theme::SPACE_3 * s,
+                right: input.right - theme::SPACE_3 * s - key_room,
                 ..input
             };
-            let (line, comp, caret_at) = sc.text.display();
+            if enter_adds {
+                let key = key_rect(input.right - theme::SPACE_2 * s, center(input).Y, s);
+                let look = KeyLook {
+                    edge: p.border_strong,
+                    face: p.surface_sunken,
+                    ink: p.text_muted,
+                };
+                let glyph = keycap(rt, &f.key, key, look, sc.enter_down, s, b);
+                enter_at.push((glyph, 0));
+            }
             let wide: Vec<u16> = line.encode_utf16().collect();
             let layout = self.gfx.dwrite.CreateTextLayout(
                 &wide,
@@ -436,8 +502,25 @@ impl NotePainter {
             };
             b.SetColor(&fill.d2d());
             rt.FillRoundedRectangle(&round(start, r), b);
+            let enter_starts = ready && sc.text.is_empty();
+            let label = if enter_starts {
+                let key = key_rect(start.right - theme::SPACE_2 * s, center(start).Y, s);
+                let look = KeyLook {
+                    edge: ink,
+                    face: fill,
+                    ink,
+                };
+                let glyph = keycap(rt, &f.key, key, look, sc.enter_down, s, b);
+                enter_at.push((glyph, 1));
+                D2D_RECT_F {
+                    right: key.left,
+                    ..start
+                }
+            } else {
+                start
+            };
             b.SetColor(&ink.d2d());
-            text(rt, "交給我～", &f.button, start, b)?;
+            text(rt, "交給我～", &f.button, label, b)?;
             if ready {
                 self.hits.push((NoteHit::Start, start));
             }
@@ -449,10 +532,10 @@ impl NotePainter {
                 self.icons
                     .draw(doc, &Matrix3x2::translation(c.X - g / 2.0, c.Y - g / 2.0));
             }
-            if let Some(doc) = &recent_doc {
-                let g = CHIP_ICON_DIP * s;
-                for (hit, rect) in &self.hits {
-                    if let NoteHit::Recent(_) = hit {
+            for (hit, rect) in &self.hits {
+                match (hit, &recent_doc, &forget_doc) {
+                    (NoteHit::Recent(_), Some(doc), _) => {
+                        let g = CHIP_ICON_DIP * s;
                         self.icons.draw(
                             doc,
                             &Matrix3x2::translation(
@@ -461,6 +544,19 @@ impl NotePainter {
                             ),
                         );
                     }
+                    (NoteHit::Forget(_), _, Some(doc)) => {
+                        let g = FORGET_GLYPH_DIP * s;
+                        let c = center(*rect);
+                        self.icons
+                            .draw(doc, &Matrix3x2::translation(c.X - g / 2.0, c.Y - g / 2.0));
+                    }
+                    _ => {}
+                }
+            }
+            for (glyph, which) in enter_at {
+                if let Some(doc) = &enter_docs[which] {
+                    self.icons
+                        .draw(doc, &Matrix3x2::translation(glyph.left, glyph.top));
                 }
             }
             rt.SetTransform(&Matrix3x2::identity());
@@ -485,6 +581,80 @@ fn card_size(recent: usize) -> (f32, f32) {
         + BUTTON_DIP
         + PAD_DIP;
     (WIDTH_DIP, h)
+}
+
+/// Enter 鍵帽的位置：右邊貼著 `right`，上下以 `mid_y` 置中。
+fn key_rect(right: f32, mid_y: f32, s: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: right - KEY_WIDTH_DIP * s,
+        top: mid_y - KEY_HEIGHT_DIP * s / 2.0,
+        right,
+        bottom: mid_y + KEY_HEIGHT_DIP * s / 2.0,
+    }
+}
+
+/// Enter 鍵帽的長相：外框、鍵面（跟底下同色，蓋住厚度那條邊）、字與 ↵ 的顏色。
+struct KeyLook {
+    edge: Rgba,
+    face: Rgba,
+    ink: Rgba,
+}
+
+/// 畫一個有厚度的 Enter 鍵帽（鍵面＋底下一條深色的邊），`down` = 按下去（鍵面沉到底、邊不見）。
+/// 回傳 ↵ 要畫在哪（圖示會改掉畫布的 transform，由呼叫端最後一起畫）。
+fn keycap(
+    rt: &ID2D1DCRenderTarget,
+    format: &IDWriteTextFormat,
+    rect: D2D_RECT_F,
+    look: KeyLook,
+    down: bool,
+    s: f32,
+    brush: &ID2D1SolidColorBrush,
+) -> D2D_RECT_F {
+    let depth = KEY_DEPTH_DIP * s;
+    let sink = if down { depth } else { 0.0 };
+    let face = D2D_RECT_F {
+        top: rect.top + sink,
+        bottom: rect.bottom - depth + sink,
+        ..rect
+    };
+    let pad = KEY_PAD_DIP * s;
+    let g = KEY_GLYPH_DIP * s;
+    let glyph = D2D_RECT_F {
+        left: face.right - pad - g,
+        top: center(face).Y - g / 2.0,
+        right: face.right - pad,
+        bottom: center(face).Y + g / 2.0,
+    };
+    let label = D2D_RECT_F {
+        left: face.left + pad,
+        right: glyph.left,
+        ..face
+    };
+    let r = theme::RADIUS_SM * s * 0.5;
+    let round = |rect: D2D_RECT_F| D2D1_ROUNDED_RECT {
+        rect,
+        radiusX: r,
+        radiusY: r,
+    };
+    unsafe {
+        if !down {
+            // 厚度：鍵面往下錯開一點的深色底，露出底下那條邊。
+            let base = D2D_RECT_F {
+                top: rect.top + depth,
+                ..rect
+            };
+            brush.SetColor(&look.edge.with_alpha(KEY_EDGE_ALPHA));
+            rt.FillRoundedRectangle(&round(base), brush);
+        }
+        brush.SetColor(&look.face.d2d());
+        rt.FillRoundedRectangle(&round(face), brush);
+        brush.SetColor(&look.edge.d2d());
+        rt.DrawRoundedRectangle(&round(face), brush, s, None);
+        brush.SetColor(&look.ink.d2d());
+    }
+    let _ = text(rt, KEY_LABEL, format, label, brush);
+    glyph
 }
 
 fn center(r: D2D_RECT_F) -> Vector2 {

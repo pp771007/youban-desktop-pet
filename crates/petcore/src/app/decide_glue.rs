@@ -29,6 +29,10 @@ const PAPER_CLASS: PCWSTR = w!("YoubanDesktopPet.Paper");
 const CARET_BLINK_SECS: f64 = 0.53;
 /// 便條紙的底邊在牠腳底往上幾個身高（頭頂再上去一點）。
 const NOTE_ABOVE_HEIGHTS: f32 = 1.1;
+/// 便條紙放著這麼久沒人動就自己收起來（它佔著頭上，框會一直等它）。
+const NOTE_IDLE_SECS: f64 = 120.0;
+/// Enter 鍵帽至少沉這麼久（快速點一下也看得出來有按到）。
+const KEY_MIN_PRESS_SECS: f64 = 0.12;
 /// 貼上時按住的 V。
 const VK_V: u16 = b'V' as u16;
 
@@ -44,6 +48,8 @@ pub(super) enum NoteInput {
     Text(String),
     /// 按鍵與有沒有按著 Ctrl。
     Key(u16, bool),
+    /// 放開按鍵（Enter 鍵帽彈回來）。
+    KeyUp(u16),
     /// 輸入法還在組的字（空的 = 組完或取消了）。
     Composing(String),
     /// 輸入法選定的字。
@@ -78,6 +84,21 @@ struct Note {
     dirty: bool,
     caret_on: bool,
     last_blink: f64,
+    /// 上次有人動它（打字、點、滑鼠真的移動）：放著太久就自己收起來，不然排在後面的框會一直等。
+    last_touched: f64,
+    /// 上一次滑鼠移動訊息的位置：游標停著不動、視窗重畫時系統也會補送移動訊息，位置沒變的不算有人動。
+    last_move: (f32, f32),
+    /// Enter 按著、按下去的時間、上一次畫的鍵帽是不是沉著（變了才重畫）。
+    enter_down: bool,
+    enter_down_at: f64,
+    drawn_down: bool,
+}
+
+impl Note {
+    /// 鍵帽沉著：Enter 按著，或剛按下去還不到 `KEY_MIN_PRESS_SECS`（快速點一下也看得到沉一下）。
+    fn key_down(&self, now: f64) -> bool {
+        self.enter_down || now - self.enter_down_at < KEY_MIN_PRESS_SECS
+    }
 }
 
 impl Drop for Note {
@@ -222,6 +243,11 @@ impl App {
             dirty: true,
             caret_on: true,
             last_blink: self.now(),
+            last_touched: self.now(),
+            last_move: (f32::NAN, f32::NAN),
+            enter_down: false,
+            enter_down_at: f64::NEG_INFINITY,
+            drawn_down: false,
         };
         let s = self.dpi_scale();
         let (w, h) = NotePainter::size(history.recent.len(), s);
@@ -269,9 +295,11 @@ impl App {
             hover: n.hover,
             pressed: n.pressed,
             caret_on: n.caret_on || n.text.composing(),
+            enter_down: n.key_down(self.now()),
             palette: &self.palette,
             s,
         };
+        n.drawn_down = scene.enter_down;
         n.painter.draw(&scene)?;
         n.painter.canvas.present(n.hwnd, n.origin, 1.0)?;
         let c = n.painter.caret;
@@ -305,6 +333,15 @@ impl App {
         };
         let mouth = self.mouth_point(now);
         let mut slot = self.decide.take().expect("checked above");
+        if slot
+            .note
+            .as_ref()
+            .is_some_and(|n| now - n.last_touched >= NOTE_IDLE_SECS)
+        {
+            log!("decide: note left alone, closing");
+            slot.d.cancel(&mut self.pet, now);
+            slot.note = None;
+        }
         slot.d.update(now, dt, &mut self.pet, env, &world, mouth);
         for out in slot.d.drain() {
             match out {
@@ -332,6 +369,11 @@ impl App {
         {
             n.last_blink = now;
             n.caret_on = !n.caret_on;
+            n.dirty = true;
+        }
+        if let Some(n) = slot.note.as_mut()
+            && n.key_down(now) != n.drawn_down
+        {
             n.dirty = true;
         }
         if slot.note.as_ref().is_some_and(|n| n.dirty) {
@@ -450,6 +492,7 @@ impl App {
     pub(super) fn note_input(&mut self, input: NoteInput) {
         let now = self.now();
         let env = self.env();
+        let s = self.dpi_scale();
         let Some(slot) = self.decide.as_mut() else {
             return;
         };
@@ -457,10 +500,27 @@ impl App {
             return;
         };
         n.dirty = true;
+        let moved_in_place = matches!(input, NoteInput::Move(x, y) if (x, y) == n.last_move);
+        if let NoteInput::Move(x, y) = input {
+            n.last_move = (x, y);
+        }
+        if moved_in_place {
+            return;
+        }
         n.caret_on = true;
         n.last_blink = now;
+        n.last_touched = now;
+        match &input {
+            NoteInput::Key(vk, _) if *vk == VK_RETURN.0 => {
+                n.enter_down = true;
+                n.enter_down_at = now;
+            }
+            NoteInput::KeyUp(vk) if *vk == VK_RETURN.0 => n.enter_down = false,
+            _ => {}
+        }
         let mut act = None;
         match input {
+            NoteInput::KeyUp(_) => {}
             NoteInput::Text(s) => n.text.insert(&s),
             NoteInput::Composing(s) => n.text.set_comp(&s),
             NoteInput::Composed(s) => {
@@ -520,22 +580,32 @@ impl App {
                     slot.d.add(&o, &self.pet, &env);
                 }
             }
+            Some(NoteHit::Forget(i)) if i < slot.history.recent.len() => {
+                let (_, before) = NotePainter::size(slot.history.recent.len(), s);
+                slot.history.recent.remove(i);
+                let (_, after) = NotePainter::size(slot.history.recent.len(), s);
+                // 便條紙變矮：底邊留在原地（貼著牠頭上），往下縮。
+                n.origin.y += before - after;
+                n.hover = None;
+                if let Err(e) = slot.history.save(&paths::decide_file()) {
+                    log!("decide: save history failed: {e}");
+                }
+            }
+            Some(NoteHit::Forget(_)) => {}
             Some(NoteHit::Close) => {
                 log!("decide: cancelled");
                 slot.d.cancel(&mut self.pet, now);
                 slot.note = None;
             }
-            Some(NoteHit::Start) => {
-                if slot.d.start(&mut self.pet, &env, now) {
-                    log!("decide: start {:?}", slot.d.options());
-                    slot.history.remember(slot.d.options());
-                    if let Err(e) = slot.history.save(&paths::decide_file()) {
-                        log!("decide: save history failed: {e}");
-                    }
-                    slot.note = None;
+            Some(NoteHit::Start) if slot.d.start(&mut self.pet, &env, now) => {
+                log!("decide: start {:?}", slot.d.options());
+                slot.history.remember(slot.d.options());
+                if let Err(e) = slot.history.save(&paths::decide_file()) {
+                    log!("decide: save history failed: {e}");
                 }
+                slot.note = None;
             }
-            None => {}
+            Some(NoteHit::Start) | None => {}
         }
     }
 
@@ -577,6 +647,24 @@ impl App {
                 };
                 if let Some(k) = key {
                     self.note_input(NoteInput::Key(k.0, false));
+                    self.note_input(NoteInput::KeyUp(k.0));
+                }
+                // 在某個按鈕正中間按下、放開（跟真的滑鼠走同一條路）。
+                let hit = match (v["click"].as_str(), v["index"].as_u64()) {
+                    (Some("recent"), Some(i)) => Some(NoteHit::Recent(i as usize)),
+                    (Some("forget"), Some(i)) => Some(NoteHit::Forget(i as usize)),
+                    (Some("start"), _) => Some(NoteHit::Start),
+                    (Some("close"), _) => Some(NoteHit::Close),
+                    _ => None,
+                };
+                let at = hit.and_then(|h| {
+                    let n = self.decide.as_ref()?.note.as_ref()?;
+                    let r = n.painter.rect_of(h)?;
+                    Some(((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0))
+                });
+                if let Some((x, y)) = at {
+                    self.note_input(NoteInput::Down(x, y));
+                    self.note_input(NoteInput::Up(x, y));
                 }
             }
             ipc::CMD_DECIDE_FORCE => {
@@ -705,10 +793,16 @@ extern "system" fn note_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
             };
             text.map(NoteInput::Text)
         }
+        // 按住不放時系統會一直補送（lParam 第 30 位元 = 之前就按著）：Enter 只算第一下，
+        // 不然按住 Enter 會放進一張紙條、緊接著又當成空著按 Enter 直接開始抽。
+        WM_KEYDOWN if wparam.0 == VK_RETURN.0 as usize && (lparam.0 >> 30) & 1 == 1 => {
+            return LRESULT(0);
+        }
         WM_KEYDOWN => {
             let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
             Some(NoteInput::Key(wparam.0 as u16, ctrl))
         }
+        WM_KEYUP => Some(NoteInput::KeyUp(wparam.0 as u16)),
         WM_IME_SETCONTEXT => {
             // 組字中的字自己畫在框裡，不要輸入法另外開一個組字窗。
             let lparam = LPARAM(lparam.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as isize));
