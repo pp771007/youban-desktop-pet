@@ -1755,7 +1755,8 @@ impl App {
             "x": self.pet.x,
             "y": self.pet.y,
             "card": self.cards.front().map(|q| format!("{}:{}:{:?}", q.owner, q.key, q.card)),
-            "topCard": self.cards.top().map(|q| format!("{}:{}:{:?}", q.owner, q.key, q.card)),
+            // 上面那區畫出來的樣子（好幾則提示框會併成提示清單），前面是最早那則的功能與代號。
+            "topCard": self.cards.top().zip(self.cards.top_card()).map(|(q, card)| format!("{}:{}:{:?}", q.owner, q.key, card)),
             "behind": self.cards.behind().len(),
             "speech": self.speech.as_ref().map(|s| s.text.clone()),
             "days": self.companions.days(&self.pack.id),
