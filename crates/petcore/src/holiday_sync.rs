@@ -64,17 +64,8 @@ pub fn spawn(cache: PathBuf, notify: HWND) {
     }
 }
 
-/// 憑證用 Windows 的憑證庫驗：有 HTTPS 檢查代理的網路，代理憑證只裝在系統裡，
-/// 用內建的 Mozilla 根憑證會回 `UnknownIssuer`（實測）。
 fn agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    ureq::Agent::config_builder()
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .tls_config(tls)
-        .build()
-        .into()
+    petkit::http::config(HTTP_TIMEOUT).build().into()
 }
 
 fn sync(cache: &Path) -> Result<usize, Box<dyn std::error::Error>> {

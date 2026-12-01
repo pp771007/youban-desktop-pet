@@ -72,14 +72,8 @@ fn url(id: &str) -> String {
     )
 }
 
-/// 憑證用 Windows 的憑證庫驗：有 HTTPS 檢查代理的網路，代理憑證只裝在系統裡（同 `holiday_sync`）。
 fn agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    ureq::Agent::config_builder()
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .tls_config(tls)
+    crate::http::config(HTTP_TIMEOUT)
         .user_agent("youban-desktop-pet")
         .build()
         .into()

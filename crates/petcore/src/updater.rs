@@ -191,12 +191,7 @@ pub fn apply_and_restart(staged: &Path, install_dir: &Path) -> io::Result<()> {
 }
 
 fn agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    ureq::Agent::config_builder()
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .tls_config(tls)
+    petkit::http::config(HTTP_TIMEOUT)
         .user_agent("youban-desktop-pet-updater")
         .build()
         .into()

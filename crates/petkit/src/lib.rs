@@ -10,6 +10,7 @@ pub mod companion;
 pub mod config;
 pub mod focus_status;
 pub mod holidays;
+pub mod http;
 pub mod ipc;
 pub mod manifest;
 pub mod pack;

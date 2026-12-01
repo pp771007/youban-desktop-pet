@@ -291,15 +291,9 @@ pub fn fetch(source: Source, town: &Town, cwa_key: Option<&str>) -> Result<Vec<H
     hours.filter(|h| !h.is_empty()).ok_or(FetchError::BadData)
 }
 
-/// 憑證用 Windows 的憑證庫驗（同 `holiday_sync`）：有 HTTPS 檢查代理的網路，代理憑證只裝在系統裡；
-/// 氣象署的憑證鏈也過不了 OpenSSL 3 的檢查，Windows 驗得過。
+/// 401／403 要自己看（授權碼不對），不讓它變成跟連不上一樣的錯誤。
 fn agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    ureq::Agent::config_builder()
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .tls_config(tls)
+    crate::http::config(HTTP_TIMEOUT)
         .user_agent("youban-desktop-pet")
         .http_status_as_error(false)
         .build()
