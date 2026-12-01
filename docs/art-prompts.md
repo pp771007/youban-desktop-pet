@@ -184,6 +184,26 @@ No character, no faces on the props, no text, no labels, no frames or circles be
 Background: one solid flat magenta color #FF00FF filling the whole image — no gradient, no texture, no shadow, no checkerboard. Do not use magenta or hot pink anywhere inside the props.
 ```
 
+### 撐傘、鑽紙箱
+
+下雨時桌寵頭上撐一把傘；偶爾冒出一個紙箱，牠跳進去只露出頭。**只出道具圖、六隻桌寵通用**：
+傘畫在桌寵後面（傘柄藏在頭後）；紙箱畫在桌寵前面，桌寵往下沉，身體被箱子擋住，所以箱子只要正面、不要後面那片蓋子。
+
+一張圖 2 格，切圖名稱（左 → 右）：`umbrella` `box`。
+
+附上 `art/capybara/reference.png` 與 `art/props/sheets/weather.jpg`（只拿來對齊畫風），貼這段：
+
+```
+Using the same art style as the attached images (thick dark-brown outline, flat two-tone cel shading, no glow), draw two prop sprites for a desktop-pet app, side by side in 2 columns x 1 row, each centered in its own cell with a wide empty gap around it. Do NOT draw any character — only the props.
+
+1. Umbrella: an open umbrella seen from the front and slightly below. The canopy is a wide, gentle dome made of 6 panels alternating warm yellow and cream, with a small round tip on top and softly scalloped edges. A straight dark-brown handle goes straight down from the center of the canopy and ends in a J-shaped hook. The canopy is about three times as wide as it is tall; the handle is about as long as the canopy is wide.
+2. Cardboard box: an open, empty cardboard box seen from the front and slightly above, light brown with a darker brown strip of tape down the middle of the front panel. Only the left and right top flaps are open, folded outward and slanting down to the sides; there is NO back flap and NO front flap. The opening shows a dark brown inside. The box is a little wider than it is tall.
+
+Each prop fills most of its cell. Keep shapes simple and chunky so they still read when shown about 80 pixels wide.
+No character, no text, no labels, no frames or circles behind them, no motion lines, no shadow on the ground.
+Background: one solid flat magenta color #FF00FF filling the whole image — no gradient, no texture, no shadow, no checkerboard. Do not use magenta or hot pink anywhere inside the props.
+```
+
 ### 拿到圖之後（進桌寵包之前）
 
 AI 每一批的顏色都不一樣，畫得越小、描邊相對越粗，所以新圖要先調過才放得進同一隻桌寵。
