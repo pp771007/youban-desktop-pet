@@ -236,6 +236,8 @@ button, input, select { font: inherit; color: inherit; }
 }
 .input:focus, .select:focus { outline: none; border-color: var(--color-accent); box-shadow: 0 0 0 4px var(--color-accent-soft); }
 .input::placeholder { color: var(--color-text-disabled); }
+/* 跟停用的按鈕同一個淡法（例：天氣那一列開關關著時，時間那格不能改）。 */
+.input:disabled, .select:disabled { cursor: not-allowed; opacity: 0.45; }
 .input-time { width: 140px; }
 .input-number { width: 88px; }
 /* 四位數年份＋右邊的上下箭頭：88px 會把字擠掉，跟時間欄位一樣寬。 */
@@ -717,6 +719,22 @@ button, input, select { font: inherit; color: inherit; }
 .area-row:hover { background: color-mix(in srgb, var(--area) 10%, transparent); }
 .area-swatch { width: 14px; height: 14px; flex: none; border: 2px solid var(--area); border-radius: 3px; background: color-mix(in srgb, var(--area) 22%, transparent); }
 .setting-desc { color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
+
+/* 「更多設定」：預設收起來，標題後面淡淡寫裡面有什麼；打開時箭頭轉下來，裡面的設定列用同一條虛線隔開。 */
+.more { margin-top: calc(var(--space-4) * 1px); }
+.more > summary { display: flex; align-items: center; gap: calc(var(--space-2) * 1px); min-height: 52px; padding: 0 calc(var(--space-5) * 1px); font-weight: 700; cursor: pointer; list-style: none; border-radius: calc(var(--radius-lg) * 1px); transition: background calc(var(--motion-fast) * 1ms); }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary:hover { background: var(--color-surface-sunken); }
+.more > summary .icon { color: var(--color-text-muted); transition: transform calc(var(--motion-fast) * 1ms); }
+.more[open] > summary .icon { transform: rotate(90deg); }
+.more[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.more-what { color: var(--color-text-muted); font-weight: 400; font-size: calc(var(--font-size-caption) * 1px); }
+/* 文字樣子的按鈕（打開網頁那種），放在設定列標題底下。 */
+.link { padding: 0; border: 0; background: none; color: var(--color-accent); font-size: calc(var(--font-size-caption) * 1px); cursor: pointer; }
+.link:hover { text-decoration: underline; }
+.input-key { width: 220px; font-family: ui-monospace, Consolas, monospace; }
+.key-tail { color: var(--color-text-muted); font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.08em; }
+.attribution { margin: calc(var(--space-4) * 1px) 0 0; text-align: center; color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
 
 /* ---------- 編輯面板 ---------- */
 

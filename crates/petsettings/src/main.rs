@@ -20,7 +20,7 @@ use petkit::paths;
 use petkit::relay_log::RelayLog;
 use petkit::reminders::{PreviewItem, Reminder, ReminderFile};
 use petkit::update_status::UpdateStatus;
-use petkit::{anniversary, ipc, pack, pack_edit, pet_download, states};
+use petkit::{anniversary, ipc, pack, pack_edit, pet_download, secrets, states, weather};
 use serde::Serialize;
 use tauri::State;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
@@ -37,6 +37,10 @@ const WINDOW_TITLE: &str = "柚伴設定";
 const PAGE_FLAG: &str = "--page";
 const PREVIEW_COUNT: usize = 5;
 const AUTOSTART_FLAG: &str = "--autostart";
+/// 氣象署開放資料平臺（註冊會員、拿授權碼的地方）。
+const CWA_SITE: &str = "https://opendata.cwa.gov.tw/index";
+/// 存好的授權碼在畫面上露出末幾碼（認得出是哪一把就好）。
+const CWA_KEY_TAIL: usize = 4;
 /// 畫面讀桌寵圖檔用的網址開頭（WebView2 上自訂的 `pet://` 長這樣）；`tauri.conf.json` 的 CSP 要放行它。
 const PET_SCHEME: &str = "pet";
 const PET_FILE_ORIGIN: &str = "http://pet.localhost";
@@ -689,6 +693,60 @@ fn set_autostart(on: bool) -> CmdResult<()> {
     core_cli(if on { "on" } else { "off" }).map(|_| ())
 }
 
+/// 天氣的地點清單（縣市、鄉鎮的順序照 `petkit::weather::towns`）。
+#[tauri::command]
+fn weather_towns() -> &'static [weather::Town] {
+    weather::towns()
+}
+
+/// 授權碼存過了就回末四碼（畫面上只露這幾個字），沒存過是 `None`。
+#[tauri::command]
+fn cwa_key_tail() -> Option<String> {
+    let key = secrets::read(secrets::CWA_KEY)?;
+    let tail: String = key.chars().rev().take(CWA_KEY_TAIL).collect();
+    Some(tail.chars().rev().collect())
+}
+
+/// 存之前先拿 `town`（沒選地點就用清單第一個）去氣象署試一次：授權碼不對就不存、回錯誤；
+/// 連不上氣象署就先存起來（回 `false` = 還沒試過）。存好叫柚伴馬上重抓。
+#[tauri::command]
+async fn set_cwa_key(key: String, town: String) -> CmdResult<bool> {
+    let key = key.trim().to_owned();
+    if key.is_empty() {
+        return Err("先貼上授權碼".into());
+    }
+    let place = weather::town(&town).unwrap_or(&weather::towns()[0]);
+    let probe = key.clone();
+    let tried = tauri::async_runtime::spawn_blocking(move || {
+        weather::fetch(weather::Source::Cwa, place, Some(&probe))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let verified = match tried {
+        Err(weather::FetchError::BadKey) => return Err("授權碼不對，再複製一次看看".into()),
+        Err(_) => false,
+        Ok(_) => true,
+    };
+    secrets::write(secrets::CWA_KEY, &key).map_err(err)?;
+    let _ = send_core_now(&serde_json::json!({ "cmd": ipc::CMD_WEATHER_REFRESH }).to_string());
+    Ok(verified)
+}
+
+#[tauri::command]
+fn clear_cwa_key() -> CmdResult<()> {
+    secrets::delete(secrets::CWA_KEY).map_err(err)
+}
+
+/// 用預設瀏覽器打開氣象署開放資料平臺（註冊、拿授權碼）。
+#[tauri::command]
+fn open_cwa_site() -> CmdResult<()> {
+    Command::new("explorer")
+        .arg(CWA_SITE)
+        .spawn()
+        .map(|_| ())
+        .map_err(err)
+}
+
 /// 已經開著就把那個視窗叫到前面，不開第二個。
 fn focus_existing() -> bool {
     unsafe {
@@ -756,6 +814,11 @@ fn main() {
             delete_pet,
             autostart_status,
             set_autostart,
+            weather_towns,
+            cwa_key_tail,
+            set_cwa_key,
+            clear_cwa_key,
+            open_cwa_site,
         ])
         .register_uri_scheme_protocol(PET_SCHEME, |_, request| serve_pet_file(&request))
         .setup(|app| {

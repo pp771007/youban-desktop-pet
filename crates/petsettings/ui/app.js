@@ -49,7 +49,9 @@ const PREVIEW_DEBOUNCE_MS = 150;
 const UPDATE_BUSY = ['checking', 'downloading'];
 const DEFAULT_PAGE = 'reminders';
 /** 功能開關：設定檔 features 的欄位 → 名稱與它的頁面（側邊欄「功能」那一組）。 */
-const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay']];
+const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather']];
+/** 天氣的資料來源（`petkit::weather::Source`）；名稱也是頁尾標出處用的。 */
+const WEATHER_SOURCES = [['openMeteo', 'Open-Meteo'], ['cwa', '中央氣象署']];
 /** 傳話紀錄空著時給的例子。 */
 const RELAY_EXAMPLE = 'Youban.exe --notice "要說的話"';
 /** 印出完整傳話用法的指令（核心的 `RELAY_HELP_FLAG`）。 */
@@ -85,6 +87,12 @@ const state = {
   update: null,
   /** 傳話紀錄（`petkit::relay_log::RelayLog`），還沒打開過那一頁是 null。 */
   relayLog: null,
+  /** 天氣的地點清單（`petkit::weather::Town`）。 */
+  towns: [],
+  /** 氣象署授權碼：存過的末四碼（沒存是 null）、正在換、正在試、上次的錯誤。 */
+  cwaKey: { tail: null, editing: false, saving: false, error: '' },
+  /** 各頁「更多設定」是不是打開的（頁面 id → true）。 */
+  moreOpen: {},
 };
 
 // ---------- 小工具 ----------
@@ -1453,6 +1461,94 @@ async function markRelaySeen() {
   await refreshRelayLog();
 }
 
+// ---------- 頁面：天氣 ----------
+
+/**
+ * 頁面底下預設收起來的「更多設定」：大部分人不會改的放這裡（規則見專案 CLAUDE.md）。
+ * 重畫畫面時記得剛才是開是關（`state.moreOpen`，以頁面區分）。
+ */
+function moreSettings(id, what, rows) {
+  return h('details', { class: 'card more', open: !!state.moreOpen[id], ontoggle: (e) => { state.moreOpen[id] = e.target.open; } },
+    h('summary', {}, icon('chevron-right'), '更多設定', h('span', { class: 'more-what' }, what)),
+    rows);
+}
+
+function renderWeather(page) {
+  if (featureOff(page, 'weather')) return;
+  const c = state.config;
+  const set = async (key, value) => { c[key] = value; await saveConfig(); render(); };
+  const town = state.towns.find((t) => t.code === c.weatherTown);
+  page.append(h('div', { class: 'page-head' },
+    featureTitle('weather'),
+    h('button', { class: 'btn btn-secondary btn-small', disabled: !state.coreRunning || !town, onclick: () => invoke('send_core', { command: { cmd: 'weather', day: 'today' } }) }, icon('play'), '看看樣子')));
+  page.append(h('div', { class: 'card' },
+    settingRow('地點', townPicker(town, (code) => set('weatherTown', code))),
+    settingRow('講今天的天氣', timeSwitch('weatherToday', 'weatherTodayAt', '講今天的天氣', set)),
+    settingRow('講明天的天氣', timeSwitch('weatherTomorrow', 'weatherTomorrowAt', '講明天的天氣', set))));
+  page.append(moreSettings('weather', '跳出方式、資料來源', [
+    settingRow('跳出方式', segmented(STYLE_CHOICES, c.weatherStyle, (v) => set('weatherStyle', v))),
+    settingRow('資料來源', segmented(WEATHER_SOURCES, c.weatherSource, (v) => set('weatherSource', v))),
+    c.weatherSource === 'cwa' ? cwaKeyRow() : null,
+  ]));
+  const [, sourceName] = WEATHER_SOURCES.find(([v]) => v === c.weatherSource);
+  page.append(h('p', { class: 'attribution' }, `天氣資料：${sourceName}`));
+}
+
+/** 縣市 → 鄉鎮。還沒選過時只有縣市那一格；換縣市就先選那個縣市的第一個鄉鎮。 */
+function townPicker(town, onPick) {
+  const counties = [...new Set(state.towns.map((t) => t.county))];
+  const county = town?.county;
+  const countySelect = h('select', { class: 'select', 'aria-label': '縣市', onchange: (e) => onPick(state.towns.find((t) => t.county === e.target.value).code) },
+    county ? null : h('option', { value: '', selected: true, disabled: true }, '選縣市'),
+    counties.map((name) => h('option', { value: name, selected: name === county }, name)));
+  const townSelect = county
+    ? h('select', { class: 'select', 'aria-label': '鄉鎮市區', onchange: (e) => onPick(e.target.value) },
+      state.towns.filter((t) => t.county === county).map((t) => h('option', { value: t.code, selected: t.code === town.code }, t.name)))
+    : null;
+  return h('div', { class: 'row' }, countySelect, townSelect);
+}
+
+/** 幾點講＋開關：關著時時間那格停用。 */
+function timeSwitch(onKey, atKey, label, set) {
+  const c = state.config;
+  return h('div', { class: 'row' },
+    h('input', { class: 'input input-time', type: 'time', value: c[atKey], disabled: !c[onKey], 'aria-label': `${label}的時間`, onchange: (e) => { if (e.target.value) set(atKey, e.target.value); } }),
+    configSwitch(onKey, label));
+}
+
+/** 氣象署的授權碼：存在 Windows 認證管理員，畫面上只露末四碼。存之前設定程式先拿去氣象署試一次。 */
+function cwaKeyRow() {
+  const k = state.cwaKey;
+  if (k.tail && !k.editing) {
+    return settingRow('授權碼', h('div', { class: 'row' },
+      h('span', { class: 'key-tail' }, `••••${k.tail}`),
+      h('button', { class: 'btn btn-secondary btn-small', onclick: () => { k.editing = true; k.error = ''; render(); } }, '換一把'),
+      h('button', { class: 'btn btn-danger btn-small', onclick: async () => { await invoke('clear_cwa_key'); k.tail = null; render(); } }, '移除')));
+  }
+  const input = h('input', { class: 'input input-key', type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'CWA-1234ABCD-…', 'aria-label': '授權碼' });
+  const save = async (e) => {
+    k.saving = true;
+    k.error = '';
+    e.target.disabled = true;
+    e.target.textContent = '試試看…';
+    try {
+      const verified = await invoke('set_cwa_key', { key: input.value, town: state.config.weatherTown });
+      k.tail = await invoke('cwa_key_tail');
+      k.editing = false;
+      toast(verified ? '存好了' : '存好了，連不上氣象署所以還沒試過');
+    } catch (err) {
+      k.error = String(err);
+    }
+    k.saving = false;
+    render();
+  };
+  return h('div', { class: 'setting' },
+    h('div', { class: 'setting-main' },
+      h('div', { class: 'setting-title' }, '授權碼'),
+      k.error ? h('div', { class: 'setting-error' }, k.error) : h('button', { class: 'link', onclick: () => invoke('open_cwa_site') }, '去氣象署申請')),
+    h('div', { class: 'row' }, input, h('button', { class: 'btn btn-primary btn-small', disabled: k.saving, onclick: save }, '儲存')));
+}
+
 // ---------- 頁面：一般 ----------
 
 function renderGeneral(page) {
@@ -1513,7 +1609,7 @@ async function checkUpdate() {
 
 // ---------- 骨架 ----------
 
-const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWindows, focus: renderFocus, relay: renderRelay, general: renderGeneral, 'pet-edit': renderPetEdit };
+const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWindows, focus: renderFocus, relay: renderRelay, weather: renderWeather, general: renderGeneral, 'pet-edit': renderPetEdit };
 /** 不在側欄上的頁面算在哪一個分類底下。 */
 const NAV_PARENT = { 'pet-edit': 'pets' };
 
@@ -1538,6 +1634,7 @@ async function go(name) {
     await refreshRelayLog();
     await markRelaySeen();
   }
+  if (state.page === 'weather') state.cwaKey.tail = await invoke('cwa_key_tail');
   if (state.page === 'general' && state.autostart === null) state.autostart = await invoke('autostart_status').catch(() => false);
   if (state.page === 'general' && state.update === null) {
     // 「已經是最新版」「連不上」是之前哪一次查的結果看不出來，不顯示；還在查、已經下載好的才接著顯示。
@@ -1586,8 +1683,9 @@ async function onDataChanged(kind) {
 
 async function main() {
   applyTokens(await invoke('tokens'));
-  const [config, constants, pets, initialPage] = await Promise.all([invoke('load_config'), invoke('constants'), invoke('list_pets'), invoke('initial_page')]);
+  const [config, constants, pets, initialPage, towns] = await Promise.all([invoke('load_config'), invoke('constants'), invoke('list_pets'), invoke('initial_page'), invoke('weather_towns')]);
   state.config = config;
+  state.towns = towns;
   // 從右鍵選單「新增提醒…」打開的固定停在「提醒」分頁，其他時候回到上次那個（在第一次畫畫面之前定好）。
   state.reminderTab = initialPage === 'reminders' ? DEFAULT_REMINDER_TAB : loadReminderTab();
   state.sizes = constants.sizes;

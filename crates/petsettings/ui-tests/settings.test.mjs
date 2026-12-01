@@ -36,7 +36,9 @@ function mockBackend(tokens) {
   const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const LUNAR_DAYS = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
   const db = {
-    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, autoUpdate: true, announceNewWindows: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], features: { reminders: true, windowRestore: true, focus: true, relay: true } },
+    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, autoUpdate: true, announceNewWindows: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', features: { reminders: true, windowRestore: true, focus: true, relay: true, weather: false } },
+    // 氣象署授權碼（真的存在 Windows 認證管理員）。
+    cwaKey: null,
     file: {
       reminders: [
         { id: 'a', title: '喝水', enabled: true, time: '14:00', repeat: { kind: 'daily' }, holiday: 'normal', startDate: '2026-01-01' },
@@ -156,6 +158,12 @@ function mockBackend(tokens) {
     open_pets_dir: () => { db.calls.push({ cmd: 'open_pets_dir' }); },
     autostart_status: () => false,
     set_autostart: ({ on }) => { if (on) throw '寫不進登錄（存取被拒）'; },
+    weather_towns: () => [{ code: '63000010', county: '臺北市', name: '松山區' }, { code: '63000020', county: '臺北市', name: '信義區' }, { code: '66000060', county: '臺中市', name: '西屯區' }],
+    cwa_key_tail: () => (db.cwaKey ? db.cwaKey.slice(-4) : null),
+    // 真的會先拿去氣象署試一次；這裡「bad」當成氣象署說不對。
+    set_cwa_key: ({ key }) => { if (key.trim() === 'bad') throw '授權碼不對，再複製一次看看'; db.cwaKey = key.trim(); return true; },
+    clear_cwa_key: () => { db.cwaKey = null; },
+    open_cwa_site: () => { db.calls.push({ cmd: 'open_cwa_site' }); },
   };
   window.__mock = db;
   window.__TAURI__ = {
@@ -520,6 +528,34 @@ for (const scheme of ['light', 'dark']) {
     check(await page.evaluate(() => { const c = window.__mock.config; return c.focusMinutes === 45 && c.focusCountdown === 'hover'; }), 'focus length and countdown mode write config');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-focus-light.png') });
 
+    // 天氣：預設關；打開後第一眼只有地點和兩個時間，跳出方式、資料來源收在「更多設定」
+    await page.locator('.nav-item[data-page="weather"]').click();
+    await page.getByRole('checkbox', { name: '天氣', exact: true }).click({ force: true });
+    check(await page.evaluate(() => window.__mock.config.features.weather) === true, 'weather switch turns the feature on');
+    check(await page.getByRole('button', { name: '看看樣子' }).isDisabled(), 'weather preview waits until a place is picked');
+    await page.getByLabel('縣市').selectOption('臺中市');
+    check(await page.evaluate(() => window.__mock.config.weatherTown) === '66000060', 'picking a county picks its first town');
+    await page.getByLabel('縣市').selectOption('臺北市');
+    await page.getByLabel('鄉鎮市區').selectOption('63000020');
+    check(await page.evaluate(() => window.__mock.config.weatherTown) === '63000020', 'picking a town writes config');
+    await page.getByRole('checkbox', { name: '講明天的天氣' }).click({ force: true });
+    check(await page.evaluate(() => window.__mock.config.weatherTomorrow) === false && await page.getByLabel('講明天的天氣的時間').isDisabled(), 'switching tomorrow off disables its time');
+    check(!(await page.getByText('跳出方式', { exact: true }).isVisible()), 'pop-up style is tucked into more settings');
+    await page.locator('.more > summary').click();
+    await page.getByRole('button', { name: '中央氣象署' }).click();
+    check(await page.evaluate(() => window.__mock.config.weatherSource) === 'cwa' && await page.getByText('跳出方式', { exact: true }).isVisible(), 'more settings stay open after picking a source');
+    await page.getByLabel('授權碼').fill('bad');
+    await page.getByRole('button', { name: '儲存' }).click();
+    await page.getByText('授權碼不對，再複製一次看看').waitFor();
+    check(await page.evaluate(() => window.__mock.cwaKey) === null, 'a wrong key is not saved and says so');
+    await page.getByLabel('授權碼').fill('CWA-1234-ABCD');
+    await page.getByRole('button', { name: '儲存' }).click();
+    await page.getByText('••••ABCD').waitFor();
+    check(!(await page.getByLabel('授權碼').isVisible()), 'a saved key shows only its last four characters');
+    await page.getByRole('button', { name: '看看樣子' }).click();
+    check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'weather' && c.day === 'today')), 'weather preview asks the pet for today');
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-weather-light.png') });
+
     // 傳話紀錄：照來源分組、打開就算看過、還沒按完成的確認框可以從這裡按完成、清除送指令給核心
     await page.locator('.nav-item[data-page="relay"]').click();
     await page.locator('.section h2', { hasText: 'Claude' }).waitFor();
@@ -635,6 +671,19 @@ for (const scheme of ['light', 'dark']) {
     await official.getByRole('checkbox').first().click({ force: true });
     await official.getByRole('button', { name: '全部開啟' }).hover();
     await official.screenshot({ path: path.join(shotDir, `official-days-one-off-hover-${scheme}.png`) });
+  }
+  if (shotDir) {
+    // 天氣頁的幾個樣子（只截圖用）：還沒選地點、滑過更多設定、授權碼還沒填、授權碼不對。
+    const weather = async (name) => page.screenshot({ path: path.join(shotDir, `settings-weather-${name}-${scheme}.png`) });
+    await page.evaluate(() => { state.config.features.weather = true; state.config.weatherTown = ''; state.config.weatherSource = 'openMeteo'; state.moreOpen = {}; });
+    await page.locator('.nav-item[data-page="weather"]').click();
+    await page.locator('.more > summary').hover();
+    await weather('new');
+    await page.evaluate(() => { state.config.weatherTown = '66000060'; state.config.weatherSource = 'cwa'; state.moreOpen.weather = true; state.cwaKey = { tail: null, editing: false, saving: false, error: '' }; render(); });
+    await page.getByLabel('授權碼').focus();
+    await weather('key-empty');
+    await page.evaluate(() => { state.cwaKey.error = '授權碼不對，再複製一次看看'; render(); });
+    await weather('key-error');
   }
   check(errors.length === 0, `no page errors (${scheme}) ${errors.join(' | ')}`);
   await ctx.close();
