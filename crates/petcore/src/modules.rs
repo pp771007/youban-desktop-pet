@@ -22,6 +22,8 @@ pub enum Request {
     Withdraw { key: String },
     /// 讓桌寵講一句（沒空講就算了：在全螢幕、有卡片、睡著時都不講）。
     Say { text: String },
+    /// 去抓天氣（核心在背景抓，抓完寫快取、送 `ModuleEvent::WeatherUpdated`）。正在抓就不會再抓一份。
+    FetchWeather,
 }
 
 pub struct Ctx<'a> {
@@ -45,6 +47,10 @@ impl Ctx<'_> {
     pub fn say(&mut self, text: impl Into<String>) {
         self.out.push(Request::Say { text: text.into() });
     }
+
+    pub fn fetch_weather(&mut self) {
+        self.out.push(Request::FetchWeather);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +63,8 @@ pub enum ModuleEvent<'a> {
     DisplayChanged,
     /// 官方辦公日曆更新了。
     HolidaysUpdated,
+    /// 天氣抓完了（成功或失敗都會送；結果在快取檔）。
+    WeatherUpdated,
     /// 設定程式送來的指令。
     Command(&'a serde_json::Value),
 }

@@ -1,0 +1,777 @@
+//! 天氣：每天時間 A 講今天、時間 B 講明天，右鍵選單也能叫牠講。
+//!
+//! 天氣由核心在背景抓（`Request::FetchWeather` → `weather_sync`），抓完寫快取檔、送 `WeatherUpdated`；
+//! 這裡只讀快取。時間到時柚伴沒在跑（關機、休眠），當天開起來補講一次，過了午夜就不補；
+//! 人不在電腦前不用管：框在人不在時本來就不倒數。
+
+use std::path::PathBuf;
+
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use petkit::config::{Config, load_json, write_atomic};
+use petkit::ipc;
+use petkit::reminders::Style;
+use petkit::weather::{self, Cache, FetchError, RAIN_LIKELY, Sky, Summary, Town};
+use serde::{Deserialize, Serialize};
+
+use crate::bubble::{Card, CardAction, Tone};
+use crate::icons::Icon;
+use crate::log;
+use crate::modules::{Ctx, Module, ModuleEvent};
+
+pub const ID: &str = "weather";
+
+const MENU_TODAY: u32 = 1;
+const MENU_TOMORROW: u32 = 2;
+/// 快取多新就直接拿來講。
+const FRESH: TimeDelta = TimeDelta::minutes(60);
+/// 平常多久更新一次（閒聊和頭上的特效要知道「現在」的天氣）。
+pub const REFRESH: TimeDelta = TimeDelta::hours(3);
+/// 時間到要講卻抓不到（多半是剛開機網路還沒通）：多久後再試。
+const RETRY: TimeDelta = TimeDelta::minutes(5);
+/// 送出去這麼久還沒回來，當作丟了，可以再送。
+const FETCH_TIMEOUT: TimeDelta = TimeDelta::minutes(2);
+/// 「一天」看幾點到幾點：半夜的預報跟出門要不要帶傘無關。
+const DAY_FROM: u32 = 6;
+const DAY_UNTIL: u32 = 21;
+/// 明天的平均溫度比今天低這麼多就提醒變冷（中央氣象署的冷氣團、寒流都是一天掉 5 度以上）。
+const COLDER_BY: i32 = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Day {
+    Today,
+    Tomorrow,
+}
+
+impl Day {
+    fn label(self) -> &'static str {
+        match self {
+            Day::Today => "今天",
+            Day::Tomorrow => "明天",
+        }
+    }
+
+    fn key_prefix(self) -> &'static str {
+        match self {
+            Day::Today => "today",
+            Day::Tomorrow => "tomorrow",
+        }
+    }
+}
+
+/// 要跨重開的狀態（`paths::weather_state_file`）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Saved {
+    /// 時間 A／B 那一則最後在哪一天講過。
+    today_said: Option<NaiveDate>,
+    tomorrow_said: Option<NaiveDate>,
+    /// 框上按了「稍後」：什麼時候再講哪一天的。
+    snoozed: Vec<(NaiveDateTime, Day)>,
+}
+
+/// 等著要講的一則。`scheduled` = 時間 A／B 到了（抓不到時安靜地重試）；不是就是使用者叫的（抓不到要回話）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Want {
+    day: Day,
+    scheduled: bool,
+}
+
+pub struct Paths {
+    pub state: PathBuf,
+    pub cache: PathBuf,
+    pub holiday_cache: PathBuf,
+    pub reminders: PathBuf,
+}
+
+pub struct WeatherModule {
+    paths: Paths,
+    saved: Saved,
+    cache: Option<Cache>,
+    wants: Vec<Want>,
+    requested_at: Option<NaiveDateTime>,
+    retry_after: Option<NaiveDateTime>,
+}
+
+impl WeatherModule {
+    /// 第一次打開（還沒有狀態檔）時，今天已經過了的時間 A／B 算講過了：
+    /// 晚上打開功能，不會一口氣跳出今天、明天兩個框。
+    pub fn new(paths: Paths, config: &Config, now: NaiveDateTime) -> Self {
+        let saved = if paths.state.exists() {
+            load_json(&paths.state).unwrap_or_else(|e| {
+                log!("weather state unreadable ({e}); starting fresh");
+                Saved::default()
+            })
+        } else {
+            let past = |at: NaiveTime| (now.time() >= at).then_some(now.date());
+            Saved {
+                today_said: past(config.weather_today_at),
+                tomorrow_said: past(config.weather_tomorrow_at),
+                snoozed: Vec::new(),
+            }
+        };
+        let cache = Cache::load(&paths.cache);
+        let m = Self {
+            paths,
+            saved,
+            cache,
+            wants: Vec::new(),
+            requested_at: None,
+            retry_after: None,
+        };
+        m.save();
+        m
+    }
+
+    fn save(&self) {
+        let bytes = serde_json::to_vec(&self.saved).expect("state serializes");
+        if let Err(e) = write_atomic(&self.paths.state, &bytes) {
+            log!("save weather state failed: {e}");
+        }
+    }
+
+    fn town(config: &Config) -> Option<&'static Town> {
+        weather::town(&config.weather_town)
+    }
+
+    /// 快取是現在這個設定的（鄉鎮、來源都一樣）才算數。
+    fn cache_for(&self, config: &Config) -> Option<&Cache> {
+        self.cache
+            .as_ref()
+            .filter(|c| c.matches(&config.weather_town, config.weather_source))
+    }
+
+    fn fresh(&self, config: &Config, now: NaiveDateTime, within: TimeDelta) -> bool {
+        self.cache_for(config)
+            .and_then(|c| c.fetched_at)
+            .is_some_and(|at| now - at < within && at <= now)
+    }
+
+    fn request(&mut self, ctx: &mut Ctx) {
+        let now = ctx.now;
+        if self
+            .requested_at
+            .is_some_and(|at| now - at < FETCH_TIMEOUT && at <= now)
+            || self.retry_after.is_some_and(|at| now < at)
+        {
+            return;
+        }
+        self.requested_at = Some(now);
+        ctx.fetch_weather();
+    }
+
+    fn mark_said(&mut self, day: Day, date: NaiveDate) {
+        match day {
+            Day::Today => self.saved.today_said = Some(date),
+            Day::Tomorrow => self.saved.tomorrow_said = Some(date),
+        }
+    }
+
+    /// 有等著要講的：資料夠新就講，不然去抓（抓完由 `fetched` 接手）。
+    fn flush(&mut self, ctx: &mut Ctx) {
+        if self.wants.is_empty() {
+            return;
+        }
+        if self.fresh(ctx.config, ctx.now, FRESH) {
+            self.deliver(ctx);
+        } else {
+            self.request(ctx);
+        }
+    }
+
+    /// 剛抓完：失敗就排下一次重試（授權碼的問題不會自己好，隔久一點；換了授權碼設定程式會叫我馬上重抓）；
+    /// 有等著要講的，抓到就講，沒抓到就照 `give_up` 回話或等。
+    fn fetched(&mut self, ctx: &mut Ctx) {
+        self.cache = Cache::load(&self.paths.cache);
+        self.requested_at = None;
+        let error = self.cache_for(ctx.config).and_then(|c| c.error);
+        if let Some(e) = error {
+            let wait = if key_problem(e) { REFRESH } else { RETRY };
+            self.retry_after = Some(ctx.now + wait);
+        }
+        if self.wants.is_empty() {
+            return;
+        }
+        if self.fresh(ctx.config, ctx.now, FRESH) {
+            self.deliver(ctx);
+        } else if let Some(e) = error {
+            self.give_up(e, ctx);
+        }
+        // 快取不是現在這個設定的（抓的途中換了鄉鎮）：下一秒的 tick 會重抓。
+    }
+
+    fn deliver(&mut self, ctx: &mut Ctx) {
+        let now = ctx.now;
+        let mut missing = Vec::new();
+        for want in std::mem::take(&mut self.wants) {
+            match self.card(want.day, ctx.config, now) {
+                Some(card) => {
+                    let key = format!("{}:{}", want.day.key_prefix(), now.date());
+                    ctx.card(key, card);
+                    if want.scheduled {
+                        self.mark_said(want.day, now.date());
+                    }
+                }
+                // 抓到了卻沒涵蓋到那一天（資料少一截）：當成資料怪怪的。
+                None => missing.push(want),
+            }
+        }
+        self.save();
+        if !missing.is_empty() {
+            self.wants = missing;
+            self.retry_after = Some(now + RETRY);
+            self.give_up(FetchError::BadData, ctx);
+        }
+    }
+
+    /// 抓不到：使用者叫的回一句（說接下來怎麼辦）；時間到的，授權碼的問題講一次就算了，
+    /// 網路的問題安靜地等重試（剛開機網路還沒通是常態，不值得跳一個框）。
+    fn give_up(&mut self, error: FetchError, ctx: &mut Ctx) {
+        let mut told = false;
+        let wants = std::mem::take(&mut self.wants);
+        for want in wants {
+            if !want.scheduled || key_problem(error) {
+                if !told {
+                    ctx.card(
+                        "error",
+                        Card::Info {
+                            title: error_line(error).to_owned(),
+                            detail: None,
+                            tone: Tone::Warning,
+                        },
+                    );
+                    told = true;
+                }
+                if want.scheduled {
+                    self.mark_said(want.day, ctx.now.date());
+                }
+            } else {
+                self.wants.push(want);
+            }
+        }
+        self.save();
+    }
+
+    fn card(&self, day: Day, config: &Config, now: NaiveDateTime) -> Option<Card> {
+        let town = Self::town(config)?;
+        let hours = &self.cache_for(config)?.hours;
+        let today = now.date();
+        let window = |date: NaiveDate, from: NaiveDateTime| {
+            let until = date.and_hms_opt(DAY_UNTIL, 0, 0).expect("valid hour");
+            weather::summarize(hours, from, until)
+        };
+        let day_start = |date: NaiveDate| date.and_hms_opt(DAY_FROM, 0, 0).expect("valid hour");
+        let (summary, colder, day_off) = match day {
+            // 今天講「接下來」：早上講的是整個白天，下午叫牠講就只算剩下的；晚上九點後算到午夜。
+            Day::Today => {
+                let from = now.max(day_start(today));
+                let s = window(today, from).or_else(|| {
+                    let midnight = (today + TimeDelta::days(1)).and_hms_opt(0, 0, 0)?;
+                    weather::summarize(hours, now, midnight)
+                })?;
+                (s, false, false)
+            }
+            Day::Tomorrow => {
+                let tomorrow = today + TimeDelta::days(1);
+                let s = window(tomorrow, day_start(tomorrow))?;
+                let colder = window(today, day_start(today))
+                    .is_some_and(|t| mean(&t) - mean(&s) >= COLDER_BY);
+                (s, colder, self.day_off_tomorrow(today))
+            }
+        };
+        let title = line(day, &summary, colder, day_off);
+        let caption = format!(
+            "{} · {}～{} 度 · 降雨 {}%",
+            town.name, summary.min, summary.max, summary.rain_chance
+        );
+        let icon = sky_icon(summary.sky);
+        Some(match config.weather_style {
+            Style::Confirm => Card::Confirm {
+                title,
+                time: caption,
+                snooze_open: false,
+                icon,
+            },
+            Style::Notice => Card::Notice {
+                title,
+                time: caption,
+                icon,
+            },
+        })
+    }
+
+    /// 今天要上班、明天放假（看辦公日曆，含提醒頁手動設的那幾天）。週六講週日不算（今天本來就放假）。
+    fn day_off_tomorrow(&self, today: NaiveDate) -> bool {
+        let overrides = petkit::reminders::ReminderFile::load(&self.paths.reminders)
+            .map(|f| f.day_overrides)
+            .unwrap_or_default();
+        let (calendar, _) = petkit::holidays::load_calendar(&self.paths.holiday_cache, overrides);
+        calendar.is_workday(today) && !calendar.is_workday(today + TimeDelta::days(1))
+    }
+
+    fn summary_icon(&self, config: &Config, now: NaiveDateTime, day: Day) -> Icon {
+        let date = match day {
+            Day::Today => now.date(),
+            Day::Tomorrow => now.date() + TimeDelta::days(1),
+        };
+        self.cache_for(config)
+            .and_then(|c| {
+                let from = date.and_hms_opt(DAY_FROM, 0, 0)?;
+                let until = date.and_hms_opt(DAY_UNTIL, 0, 0)?;
+                weather::summarize(&c.hours, from, until)
+            })
+            .map_or(Icon::CloudSun, |s| sky_icon(s.sky))
+    }
+
+    fn ask(&mut self, day: Day, ctx: &mut Ctx) {
+        if !self.wants.contains(&Want {
+            day,
+            scheduled: false,
+        }) {
+            self.wants.push(Want {
+                day,
+                scheduled: false,
+            });
+        }
+        // 使用者叫的不等重試的冷卻。
+        self.retry_after = None;
+        self.flush(ctx);
+    }
+}
+
+fn key_problem(error: FetchError) -> bool {
+    matches!(error, FetchError::NoKey | FetchError::BadKey)
+}
+
+fn mean(s: &Summary) -> i32 {
+    (s.min + s.max) / 2
+}
+
+/// 框上那句：天氣，加上最要緊的一個提醒（帶傘 > 變冷 > 放假）。
+fn line(day: Day, s: &Summary, colder: bool, day_off: bool) -> String {
+    let d = day.label();
+    let sky = match s.sky {
+        Sky::Clear => format!("{d}是大晴天"),
+        Sky::PartlyCloudy => format!("{d}晴時多雲"),
+        Sky::Cloudy => format!("{d}多雲"),
+        Sky::Fog => format!("{d}有霧"),
+        Sky::Rain => format!("{d}會下雨"),
+        Sky::Thunder => format!("{d}可能有雷雨"),
+        Sky::Snow => format!("{d}可能會下雪"),
+    };
+    if s.rain_chance >= RAIN_LIKELY {
+        format!("{sky}，記得帶傘喔～")
+    } else if colder {
+        format!("{sky}，會變冷，多穿一件喔～")
+    } else if day_off {
+        if s.sky.wet() {
+            format!("{sky}，放假在家耍廢也不錯～")
+        } else {
+            format!("{sky}，放假可以出去走走耶～")
+        }
+    } else {
+        format!("{sky}耶～")
+    }
+}
+
+fn error_line(error: FetchError) -> &'static str {
+    match error {
+        FetchError::Network => "看不到天氣耶～網路好像不通，等一下再問我一次好嗎",
+        FetchError::NoKey => "氣象署的授權碼還沒填耶～到設定的天氣那頁填一下好嗎",
+        FetchError::BadKey => "氣象署說授權碼不對耶～到設定的天氣那頁看一下好嗎",
+        FetchError::BadData => "天氣資料怪怪的耶～等一下再問我一次好嗎",
+    }
+}
+
+pub fn sky_icon(sky: Sky) -> Icon {
+    match sky {
+        Sky::Clear => Icon::Sun,
+        Sky::PartlyCloudy => Icon::CloudSun,
+        Sky::Cloudy => Icon::Cloud,
+        Sky::Fog => Icon::CloudFog,
+        Sky::Rain => Icon::CloudRain,
+        Sky::Thunder => Icon::CloudLightning,
+        Sky::Snow => Icon::Snowflake,
+    }
+}
+
+impl Module for WeatherModule {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn name(&self) -> &'static str {
+        "天氣"
+    }
+
+    fn tick(&mut self, ctx: &mut Ctx) {
+        let c = ctx.config;
+        if Self::town(c).is_none() {
+            return;
+        }
+        let now = ctx.now;
+        let today = now.date();
+        let due = [
+            (
+                Day::Today,
+                c.weather_today,
+                c.weather_today_at,
+                self.saved.today_said,
+            ),
+            (
+                Day::Tomorrow,
+                c.weather_tomorrow,
+                c.weather_tomorrow_at,
+                self.saved.tomorrow_said,
+            ),
+        ];
+        for (day, on, at, said) in due {
+            let want = Want {
+                day,
+                scheduled: true,
+            };
+            if on && now.time() >= at && said != Some(today) && !self.wants.contains(&want) {
+                self.wants.push(want);
+            }
+        }
+        let (ready, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.saved.snoozed)
+            .into_iter()
+            .partition(|(at, _)| *at <= now);
+        self.saved.snoozed = later;
+        if !ready.is_empty() {
+            for (_, day) in ready {
+                self.wants.push(Want {
+                    day,
+                    scheduled: false,
+                });
+            }
+            self.save();
+        }
+        if !self.wants.is_empty() {
+            self.flush(ctx);
+        } else if !self.fresh(ctx.config, now, REFRESH) {
+            self.request(ctx);
+        }
+    }
+
+    fn on_event(&mut self, event: &ModuleEvent, ctx: &mut Ctx) {
+        match event {
+            ModuleEvent::WeatherUpdated => self.fetched(ctx),
+            ModuleEvent::Menu(MENU_TODAY) => self.ask(Day::Today, ctx),
+            ModuleEvent::Menu(MENU_TOMORROW) => self.ask(Day::Tomorrow, ctx),
+            ModuleEvent::Card {
+                key,
+                action: CardAction::Snooze(minutes),
+            } => {
+                let day = if key.starts_with(Day::Tomorrow.key_prefix()) {
+                    Day::Tomorrow
+                } else {
+                    Day::Today
+                };
+                self.saved
+                    .snoozed
+                    .push((ctx.now + TimeDelta::minutes(i64::from(*minutes)), day));
+                self.save();
+            }
+            ModuleEvent::Command(v) => match v["cmd"].as_str() {
+                Some(ipc::CMD_WEATHER) => {
+                    let day = if v["day"].as_str() == Some(ipc::WEATHER_TOMORROW) {
+                        Day::Tomorrow
+                    } else {
+                        Day::Today
+                    };
+                    self.ask(day, ctx);
+                }
+                Some(ipc::CMD_WEATHER_REFRESH) => {
+                    self.requested_at = None;
+                    self.retry_after = None;
+                    self.request(ctx);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn menu(&self, now: NaiveDateTime, config: &Config) -> Vec<(u32, String, Icon)> {
+        if Self::town(config).is_none() {
+            return Vec::new();
+        }
+        vec![
+            (
+                MENU_TODAY,
+                "今天天氣".to_owned(),
+                self.summary_icon(config, now, Day::Today),
+            ),
+            (
+                MENU_TOMORROW,
+                "明天天氣".to_owned(),
+                self.summary_icon(config, now, Day::Tomorrow),
+            ),
+        ]
+    }
+
+    /// 要按完成的天氣框重開後：同一天的照樣再跳，過了那天就不跳（「今天」的框隔天看是錯的）。
+    /// 跨午夜時核心也會交回來一次，同樣收掉。
+    fn restore_card(&mut self, key: &str, card: Card, now: NaiveDateTime) -> Option<Card> {
+        let (_, date) = key.split_once(':')?;
+        (date.parse::<NaiveDate>().ok()? == now.date()).then_some(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modules::Request;
+    use petkit::weather::{Hour, Source};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// 2026-12-01 是星期二。
+    fn at(d: u32, h: u32, m: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, d)
+            .unwrap()
+            .and_hms_opt(h, m, 0)
+            .unwrap()
+    }
+
+    const TOWN: &str = "66000060";
+
+    fn config() -> Config {
+        Config {
+            weather_town: TOWN.into(),
+            ..Config::default()
+        }
+    }
+
+    fn paths() -> Paths {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "petcore-weather-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Paths {
+            state: dir.join("weather-state.json"),
+            cache: dir.join("weather.json"),
+            holiday_cache: dir.join("holidays"),
+            reminders: dir.join("reminders.json"),
+        }
+    }
+
+    /// 12/1 晴 18～26 度；12/2 起下雨、降雨 60%、11～15 度。
+    fn write_cache(p: &Paths, fetched_at: Option<NaiveDateTime>, error: Option<FetchError>) {
+        let mut hours = Vec::new();
+        for d in 1..=3 {
+            for h in 0..24 {
+                let (temp, rain_chance, sky) = if d == 1 {
+                    (18.0 + (h as f32 / 3.0).min(8.0), 0, Sky::Clear)
+                } else {
+                    (11.0 + (h as f32 / 6.0).min(4.0), 60, Sky::Rain)
+                };
+                hours.push(Hour {
+                    at: at(d, h, 0),
+                    temp,
+                    rain_chance,
+                    sky,
+                });
+            }
+        }
+        Cache {
+            town: TOWN.into(),
+            source: Source::OpenMeteo,
+            fetched_at,
+            hours,
+            tried_at: fetched_at.unwrap_or(at(1, 0, 0)),
+            error,
+        }
+        .save(&p.cache)
+        .unwrap();
+    }
+
+    fn reopen(p: &Paths) -> Paths {
+        Paths {
+            state: p.state.clone(),
+            cache: p.cache.clone(),
+            holiday_cache: p.holiday_cache.clone(),
+            reminders: p.reminders.clone(),
+        }
+    }
+
+    fn run(
+        m: &mut WeatherModule,
+        config: &Config,
+        now: NaiveDateTime,
+        f: impl FnOnce(&mut WeatherModule, &mut Ctx),
+    ) -> Vec<Request> {
+        let mut out = Vec::new();
+        f(
+            m,
+            &mut Ctx {
+                now,
+                config,
+                out: &mut out,
+            },
+        );
+        out
+    }
+
+    fn tick(m: &mut WeatherModule, config: &Config, now: NaiveDateTime) -> Vec<Request> {
+        run(m, config, now, |m, ctx| m.tick(ctx))
+    }
+
+    fn event(
+        m: &mut WeatherModule,
+        config: &Config,
+        now: NaiveDateTime,
+        e: ModuleEvent,
+    ) -> Vec<Request> {
+        run(m, config, now, |m, ctx| m.on_event(&e, ctx))
+    }
+
+    fn card_keys(out: &[Request]) -> Vec<String> {
+        out.iter()
+            .filter_map(|r| match r {
+                Request::Card { key, .. } => Some(key.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn says_today_at_time_a_and_tomorrow_at_time_b_once_each() {
+        let p = paths();
+        let c = config();
+        write_cache(&p, Some(at(1, 8, 0)), None);
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 7, 0));
+        assert!(card_keys(&tick(&mut m, &c, at(1, 8, 29))).is_empty());
+        assert_eq!(
+            card_keys(&tick(&mut m, &c, at(1, 8, 30))),
+            ["today:2026-12-01"]
+        );
+        assert!(card_keys(&tick(&mut m, &c, at(1, 8, 31))).is_empty());
+        // 晚上快取舊了：先抓，抓回來才講。
+        assert_eq!(tick(&mut m, &c, at(1, 20, 0)), [Request::FetchWeather]);
+        write_cache(&p, Some(at(1, 20, 0)), None);
+        let out = event(&mut m, &c, at(1, 20, 0), ModuleEvent::WeatherUpdated);
+        assert_eq!(card_keys(&out), ["tomorrow:2026-12-01"]);
+        assert!(card_keys(&tick(&mut m, &c, at(1, 20, 1))).is_empty());
+    }
+
+    #[test]
+    fn a_switched_off_time_stays_quiet() {
+        let p = paths();
+        let c = Config {
+            weather_today: false,
+            ..config()
+        };
+        write_cache(&p, Some(at(1, 8, 0)), None);
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 7, 0));
+        assert!(card_keys(&tick(&mut m, &c, at(1, 8, 30))).is_empty());
+    }
+
+    #[test]
+    fn missed_while_closed_is_said_once_when_back_even_across_restarts() {
+        let p = paths();
+        let c = config();
+        drop(WeatherModule::new(reopen(&p), &c, at(1, 7, 0)));
+        write_cache(&p, Some(at(1, 10, 0)), None);
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 10, 0));
+        assert_eq!(
+            card_keys(&tick(&mut m, &c, at(1, 10, 0))),
+            ["today:2026-12-01"]
+        );
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 10, 5));
+        assert!(card_keys(&tick(&mut m, &c, at(1, 10, 5))).is_empty());
+        // 前一晚的「明天」沒講到，隔天早上也不補（過了午夜就不算數）。
+        write_cache(&p, Some(at(2, 7, 0)), None);
+        let mut m = WeatherModule::new(reopen(&p), &c, at(2, 7, 0));
+        assert!(card_keys(&tick(&mut m, &c, at(2, 7, 0))).is_empty());
+    }
+
+    #[test]
+    fn switching_it_on_in_the_evening_does_not_pop_two_cards() {
+        let p = paths();
+        let c = config();
+        write_cache(&p, Some(at(1, 21, 0)), None);
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 21, 0));
+        assert!(card_keys(&tick(&mut m, &c, at(1, 21, 0))).is_empty());
+    }
+
+    #[test]
+    fn asking_with_no_network_says_so_but_the_scheduled_one_waits_quietly() {
+        let p = paths();
+        let c = config();
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 8, 0));
+        assert_eq!(tick(&mut m, &c, at(1, 8, 30)), [Request::FetchWeather]);
+        write_cache(&p, None, Some(FetchError::Network));
+        let out = event(&mut m, &c, at(1, 8, 30), ModuleEvent::WeatherUpdated);
+        assert!(out.is_empty(), "scheduled: no error card, {out:?}");
+        assert!(tick(&mut m, &c, at(1, 8, 34)).is_empty());
+        assert_eq!(tick(&mut m, &c, at(1, 8, 35)), [Request::FetchWeather]);
+        assert!(event(&mut m, &c, at(1, 8, 35), ModuleEvent::WeatherUpdated).is_empty());
+
+        // 使用者叫的不等重試的冷卻，抓不到要回話。
+        let out = event(&mut m, &c, at(1, 8, 36), ModuleEvent::Menu(MENU_TOMORROW));
+        assert_eq!(out, [Request::FetchWeather]);
+        let out = event(&mut m, &c, at(1, 8, 36), ModuleEvent::WeatherUpdated);
+        assert!(matches!(
+            &out[..],
+            [Request::Card { card: Card::Info { title, .. }, .. }] if title == error_line(FetchError::Network)
+        ));
+    }
+
+    #[test]
+    fn snooze_comes_back_even_after_a_restart() {
+        let p = paths();
+        let c = Config {
+            weather_style: Style::Confirm,
+            ..config()
+        };
+        write_cache(&p, Some(at(1, 8, 30)), None);
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 8, 0));
+        assert_eq!(card_keys(&tick(&mut m, &c, at(1, 8, 30))).len(), 1);
+        event(
+            &mut m,
+            &c,
+            at(1, 8, 31),
+            ModuleEvent::Card {
+                key: "today:2026-12-01",
+                action: CardAction::Snooze(15),
+            },
+        );
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 8, 40));
+        assert!(card_keys(&tick(&mut m, &c, at(1, 8, 45))).is_empty());
+        assert_eq!(
+            card_keys(&tick(&mut m, &c, at(1, 8, 46))),
+            ["today:2026-12-01"]
+        );
+    }
+
+    #[test]
+    fn the_line_adds_the_one_tip_that_matters_most() {
+        let s = |sky, rain_chance| Summary {
+            sky,
+            min: 15,
+            max: 20,
+            rain_chance,
+        };
+        assert_eq!(
+            line(Day::Tomorrow, &s(Sky::Rain, 60), true, true),
+            "明天會下雨，記得帶傘喔～"
+        );
+        assert_eq!(
+            line(Day::Tomorrow, &s(Sky::Cloudy, 10), true, true),
+            "明天多雲，會變冷，多穿一件喔～"
+        );
+        assert_eq!(
+            line(Day::Tomorrow, &s(Sky::Clear, 0), false, true),
+            "明天是大晴天，放假可以出去走走耶～"
+        );
+        assert_eq!(
+            line(Day::Today, &s(Sky::PartlyCloudy, 0), false, false),
+            "今天晴時多雲耶～"
+        );
+    }
+}

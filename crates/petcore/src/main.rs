@@ -35,6 +35,8 @@ mod theme;
 mod toy;
 mod tray;
 mod updater;
+mod weather_module;
+mod weather_sync;
 mod window_restore;
 
 use petkit::reminders::Style;

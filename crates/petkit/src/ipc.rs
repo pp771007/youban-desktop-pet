@@ -100,6 +100,15 @@ pub const CMD_RELAY_LOG_SEEN: &str = "relayLogSeen";
 /// 清掉傳話紀錄 `{"from"?}`：沒有 `from` = 全部，`"from": null` = 沒署名的那組。
 pub const CMD_RELAY_LOG_CLEAR: &str = "relayLogClear";
 
+/// 講天氣 `{"day": "today" | "tomorrow"}`（跟右鍵選單一樣）。
+pub const CMD_WEATHER: &str = "weather";
+pub const WEATHER_TODAY: &str = "today";
+pub const WEATHER_TOMORROW: &str = "tomorrow";
+/// 授權碼換了：不等快取過期，馬上重抓。
+pub const CMD_WEATHER_REFRESH: &str = "weatherRefresh";
+/// 測試用：馬上在桌寵頭上演一次天氣特效 `{"sky": "rain" | "thunder" | "snow" | "clear"}`。
+pub const CMD_WEATHER_EFFECT: &str = "weatherEffect";
+
 /// 一則傳話（用詞見 `CONTEXT.md`）。`from` + `id` 一樣的，後來的更新前一則，不另外疊一則。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Relay {

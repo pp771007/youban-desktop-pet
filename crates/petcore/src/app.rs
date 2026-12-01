@@ -69,6 +69,8 @@ use crate::theme::{self, Palette};
 use crate::toy::{self, Toy, ToyKind, ToyPainter};
 use crate::tray::{self, Tray};
 use crate::updater::{self, WM_UPDATE_READY};
+use crate::weather_module::{self, WeatherModule};
+use crate::weather_sync::{self, WM_WEATHER_UPDATED};
 use crate::window_restore::{self, WindowRestore};
 use petkit::relay_log::RelayLog;
 
@@ -209,6 +211,8 @@ enum Event {
     DisplayChanged,
     SettingChanged,
     HolidaysUpdated,
+    /// 背景抓天氣抓完了（成功失敗都算）。
+    WeatherUpdated,
     /// 新版下載解好了，等空檔換上。
     UpdateReady,
     /// 背景下載的桌寵動作圖好了。
@@ -432,6 +436,10 @@ struct App {
     speech: Option<Speech>,
     /// 今天要不要上班、是什麼節日：一天算一次，日曆不常駐記憶體。
     day_info: Option<DayInfo>,
+    /// 天氣快取（閒聊與頭上的特效看「現在」的天氣；講天氣的是天氣模組自己讀）。
+    weather: Option<petkit::weather::Cache>,
+    /// 背景正在抓天氣（同時只抓一份）。
+    weather_fetching: bool,
     companions: CompanionFile,
     /// 今天剛好是第一天或紀念日，等牠有空（沒在講別的、沒有提醒卡）再講：(哪一天, 第幾天)。
     pending_milestone: Option<(chrono::NaiveDate, u32)>,
@@ -527,7 +535,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
     let tray = Tray::new(hwnd, pet_icon(&wic, &pack, dpi)?);
 
     let mut modules = ModuleHost::new(Vec::new());
-    modules.sync(&enabled_modules(&config), make_module);
+    modules.sync(&enabled_modules(&config), |id| make_module(id, &config));
 
     let palette = theme::with_accent(theme::current(config.color_scheme), pack.accent.as_deref());
     let started = Instant::now();
@@ -589,6 +597,8 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         chatter,
         speech: None,
         day_info: None,
+        weather: petkit::weather::Cache::load(&paths::weather_cache_file()),
+        weather_fetching: false,
         companions: load_companions(),
         pending_milestone: runtime.milestone.filter(|(day, _)| *day == today),
         rest_at: runtime.rest_at,
@@ -686,6 +696,7 @@ fn enabled_modules(config: &Config) -> Vec<&'static str> {
         (f.window_restore, window_restore::ID),
         (f.focus, focus_module::ID),
         (f.relay, relay_module::ID),
+        (f.weather, weather_module::ID),
     ]
     .into_iter()
     .filter(|(on, _)| *on)
@@ -693,7 +704,7 @@ fn enabled_modules(config: &Config) -> Vec<&'static str> {
     .collect()
 }
 
-fn make_module(id: &str) -> Box<dyn crate::modules::Module> {
+fn make_module(id: &str, config: &Config) -> Box<dyn crate::modules::Module> {
     match id {
         reminder_module::ID => Box::new(ReminderModule::new(reminder_module::Paths {
             reminders: paths::reminders_file(),
@@ -709,6 +720,16 @@ fn make_module(id: &str) -> Box<dyn crate::modules::Module> {
         relay_module::ID => Box::new(RelayModule::new(
             paths::relay_state_file(),
             paths::relay_log_file(),
+        )),
+        weather_module::ID => Box::new(WeatherModule::new(
+            weather_module::Paths {
+                state: paths::weather_state_file(),
+                cache: paths::weather_cache_file(),
+                holiday_cache: paths::holiday_cache_dir(),
+                reminders: paths::reminders_file(),
+            },
+            config,
+            local_now(),
         )),
         _ => unreachable!("unknown module {id}"),
     }
@@ -1026,6 +1047,10 @@ extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 push(Event::HolidaysUpdated);
                 LRESULT(0)
             }
+            WM_WEATHER_UPDATED => {
+                push(Event::WeatherUpdated);
+                LRESULT(0)
+            }
             WM_UPDATE_READY => {
                 push(Event::UpdateReady);
                 LRESULT(0)
@@ -1268,6 +1293,11 @@ impl App {
                     self.day_info = None;
                     self.broadcast(&ModuleEvent::HolidaysUpdated);
                 }
+                Event::WeatherUpdated => {
+                    self.weather_fetching = false;
+                    self.weather = petkit::weather::Cache::load(&paths::weather_cache_file());
+                    self.broadcast(&ModuleEvent::WeatherUpdated);
+                }
                 Event::UpdateReady => self.update_ready = true,
                 // 還沒下載的那隻換上去；用著舊圖的那隻換成新圖（同一隻也重新載入）。
                 Event::PetDownloaded => {
@@ -1328,6 +1358,16 @@ impl App {
             match request {
                 Request::Card { key, card } => self.enqueue(owner, key, card),
                 Request::Withdraw { key } => self.cards.withdraw(owner, &key),
+                Request::FetchWeather => {
+                    if !self.weather_fetching {
+                        self.weather_fetching = weather_sync::spawn(
+                            self.config.weather_town.clone(),
+                            self.config.weather_source,
+                            paths::weather_cache_file(),
+                            self.hwnd,
+                        );
+                    }
+                }
                 Request::Say { text } => {
                     let now = self.now();
                     let ctx = self.talk_ctx(now);
@@ -2923,10 +2963,9 @@ impl App {
             }
         }
         if old.features != self.config.features {
-            for id in self
-                .modules
-                .sync(&enabled_modules(&self.config), make_module)
-            {
+            for id in self.modules.sync(&enabled_modules(&self.config), |id| {
+                make_module(id, &self.config)
+            }) {
                 self.cards.remove_owner(id);
             }
             log!("modules now {:?}", self.modules.ids());

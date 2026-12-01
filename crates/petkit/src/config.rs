@@ -7,9 +7,15 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use chrono::NaiveTime;
 use serde::{Deserialize, Serialize};
 
 use crate::reminders::Style;
+use crate::weather::Source;
+
+/// 天氣預設幾點講：今天的在上班前，明天的在晚上（還來得及準備傘、外套）。
+const DEFAULT_WEATHER_TODAY_AT: (u32, u32) = (8, 30);
+const DEFAULT_WEATHER_TOMORROW_AT: (u32, u32) = (20, 0);
 
 /// 休息提醒預設連續用多久提醒一次（分鐘）：研究上每坐 30 分鐘起來走幾分鐘，降血糖、血壓的效果最好，
 /// 拉到一小時就差很多。
@@ -71,6 +77,19 @@ pub struct Config {
     pub focus_style: Style,
     /// 桌寵旁邊的倒數：一直顯示，或滑鼠移到桌寵上才顯示。
     pub focus_countdown: Countdown,
+    /// 天氣：哪個鄉鎮（`weather::Town::code`；空的 = 還沒選，什麼都不做）。
+    pub weather_town: String,
+    /// 每天幾點講今天的天氣、幾點講明天的，各自可以關。
+    pub weather_today: bool,
+    #[serde(with = "crate::reminders::hhmm")]
+    pub weather_today_at: NaiveTime,
+    pub weather_tomorrow: bool,
+    #[serde(with = "crate::reminders::hhmm")]
+    pub weather_tomorrow_at: NaiveTime,
+    /// 天氣的框要按完成，還是自己消失。
+    pub weather_style: Style,
+    /// 氣象署的授權碼不在這裡，在 `secrets`。
+    pub weather_source: Source,
     pub features: Features,
 }
 
@@ -95,6 +114,8 @@ pub struct Features {
     pub focus: bool,
     /// 傳話：沒有程式送來就什麼都不做。
     pub relay: bool,
+    /// 預設關：要先選地點，而且會把那個鄉鎮的座標送給天氣網站。
+    pub weather: bool,
 }
 
 impl Default for Features {
@@ -104,6 +125,7 @@ impl Default for Features {
             window_restore: false,
             focus: true,
             relay: true,
+            weather: false,
         }
     }
 }
@@ -215,9 +237,20 @@ impl Default for Config {
             focus_auto_continue: true,
             focus_style: Style::Notice,
             focus_countdown: Countdown::default(),
+            weather_town: String::new(),
+            weather_today: true,
+            weather_today_at: hm(DEFAULT_WEATHER_TODAY_AT),
+            weather_tomorrow: true,
+            weather_tomorrow_at: hm(DEFAULT_WEATHER_TOMORROW_AT),
+            weather_style: Style::Notice,
+            weather_source: Source::default(),
             features: Features::default(),
         }
     }
+}
+
+fn hm((h, m): (u32, u32)) -> NaiveTime {
+    NaiveTime::from_hms_opt(h, m, 0).expect("valid default time")
 }
 
 impl Config {
@@ -294,7 +327,8 @@ mod tests {
                 reminders: true,
                 window_restore: true,
                 focus: true,
-                relay: true
+                relay: true,
+                weather: false,
             }
         );
         let c: Config = serde_json::from_str(r#"{ "roam": "nearby" }"#).unwrap();

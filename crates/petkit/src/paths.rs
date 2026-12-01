@@ -96,6 +96,16 @@ pub fn relay_log_file() -> PathBuf {
     local_dir().join("relay-log.json")
 }
 
+/// 天氣的快取（`weather::Cache`）：核心寫、設定程式讀。
+pub fn weather_cache_file() -> PathBuf {
+    local_dir().join("weather.json")
+}
+
+/// 天氣今天、明天各講過了沒（重開柚伴不會再講一次）。
+pub fn weather_state_file() -> PathBuf {
+    local_dir().join("weather-state.json")
+}
+
 /// `dumpStatus` 指令寫出的目前狀態。
 pub fn status_file() -> PathBuf {
     local_dir().join("status.json")

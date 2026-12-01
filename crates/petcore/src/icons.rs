@@ -45,6 +45,13 @@ pub enum Icon {
     Close,
     Eye,
     EyeOff,
+    Sun,
+    CloudSun,
+    Cloud,
+    CloudRain,
+    CloudLightning,
+    CloudFog,
+    Snowflake,
 }
 
 impl Icon {
@@ -75,6 +82,13 @@ impl Icon {
             Icon::Cake => include_str!("../../petsettings/ui/icons/cake.svg"),
             Icon::MessageDots => include_str!("../../petsettings/ui/icons/message-dots.svg"),
             Icon::Close => include_str!("../../petsettings/ui/icons/x.svg"),
+            Icon::Sun => include_str!("../../petsettings/ui/icons/sun.svg"),
+            Icon::CloudSun => include_str!("../../petsettings/ui/icons/cloud-sun.svg"),
+            Icon::Cloud => include_str!("../../petsettings/ui/icons/cloud.svg"),
+            Icon::CloudRain => include_str!("../../petsettings/ui/icons/cloud-rain.svg"),
+            Icon::CloudLightning => include_str!("../../petsettings/ui/icons/cloud-lightning.svg"),
+            Icon::CloudFog => include_str!("../../petsettings/ui/icons/cloud-fog.svg"),
+            Icon::Snowflake => include_str!("../../petsettings/ui/icons/snowflake.svg"),
         }
     }
 }
