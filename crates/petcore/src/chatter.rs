@@ -447,11 +447,6 @@ const COLD_CHAT: &[&str] = &[
     "冷到我縮成一團了",
     "好想吃火鍋喔～",
 ];
-/// 現在的氣溫到這裡以上算很熱、以下算很冷（中央氣象署的大陸冷氣團是臺北低溫 14 度以下）。
-const HOT_FROM: f32 = 32.0;
-const COLD_UNTIL: f32 = 14.0;
-/// 白天才講太陽（晴天的晚上講「太陽好大」很怪）。
-const SUNNY_HOURS: std::ops::Range<u32> = 8..17;
 
 /// 閒聊時混進去的季節話（月份照臺灣的天氣分）。
 const SPRING_CHAT: &[&str] = &[
@@ -1147,7 +1142,7 @@ fn season_lines(clock: NaiveDateTime) -> &'static [&'static str] {
 
 /// 照現在的天氣講的話（可能好幾組：又下雨又冷）。沒什麼特別的（多雲、二十幾度）就沒有。
 fn weather_lines(now: &petkit::weather::Hour, clock: NaiveDateTime) -> Vec<&'static str> {
-    use petkit::weather::Sky;
+    use petkit::weather::{COLD_UNTIL, HOT_FROM, SUNNY_HOURS, Sky};
     let sky: &[&str] = match now.sky {
         Sky::Rain => RAIN_CHAT,
         Sky::Thunder => THUNDER_CHAT,

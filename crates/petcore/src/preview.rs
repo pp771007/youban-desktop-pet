@@ -13,7 +13,7 @@ use windows::core::{Error, Result};
 use crate::app::{anchor, window_size};
 use crate::behavior::{self, Demo, Env, Happening, Input, ItemView, Pet, Platform, Rect};
 use crate::critter::{Critter, CritterKind, CritterPainter, Sky};
-use crate::effects::Effects;
+use crate::effects::{Effects, WeatherFx};
 use crate::glow::{GlowPainter, GlowStyle};
 use crate::paths;
 use crate::render::{Gfx, PetRenderer, Scene, mouth_point};
@@ -135,6 +135,14 @@ const CRITTER_SCRIPTS: &[(&str, CritterKind)] = &[
     ("32-dragonfly", CritterKind::Dragonfly),
     ("33-bee", CritterKind::Bee),
 ];
+/// 頭上的天氣：一開始就演一陣，劇本長度剛好演完。
+const WEATHER_SCRIPTS: &[(&str, WeatherFx)] = &[
+    ("34-weather-rain", WeatherFx::Rain),
+    ("35-weather-storm", WeatherFx::Storm),
+    ("36-weather-snow", WeatherFx::Snow),
+    ("37-weather-sun", WeatherFx::Sun),
+];
+const WEATHER_SCRIPT_SECS: f32 = 6.5;
 /// 劇本長度涵蓋整段來去：繞最短的時間（`CRITTER_STAY_PICK` = 0）再淡出完。
 const CRITTER_SCRIPT_SECS: f32 = 33.0;
 const CRITTER_STAY_PICK: f32 = 0.0;
@@ -389,6 +397,13 @@ fn scripts() -> Vec<Script> {
         setup: nothing,
         each: nothing_each,
     }));
+    out.extend(WEATHER_SCRIPTS.iter().map(|(name, _)| Script {
+        name,
+        secs: WEATHER_SCRIPT_SECS,
+        start_x: 0.5,
+        setup: nothing,
+        each: nothing_each,
+    }));
     out.extend(leaps);
     out
 }
@@ -572,6 +587,12 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
         let mut critter_painter = CritterPainter::new(&gfx)?;
         let mut toy_painter = ToyPainter::new(&gfx)?;
         let mut effects = Effects::default();
+        if let Some(&(_, fx)) = WEATHER_SCRIPTS
+            .iter()
+            .find(|(name, _)| *name == script.name)
+        {
+            effects.spawn_weather(fx, 0.0);
+        }
         let mut now = 0.0f64;
         (script.setup)(&mut pet, now, &env, h);
         let mut last_state = "";

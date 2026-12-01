@@ -48,7 +48,7 @@ use crate::card_stack::{self, CardStack};
 use crate::chatter::{self, Chatter, ChatterSaved, Moment, Say};
 use crate::countdown::{self, Countdown};
 use crate::critter::{Critter, CritterKind, CritterPainter, Sky};
-use crate::effects::Effects;
+use crate::effects::{Effects, WeatherFx};
 use crate::focus_module::{self, FocusModule};
 use crate::glow::{GlowPainter, GlowStyle};
 use crate::holiday_sync::{self, WM_HOLIDAYS_UPDATED};
@@ -163,6 +163,8 @@ const BENTO_UNTIL: (u32, u32) = (11, 50);
 const BENTO_CHANCE_PER_SEC: f32 = 1.0 / 90.0;
 /// 小蟲多久飛來一隻（秒，隨機範圍，平均半小時）。
 const CRITTER_EVERY_SECS: (f32, f32) = (20.0 * 60.0, 40.0 * 60.0);
+/// 下雨、打雷、下雪、很熱時，多久在頭上演一次天氣（秒，隨機範圍）。
+const WEATHER_FX_EVERY_SECS: (f32, f32) = (10.0 * 60.0, 20.0 * 60.0);
 /// 站著的視窗剛被拖動過：這段時間內用高更新率，跟得才順。
 const RIDE_SMOOTH_SECS: f64 = 0.5;
 /// 「今天有見到」：使用者這麼久以內碰過滑鼠鍵盤、桌寵在桌面上。
@@ -464,6 +466,8 @@ struct App {
     critter_painter: CritterPainter,
     /// 下一隻小蟲什麼時候來（這次執行的秒數）、上一隻是哪一種。
     next_critter_at: f64,
+    /// 下一次看要不要在頭上演天氣（這次執行的秒數）。
+    next_weather_fx_at: f64,
     last_critter: Option<CritterKind>,
     glow_hwnd: HWND,
     glow: GlowPainter,
@@ -614,6 +618,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         critter_hwnd,
         critter_painter: CritterPainter::new(&gfx)?,
         next_critter_at: CRITTER_EVERY_SECS.0 as f64,
+        next_weather_fx_at: WEATHER_FX_EVERY_SECS.0 as f64,
         last_critter: runtime.last_critter,
         toy_press: None,
         glow_hwnd,
@@ -743,6 +748,19 @@ fn area_rect(a: Area) -> Rect {
         top: a.top as f32,
         right: a.right as f32,
         bottom: a.bottom as f32,
+    }
+}
+
+/// 現在的天氣要不要在頭上演：下雨、打雷、下雪，或白天很熱；其他（多雲、晴天不熱）不演。
+fn weather_fx(now: &petkit::weather::Hour, clock: chrono::NaiveDateTime) -> Option<WeatherFx> {
+    use chrono::Timelike;
+    use petkit::weather::{HOT_FROM, SUNNY_HOURS, Sky};
+    match now.sky {
+        Sky::Thunder => Some(WeatherFx::Storm),
+        Sky::Rain => Some(WeatherFx::Rain),
+        Sky::Snow => Some(WeatherFx::Snow),
+        _ if now.temp >= HOT_FROM && SUNNY_HOURS.contains(&clock.hour()) => Some(WeatherFx::Sun),
+        _ => None,
     }
 }
 
@@ -1650,6 +1668,15 @@ impl App {
                     samples,
                 });
             }
+            ipc::CMD_WEATHER_EFFECT => {
+                let fx = match v["sky"].as_str() {
+                    Some("rain") => WeatherFx::Rain,
+                    Some("thunder") => WeatherFx::Storm,
+                    Some("snow") => WeatherFx::Snow,
+                    _ => WeatherFx::Sun,
+                };
+                self.show_weather_fx(fx, self.now());
+            }
             ipc::CMD_QUIT => self.quit(),
             ipc::CMD_CHECK_UPDATE => self.check_update_now(),
             ipc::CMD_APPLY_UPDATE => self.update_now(),
@@ -2518,6 +2545,22 @@ impl App {
             }
             let (lo, hi) = CRITTER_EVERY_SECS;
             self.next_critter_at = now + (lo + (hi - lo) * self.rand01()) as f64;
+        }
+        if now >= self.next_weather_fx_at && self.free_for_own_things() {
+            let clock = local_now();
+            if let Some(fx) = self.weather_now(clock).and_then(|w| weather_fx(&w, clock)) {
+                self.show_weather_fx(fx, now);
+            }
+            let (lo, hi) = WEATHER_FX_EVERY_SECS;
+            self.next_weather_fx_at = now + (lo + (hi - lo) * self.rand01()) as f64;
+        }
+    }
+
+    /// 頭上演一陣天氣；很熱時順便流汗。
+    fn show_weather_fx(&mut self, fx: WeatherFx, now: f64) {
+        self.effects.spawn_weather(fx, now);
+        if fx == WeatherFx::Sun {
+            self.effects.spawn(Emote::Sweat, now);
         }
     }
 

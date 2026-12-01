@@ -32,6 +32,11 @@ const CWA_SLOT_HOURS: i64 = 3;
 /// 一個時段的降雨機率到這裡以上，「有雨」的天氣現象才算數（不然一整天被某一格的短暫陣雨說成「會下雨」）。
 /// 跟帶傘的門檻用同一個數字：會叫人帶傘的雨才值得講。
 pub const RAIN_LIKELY: u8 = 30;
+/// 現在的氣溫到這裡以上算很熱、以下算很冷（中央氣象署的大陸冷氣團是臺北低溫 14 度以下）。閒聊與頭上的特效共用。
+pub const HOT_FROM: f32 = 32.0;
+pub const COLD_UNTIL: f32 = 14.0;
+/// 白天：這段時間才講太陽、冒太陽（晴天的晚上講「太陽好大」很怪）。
+pub const SUNNY_HOURS: std::ops::Range<u32> = 8..17;
 
 /// 天氣分這幾類：卡片的圖示、桌寵講的話、頭上的特效都照它。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

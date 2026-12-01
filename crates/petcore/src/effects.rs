@@ -70,10 +70,54 @@ struct Effect {
     seed: f32,
 }
 
+/// 頭上的天氣：一朵小雲飄過來下一陣雨／雷雨／雪，或冒一顆太陽（很熱）。圖在 `assets/weather/`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeatherFx {
+    Rain,
+    Storm,
+    Snow,
+    Sun,
+}
+
+/// 一陣天氣演多久（含進場、退場）。
+const WEATHER_SECS: f32 = 6.0;
+/// 進場、退場各佔幾秒（雲飄進來、淡出去）。
+const WEATHER_FADE_SECS: f32 = 0.8;
+/// 天氣的圖解碼成多大（長邊，以桌寵身高計）：雲最大，比表情符號大。
+const WEATHER_ART_PER_HEIGHT: f32 = 0.6;
+/// 雨滴、雪花同時幾顆、多久從雲底掉到腳邊。
+const DROP_COUNT: usize = 10;
+const RAIN_FALL_SECS: f32 = 0.7;
+const SNOW_FALL_SECS: f32 = 2.6;
+
+#[derive(Debug, Clone, Copy)]
+enum WeatherArt {
+    CloudRain,
+    CloudStorm,
+    Sun,
+    Raindrop,
+    Splash,
+    Snowflake1,
+    Snowflake2,
+}
+
+/// 跟 `WeatherArt` 同順序。
+const WEATHER_FILES: [&[u8]; 7] = [
+    include_bytes!("../assets/weather/cloud_rain.png"),
+    include_bytes!("../assets/weather/cloud_storm.png"),
+    include_bytes!("../assets/weather/sun.png"),
+    include_bytes!("../assets/weather/raindrop.png"),
+    include_bytes!("../assets/weather/splash.png"),
+    include_bytes!("../assets/weather/snowflake_01.png"),
+    include_bytes!("../assets/weather/snowflake_02.png"),
+];
+
 #[derive(Default)]
 pub struct Effects {
     list: Vec<Effect>,
     counter: u32,
+    /// 同時只演一陣天氣（新的蓋掉舊的）。
+    weather: Option<(WeatherFx, f64)>,
 }
 
 impl Effects {
@@ -90,13 +134,23 @@ impl Effects {
         });
     }
 
+    pub fn spawn_weather(&mut self, kind: WeatherFx, now: f64) {
+        self.weather = Some((kind, now));
+    }
+
     pub fn prune(&mut self, now: f64) {
         self.list
             .retain(|e| ((now - e.born) as f32) < lifetime(e.kind));
+        if self
+            .weather
+            .is_some_and(|(_, born)| (now - born) as f32 >= WEATHER_SECS)
+        {
+            self.weather = None;
+        }
     }
 
     pub fn active(&self) -> bool {
-        !self.list.is_empty()
+        !self.list.is_empty() || self.weather.is_some()
     }
 }
 
@@ -123,6 +177,8 @@ pub struct EffectPainter {
     wic: Wic,
     /// (解碼時的長邊像素, 十張圖)：桌寵大小或縮放比例變了才重新解碼。
     sprites: Option<(u32, Vec<Sprite>)>,
+    /// 天氣的圖，同上；沒演過天氣就不解碼。
+    weather_sprites: Option<(u32, Vec<Sprite>)>,
 }
 
 impl EffectPainter {
@@ -130,7 +186,27 @@ impl EffectPainter {
         Ok(Self {
             wic: Wic::new()?,
             sprites: None,
+            weather_sprites: None,
         })
+    }
+
+    fn decode(
+        wic: &Wic,
+        files: &[&[u8]],
+        rt: &ID2D1RenderTarget,
+        side: u32,
+    ) -> Result<Vec<Sprite>> {
+        files
+            .iter()
+            .map(|png| {
+                wic.load_embedded(png, rt, side as f32)
+                    .map(|(bitmap, width, height)| Sprite {
+                        bitmap,
+                        width,
+                        height,
+                    })
+            })
+            .collect()
     }
 
     fn ensure_sprites(&mut self, rt: &ID2D1RenderTarget, height: f32) -> Result<()> {
@@ -138,19 +214,20 @@ impl EffectPainter {
         if self.sprites.as_ref().is_some_and(|(s, _)| *s == side) {
             return Ok(());
         }
-        let list = ART_FILES
-            .iter()
-            .map(|png| {
-                self.wic
-                    .load_embedded(png, rt, side as f32)
-                    .map(|(bitmap, width, height)| Sprite {
-                        bitmap,
-                        width,
-                        height,
-                    })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.sprites = Some((side, list));
+        self.sprites = Some((side, Self::decode(&self.wic, &ART_FILES, rt, side)?));
+        Ok(())
+    }
+
+    fn ensure_weather_sprites(&mut self, rt: &ID2D1RenderTarget, height: f32) -> Result<()> {
+        let side = (height * WEATHER_ART_PER_HEIGHT).round().max(1.0) as u32;
+        if self
+            .weather_sprites
+            .as_ref()
+            .is_some_and(|(s, _)| *s == side)
+        {
+            return Ok(());
+        }
+        self.weather_sprites = Some((side, Self::decode(&self.wic, &WEATHER_FILES, rt, side)?));
         Ok(())
     }
 
@@ -170,10 +247,36 @@ impl EffectPainter {
         let Some((_, list)) = &self.sprites else {
             return;
         };
+        Self::blit(rt, &list[art as usize], c, size, alpha, flip, turn);
+    }
+
+    fn put_weather(
+        &self,
+        rt: &ID2D1RenderTarget,
+        art: WeatherArt,
+        c: Vector2,
+        size: f32,
+        alpha: f32,
+    ) {
+        let Some((_, list)) = &self.weather_sprites else {
+            return;
+        };
+        Self::blit(rt, &list[art as usize], c, size, alpha, false, 0.0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blit(
+        rt: &ID2D1RenderTarget,
+        s: &Sprite,
+        c: Vector2,
+        size: f32,
+        alpha: f32,
+        flip: bool,
+        turn: f32,
+    ) {
         if size <= 0.0 || alpha <= 0.0 {
             return;
         }
-        let s = &list[art as usize];
         let k = size / s.width.max(s.height);
         let (w, h) = (s.width * k, s.height * k);
         let dest = D2D_RECT_F {
@@ -205,6 +308,10 @@ impl EffectPainter {
         now: f64,
         a: Anchor,
     ) -> Result<()> {
+        if let Some((kind, born)) = effects.weather {
+            self.ensure_weather_sprites(rt, a.height)?;
+            self.draw_weather(rt, kind, (now - born) as f32, a);
+        }
         if effects.list.is_empty() {
             return Ok(());
         }
@@ -346,6 +453,99 @@ impl EffectPainter {
             }
         }
         Ok(())
+    }
+
+    /// 天氣：雲從前方飄到頭上，雨滴（雪花）從雲底一顆顆掉到腳邊；太陽在頭的前上方一縮一放。
+    /// 最後一段不再掉新的，讓掉到一半的掉完，雲再淡出。
+    fn draw_weather(&self, rt: &ID2D1RenderTarget, kind: WeatherFx, age: f32, a: Anchor) {
+        let h = a.height;
+        let front = if a.facing_left { -1.0 } else { 1.0 };
+        let fade_in = (age / WEATHER_FADE_SECS).clamp(0.0, 1.0);
+        let fade_out = ((WEATHER_SECS - age) / WEATHER_FADE_SECS).clamp(0.0, 1.0);
+        let alpha = fade_in.min(fade_out);
+        let slide = 1.0 - theme::ease(theme::MOTION_SPRING, fade_in);
+        if kind == WeatherFx::Sun {
+            let pulse = 1.0 + 0.06 * (age * TAU * 0.8).sin();
+            let c = Vector2 {
+                X: a.head.X + front * 0.3 * h,
+                Y: a.head.Y - 0.38 * h - slide * 0.15 * h,
+            };
+            self.put_weather(rt, WeatherArt::Sun, c, 0.4 * h * pulse, alpha);
+            return;
+        }
+        let cloud_w = 0.55 * h;
+        // 雷雨的雲每隔一陣子抖一下（打雷）。
+        let shake = if kind == WeatherFx::Storm && (age * 0.9).fract() < 0.12 {
+            (age * 60.0).sin() * 0.012 * h
+        } else {
+            0.0
+        };
+        let cloud = Vector2 {
+            X: a.head.X + front * slide * 0.4 * h + shake,
+            Y: a.head.Y - 0.36 * h + (age * 2.0).sin() * 0.015 * h,
+        };
+        let fall = if kind == WeatherFx::Snow {
+            SNOW_FALL_SECS
+        } else {
+            RAIN_FALL_SECS
+        };
+        let top = cloud.Y + cloud_w * 0.3;
+        let ground = a.feet.Y - 0.03 * h;
+        let last_start = WEATHER_SECS - WEATHER_FADE_SECS - fall;
+        let running = age - WEATHER_FADE_SECS;
+        for i in 0..DROP_COUNT {
+            if running <= 0.0 {
+                break;
+            }
+            let offset = i as f32 / DROP_COUNT as f32;
+            let t = running / fall + offset;
+            let cycle = t.floor();
+            let start = WEATHER_FADE_SECS + (cycle - offset) * fall;
+            if start > last_start {
+                continue;
+            }
+            let phase = t.fract();
+            // 每一顆每一輪落在雲底不同的位置（雜湊出來的，不用亂數狀態）。
+            let hash = ((i as f32 * 12.9898 + cycle * 78.233).sin() * 43_758.547)
+                .fract()
+                .abs();
+            let x0 = cloud.X + (hash - 0.5) * cloud_w * 0.7;
+            match kind {
+                WeatherFx::Snow => {
+                    let x = x0 + (phase * TAU + hash * 6.0).sin() * 0.05 * h;
+                    let y = top + (ground - top) * phase;
+                    let art = if i % 2 == 0 {
+                        WeatherArt::Snowflake1
+                    } else {
+                        WeatherArt::Snowflake2
+                    };
+                    let melt = 1.0 - ((phase - 0.8) / 0.2).clamp(0.0, 1.0);
+                    self.put_weather(rt, art, Vector2 { X: x, Y: y }, 0.12 * h, alpha * melt);
+                }
+                _ => {
+                    const SPLASH_FROM: f32 = 0.85;
+                    if phase < SPLASH_FROM {
+                        let y = top + (ground - top) * (phase / SPLASH_FROM);
+                        let drop = Vector2 { X: x0, Y: y };
+                        self.put_weather(rt, WeatherArt::Raindrop, drop, 0.085 * h, alpha);
+                    } else {
+                        let k = (phase - SPLASH_FROM) / (1.0 - SPLASH_FROM);
+                        let c = Vector2 {
+                            X: x0,
+                            Y: ground - 0.02 * h,
+                        };
+                        self.put_weather(rt, WeatherArt::Splash, c, 0.1 * h, alpha * (1.0 - k));
+                    }
+                }
+            }
+        }
+        let art = if kind == WeatherFx::Storm {
+            WeatherArt::CloudStorm
+        } else {
+            WeatherArt::CloudRain
+        };
+        // 雲最後畫：雨滴剛冒出來的那一截被雲蓋住，看起來才像從雲裡掉出來。
+        self.put_weather(rt, art, cloud, cloud_w, alpha);
     }
 
     /// 睡覺：頭的前上方一個接一個飄出 Z，越飄越大、越淡。
