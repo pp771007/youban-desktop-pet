@@ -200,6 +200,8 @@ const MENU_SWITCH_PET: u32 = 15;
 const MENU_RELAY_LOG: u32 = 16;
 const MENU_HIDE_PET: u32 = 17;
 const MENU_SHOW_PET: u32 = 18;
+/// 桌寵清單最底下：開設定的桌寵頁（下載、新增桌寵）。
+const MENU_PET_SETTINGS: u32 = 19;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 const SETTINGS_PAGE_PETS: &str = "pets";
@@ -1812,7 +1814,7 @@ impl App {
                 Icon::Heart,
             ));
         }
-        let choices = pets
+        let mut choices: Vec<Entry> = pets
             .iter()
             .enumerate()
             .map(|(i, p)| {
@@ -1826,6 +1828,8 @@ impl App {
                 })
             })
             .collect();
+        choices.push(Entry::Separator);
+        choices.push(Item::entry(MENU_PET_SETTINGS, "桌寵設定…", Icon::Settings));
         entries.push(Entry::Item(Item {
             id: MENU_SWITCH_PET,
             label: "換一隻桌寵".into(),
@@ -1918,7 +1922,7 @@ impl App {
             MENU_ADD_REMINDER => self.open_settings(Some(SETTINGS_PAGE_REMINDERS)),
             MENU_RELAY_LOG => self.open_settings(Some(SETTINGS_PAGE_RELAY)),
             MENU_SETTINGS => self.open_settings(None),
-            MENU_DAYS => self.open_settings(Some(SETTINGS_PAGE_PETS)),
+            MENU_DAYS | MENU_PET_SETTINGS => self.open_settings(Some(SETTINGS_PAGE_PETS)),
             MENU_FEED => self.spawn_toy(false),
             MENU_BALL => self.spawn_toy(true),
             MENU_HIDE_PET => self.set_user_hidden(true),

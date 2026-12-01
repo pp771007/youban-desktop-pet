@@ -411,7 +411,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         })
         .collect();
     pets.sort();
-    let children: Vec<Entry> = pets
+    let mut children: Vec<Entry> = pets
         .into_iter()
         .enumerate()
         .map(|(i, (name, picture))| {
@@ -425,6 +425,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             })
         })
         .collect();
+    children.push(Entry::Separator);
+    children.push(Item::entry(30, "桌寵設定…", Icon::Settings));
     let switch = Item {
         id: 2,
         label: "換一隻桌寵".into(),
