@@ -153,6 +153,37 @@ Background: one solid flat magenta color #FF00FF filling the whole image — no 
 
 背景用洋紅：Gemini 這類給不出真正透明的，洋紅跟這幾樣道具的顏色都撞不到，去背照 `CLAUDE.md`「圖片素材」那條洋紅底的做法。
 
+### 天氣特效：小雲、雨滴、雪花、太陽
+
+正在下雨、打雷、下雪、很熱時，桌寵頭上偶爾飄一朵小雲下一陣雨（或飄雪、冒太陽）。**只出道具圖、六隻桌寵通用**；
+雨滴、雪花往下掉、太陽轉動都由程式動。
+
+一張圖 8 格，切圖名稱（左上 → 右上 → 左下 → 右下）：
+`cloud_rain` `cloud_storm` `sun_01` `sun_02` `raindrop` `splash` `snowflake_01` `snowflake_02`。
+太陽兩格輪流播是光芒閃動；雪花兩種形狀混著掉，看起來比較自然。
+
+附上 `art/capybara/reference.png` 與 `art/props/sheets/life.jpg`（只拿來對齊畫風），貼這段：
+
+```
+Using the same art style as the attached images (thick dark-brown outline, flat two-tone cel shading, no glow), draw eight small weather prop sprites for a desktop-pet app, arranged in a grid of 4 columns x 2 rows, each centered in its own cell with a wide empty gap around it. Do NOT draw any character — only the props.
+
+Top row:
+1. Rain cloud: a small puffy cloud seen from the front, soft blue-grey with a lighter top, flat bottom edge, three or four round bumps on top. No raindrops attached.
+2. Storm cloud: the same cloud shape and size but darker slate-grey, with one small chunky yellow lightning bolt sticking out from the bottom.
+3. Sun - frame 1: a round warm-yellow sun with a slightly orange rim and eight short rounded triangular rays.
+4. Sun - frame 2: identical to 3 except the rays are rotated by half a step (22.5 degrees), so the two frames alternate as a twinkle.
+
+Bottom row:
+5. Raindrop: a single light-blue water drop, pointed top and round bottom, small white highlight on the upper left.
+6. Splash: a tiny light-blue splash where a drop hits the ground — a small flat puddle with three little droplets jumping up.
+7. Snowflake - shape A: a simple six-armed white snowflake with very light pale-blue shading, chunky arms.
+8. Snowflake - shape B: a different simple six-armed white snowflake (small branches at the arm tips), same size as 7.
+
+Each prop fills most of its cell. Keep shapes simple and chunky so they still read when shown small: the clouds about 64 pixels wide, the sun about 40 pixels, the raindrop, splash and snowflakes about 16 pixels.
+No character, no faces on the props, no text, no labels, no frames or circles behind them, no motion lines.
+Background: one solid flat magenta color #FF00FF filling the whole image — no gradient, no texture, no shadow, no checkerboard. Do not use magenta or hot pink anywhere inside the props.
+```
+
 ### 拿到圖之後（進桌寵包之前）
 
 AI 每一批的顏色都不一樣，畫得越小、描邊相對越粗，所以新圖要先調過才放得進同一隻桌寵。
