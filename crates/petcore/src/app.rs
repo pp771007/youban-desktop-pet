@@ -168,6 +168,8 @@ const CRITTER_EVERY_SECS: (f32, f32) = (20.0 * 60.0, 40.0 * 60.0);
 /// 多久冒一次紙箱讓牠鑽（秒，隨機範圍）、鑽進去待多久。
 const BOX_EVERY_SECS: (f32, f32) = (30.0 * 60.0, 60.0 * 60.0);
 const BOX_STAY_SECS: (f32, f32) = (6.0, 10.0);
+/// 多久變一次分身（秒，隨機範圍）。
+const CLONES_EVERY_SECS: (f32, f32) = (40.0 * 60.0, 80.0 * 60.0);
 /// 下雨、打雷、下雪、很熱時，多久在頭上演一次天氣（秒，隨機範圍）。
 const WEATHER_FX_EVERY_SECS: (f32, f32) = (10.0 * 60.0, 20.0 * 60.0);
 /// 站著的視窗剛被拖動過：這段時間內用高更新率，跟得才順。
@@ -474,8 +476,9 @@ struct App {
     next_critter_at: f64,
     /// 下一次看要不要在頭上演天氣（這次執行的秒數）。
     next_weather_fx_at: f64,
-    /// 下一次冒紙箱（這次執行的秒數）。
+    /// 下一次冒紙箱、變分身（這次執行的秒數）。
     next_box_at: f64,
+    next_clones_at: f64,
     last_critter: Option<CritterKind>,
     glow_hwnd: HWND,
     glow: GlowPainter,
@@ -629,6 +632,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         next_critter_at: CRITTER_EVERY_SECS.0 as f64,
         next_weather_fx_at: WEATHER_FX_EVERY_SECS.0 as f64,
         next_box_at: BOX_EVERY_SECS.0 as f64,
+        next_clones_at: CLONES_EVERY_SECS.0 as f64,
         last_critter: runtime.last_critter,
         toy_press: None,
         glow_hwnd,
@@ -1635,6 +1639,10 @@ impl App {
                 let now = self.now();
                 self.enter_box(now);
             }
+            ipc::CMD_CLONES => {
+                let now = self.now();
+                self.split(now);
+            }
             ipc::CMD_BENTO => {
                 let now = self.now();
                 self.remove_toy();
@@ -2603,6 +2611,14 @@ impl App {
             let (lo, hi) = BOX_EVERY_SECS;
             self.next_box_at = now + (lo + (hi - lo) * self.rand01()) as f64;
         }
+        if now >= self.next_clones_at && self.free_for_own_things() {
+            // 「安靜」只做小動作，不變分身（時間照樣往後排）。
+            if self.config.activity != Activity::Calm {
+                self.split(now);
+            }
+            let (lo, hi) = CLONES_EVERY_SECS;
+            self.next_clones_at = now + (lo + (hi - lo) * self.rand01()) as f64;
+        }
         if now >= self.next_weather_fx_at && self.free_for_own_things() {
             let clock = local_now();
             if let Some(fx) = self.weather_now(clock).and_then(|w| weather_fx(&w, clock)) {
@@ -2623,6 +2639,18 @@ impl App {
         log!("box");
         let ctx = self.talk_ctx(now);
         if let Some(say) = self.chatter.box_start(&ctx) {
+            self.say(say, now);
+        }
+    }
+
+    /// 變出分身（牠正在忙別的就算了）。
+    fn split(&mut self, now: f64) {
+        if !self.pet.split(now) {
+            return;
+        }
+        log!("clones");
+        let ctx = self.talk_ctx(now);
+        if let Some(say) = self.chatter.clones_start(&ctx) {
             self.say(say, now);
         }
     }

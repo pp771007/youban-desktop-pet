@@ -91,6 +91,8 @@ pub const CMD_CRITTER: &str = "critter";
 pub const CMD_BENTO: &str = "bento";
 /// 測試用：馬上冒出紙箱、鑽進去（牠正在忙別的就不鑽）。
 pub const CMD_BOX: &str = "box";
+/// 測試用：馬上變出分身（牠正在忙別的就不變）。
+pub const CMD_CLONES: &str = "clones";
 /// 在螢幕上畫一個範圍 `{"kind": "allowed" | "forbidden"}`：畫好由核心寫進設定檔。
 pub const CMD_DRAW_AREA: &str = "drawArea";
 /// 在桌面上框出一個範圍給人看 `{"kind", "area": {"left", "top", "right", "bottom"}}`；不帶 `area` = 收掉。

@@ -87,7 +87,10 @@ const WEATHER_FADE_SECS: f32 = 0.8;
 const WEATHER_ART_PER_HEIGHT: f32 = UMBRELLA_PER_HEIGHT;
 /// 雨滴、雪花同時幾顆、多久從雲底掉到腳邊。
 const DROP_COUNT: usize = 10;
-const RAIN_FALL_SECS: f32 = 0.7;
+/// 下雨的一輪：從天上掉下來，打到傘的再沿傘面滑下、從傘緣滴落，所以比單純掉到地上長。
+const RAIN_FALL_SECS: f32 = 1.3;
+/// 水珠從傘緣滴落時往外帶多遠（以桌寵身高計）。
+const DRIP_OUT_HEIGHTS: f32 = 0.12;
 const SNOW_FALL_SECS: f32 = 2.6;
 /// 水花圖（`splash.png`，64×53）的半高佔長邊的幾成：水花的底要貼在落點上。
 const SPLASH_HALF_HEIGHT: f32 = 0.41;
@@ -133,6 +136,40 @@ const BOX_FILES: [&[u8]; 2] = [
     include_bytes!("../assets/life/box_back.png"),
     include_bytes!("../assets/life/box_front.png"),
 ];
+/// 紙箱圖（160×110）的高寬比，與正面在圖裡的位置：左右邊、上緣、箱底在圖寬／圖高的幾成（左右往內縮一點，
+/// 藏在正面的外框線後面）。
+const BOX_ASPECT: f32 = 110.0 / 160.0;
+const BOX_PANEL_LEFT: f32 = 0.18;
+const BOX_PANEL_RIGHT: f32 = 0.81;
+const BOX_PANEL_TOP: f32 = 0.30;
+const BOX_FLOOR: f32 = 0.975;
+
+/// 桌寵在紙箱裡時能畫在哪：正面上緣以上不限（露出來的頭），上緣到箱底之間只能在正面的左右範圍內
+/// （身體在箱子裡，比箱子寬的部分不能從側邊露出來），箱底以下都不畫。
+pub struct BoxMask {
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub floor: f32,
+}
+
+/// 紙箱現在多寬：剛冒出來時從小彈到原本大小。畫箱子和算遮罩都用它，兩邊才會對得上。
+fn box_width(height: f32, appear: f32) -> f32 {
+    height * BOX_PER_HEIGHT * theme::ease(theme::MOTION_SPRING, appear)
+}
+
+/// 跟 `EffectPainter::draw_box` 畫箱子的位置與大小一致（箱底貼著 `feet`，剛冒出來時從小彈到原本大小）。
+pub fn box_mask(feet: Vector2, height: f32, appear: f32) -> BoxMask {
+    let w = box_width(height, appear);
+    let h = w * BOX_ASPECT;
+    let (left, top) = (feet.X - w / 2.0, feet.Y - h);
+    BoxMask {
+        left: left + BOX_PANEL_LEFT * w,
+        right: left + BOX_PANEL_RIGHT * w,
+        top: top + BOX_PANEL_TOP * h,
+        floor: top + BOX_FLOOR * h,
+    }
+}
 
 /// 傘撐在哪：圖的中心與大小（長邊），以及傘面的範圍（雨滴打在上面）。
 struct UmbrellaPlace {
@@ -274,13 +311,14 @@ impl EffectPainter {
             return Ok(());
         };
         let s = &list[usize::from(front)];
-        let size = height * BOX_PER_HEIGHT * theme::ease(theme::MOTION_SPRING, appear);
+        let size = box_width(height, appear);
         let k = size / s.width.max(s.height);
         let c = Vector2 {
             X: feet.X,
             Y: feet.Y - s.height * k / 2.0,
         };
-        Self::blit(rt, s, c, size, appear.min(1.0), false, 0.0);
+        // 不透明：半透明的話箱子剛冒出來那一下，看得到裡面桌寵的身體。
+        Self::blit(rt, s, c, size, 1.0, false, 0.0);
         Ok(())
     }
 
@@ -633,29 +671,78 @@ impl EffectPainter {
                     let melt = 1.0 - ((phase - 0.8) / 0.2).clamp(0.0, 1.0);
                     self.put_weather(rt, art, Vector2 { X: x, Y: y }, 0.12 * h, alpha * melt);
                 }
+                // 雨滴、水花都用「底」對齊落點：用中心對齊的話會有一半陷進傘裡。
                 _ => {
-                    const SPLASH_FROM: f32 = 0.85;
-                    // 落點：傘面上（傘是圓頂，越外側越低），或傘外的地上。
-                    // 雨滴的底碰到落點就停，水花的底貼著落點往上濺；用中心對齊的話會有一半陷進傘裡。
-                    let (land, splash) = match umbrella.surface(x0) {
-                        Some(y) => (y, 0.08 * h),
-                        None => (ground, 0.1 * h),
-                    };
                     let drop_size = 0.085 * h;
-                    if phase < SPLASH_FROM {
-                        let bottom = top + (land - top) * (phase / SPLASH_FROM);
-                        let drop = Vector2 {
-                            X: x0,
-                            Y: bottom - drop_size / 2.0,
-                        };
-                        self.put_weather(rt, WeatherArt::Raindrop, drop, drop_size, alpha);
-                    } else {
-                        let k = (phase - SPLASH_FROM) / (1.0 - SPLASH_FROM);
-                        let c = Vector2 {
-                            X: x0,
-                            Y: land - splash * SPLASH_HALF_HEIGHT,
-                        };
-                        self.put_weather(rt, WeatherArt::Splash, c, splash, alpha * (1.0 - k));
+                    // 從 `bottom` 這個高度畫一顆雨滴（底在 `bottom`）。
+                    let drop_at = |x: f32, bottom: f32, size: f32| Vector2 {
+                        X: x,
+                        Y: bottom - size / 2.0,
+                    };
+                    match umbrella.surface(x0) {
+                        // 傘外：落到地上濺開。
+                        None => {
+                            const SPLASH_FROM: f32 = 0.6;
+                            if phase < SPLASH_FROM {
+                                let bottom = top + (ground - top) * (phase / SPLASH_FROM);
+                                let drop = drop_at(x0, bottom, drop_size);
+                                self.put_weather(rt, WeatherArt::Raindrop, drop, drop_size, alpha);
+                            } else {
+                                let k = (phase - SPLASH_FROM) / (1.0 - SPLASH_FROM);
+                                let size = 0.1 * h;
+                                let c = Vector2 {
+                                    X: x0,
+                                    Y: ground - size * SPLASH_HALF_HEIGHT,
+                                };
+                                self.put_weather(
+                                    rt,
+                                    WeatherArt::Splash,
+                                    c,
+                                    size,
+                                    alpha * (1.0 - k),
+                                );
+                            }
+                        }
+                        // 打到傘：濺一下，水珠沿著傘面往外滑到傘緣，再從傘緣往斜下方掉到地上。
+                        Some(hit) => {
+                            const HIT_AT: f32 = 0.4;
+                            const SLIDE: f32 = 0.45;
+                            if phase < HIT_AT {
+                                let bottom = top + (hit - top) * (phase / HIT_AT);
+                                let drop = drop_at(x0, bottom, drop_size);
+                                self.put_weather(rt, WeatherArt::Raindrop, drop, drop_size, alpha);
+                                continue;
+                            }
+                            let k = (phase - HIT_AT) / (1.0 - HIT_AT);
+                            let splash = 0.06 * h;
+                            if k < SLIDE {
+                                let c = Vector2 {
+                                    X: x0,
+                                    Y: hit - splash * SPLASH_HALF_HEIGHT,
+                                };
+                                let fade = 1.0 - k / SLIDE;
+                                self.put_weather(rt, WeatherArt::Splash, c, splash, alpha * fade);
+                            }
+                            let out = if x0 >= umbrella.center.X { 1.0 } else { -1.0 };
+                            let edge_x = umbrella.center.X + out * umbrella.half;
+                            let edge_y = umbrella.top + umbrella.droop;
+                            let bead = 0.055 * h;
+                            let (x, bottom) = if k < SLIDE {
+                                // 越滑越快。
+                                let s = (k / SLIDE) * (k / SLIDE);
+                                let x = x0 + (edge_x - x0) * s;
+                                (x, umbrella.surface(x).unwrap_or(edge_y))
+                            } else {
+                                // 離開傘緣：往外帶一點、越掉越快。
+                                let f = (k - SLIDE) / (1.0 - SLIDE);
+                                (
+                                    edge_x + out * DRIP_OUT_HEIGHTS * h * f,
+                                    edge_y + (ground - edge_y) * f * f,
+                                )
+                            };
+                            let drop = drop_at(x, bottom, bead);
+                            self.put_weather(rt, WeatherArt::Raindrop, drop, bead, alpha);
+                        }
                     }
                 }
             }

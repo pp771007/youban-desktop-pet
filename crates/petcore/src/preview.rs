@@ -409,6 +409,15 @@ fn scripts() -> Vec<Script> {
         each: nothing_each,
     });
     out.push(Script {
+        name: "40-clones",
+        secs: 5.0,
+        start_x: 0.5,
+        setup: |pet, now, _, _| {
+            pet.split(now);
+        },
+        each: nothing_each,
+    });
+    out.push(Script {
         name: DANCE_SCRIPT,
         secs: 6.0,
         start_x: 0.5,

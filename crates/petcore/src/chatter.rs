@@ -274,6 +274,12 @@ const BOX_START: &[&str] = &[
     "你找不到我～",
     "我是箱子裡的寶物喔～",
 ];
+const CLONES_START: &[&str] = &[
+    "分身術！",
+    "變出好多個我～",
+    "猜猜哪個是真的我～",
+    "嘿！我變出分身了～",
+];
 const BENTO_EATEN: &[&str] = &[
     "吃飽飽～",
     "自己的便當最好吃了～",
@@ -991,6 +997,11 @@ impl Chatter {
     /// 牠自己拿出便當來吃。
     pub fn bento_start(&mut self, ctx: &Ctx) -> Option<Say> {
         self.remark(BENTO_START, ctx)
+    }
+
+    /// 變出分身了。
+    pub fn clones_start(&mut self, ctx: &Ctx) -> Option<Say> {
+        self.remark(CLONES_START, ctx)
     }
 
     /// 鑽進紙箱了。

@@ -13,7 +13,7 @@ use windows::core::{Interface, Result};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::behavior::{Pivot, Pose};
-use crate::effects::{Anchor, EffectPainter, Effects};
+use crate::effects::{Anchor, EffectPainter, Effects, box_mask};
 use crate::sprites::Frame;
 
 pub const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F {
@@ -238,6 +238,25 @@ impl PetRenderer {
                 right: left + f.width,
                 bottom: anchor.Y,
             };
+            // 分身：跟本尊同一張圖，左右各一隻、各自朝外，畫在本尊後面（合體時縮進本尊身體裡）。
+            if let Some(c) = scene.pose.clones {
+                for (side, lift) in [(-1.0f32, c.lift[0]), (1.0, c.lift[1])] {
+                    let face = Matrix3x2::scale_around(side * c.scale, c.scale, anchor);
+                    let place = Matrix3x2::translation(
+                        side * c.offset * scene.base_height,
+                        lift * scene.base_height,
+                    );
+                    rt.SetTransform(&(face * place));
+                    rt.DrawBitmap(
+                        &f.bitmap,
+                        Some(&dest),
+                        c.alpha.clamp(0.0, 1.0),
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        None,
+                    );
+                }
+                rt.SetTransform(&Matrix3x2::identity());
+            }
             let appear = Matrix3x2::scale_around(scene.appear, scene.appear, anchor);
             let transform = match scene.pose.climb {
                 Some(side) => climb_transform(
@@ -256,15 +275,51 @@ impl PetRenderer {
                     scene.base_height,
                 ),
             };
-            rt.SetTransform(&(transform * appear));
-            rt.DrawBitmap(
-                &f.bitmap,
-                Some(&dest),
-                scene.appear.clamp(0.0, 1.0),
-                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                None,
-            );
-            rt.SetTransform(&Matrix3x2::identity());
+            // 在紙箱裡：分兩塊畫（`effects::BoxMask`）—— 箱口以上整隻照畫，箱口到箱底只畫在正面的左右範圍內，
+            // 箱底以下不畫。兩塊剛好接在箱口那條線上，不會有縫。
+            let clips: Vec<D2D_RECT_F> = if scene.pose.box_alpha > 0.0 {
+                let m = box_mask(anchor, scene.base_height, scene.pose.box_alpha);
+                let far = f32::MAX / 2.0;
+                vec![
+                    D2D_RECT_F {
+                        left: -far,
+                        top: -far,
+                        right: far,
+                        bottom: m.top,
+                    },
+                    D2D_RECT_F {
+                        left: m.left,
+                        top: m.top,
+                        right: m.right,
+                        bottom: m.floor,
+                    },
+                ]
+            } else {
+                Vec::new()
+            };
+            let draw_pet = |clip: Option<&D2D_RECT_F>| {
+                if let Some(c) = clip {
+                    rt.PushAxisAlignedClip(c, D2D1_ANTIALIAS_MODE_ALIASED);
+                }
+                rt.SetTransform(&(transform * appear));
+                rt.DrawBitmap(
+                    &f.bitmap,
+                    Some(&dest),
+                    scene.appear.clamp(0.0, 1.0),
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+                rt.SetTransform(&Matrix3x2::identity());
+                if clip.is_some() {
+                    rt.PopAxisAlignedClip();
+                }
+            };
+            if clips.is_empty() {
+                draw_pet(None);
+            }
+            for c in &clips {
+                draw_pet(Some(c));
+            }
             // 紙箱正面蓋住桌寵沉進去的身體。
             let boxed = self.effects.draw_box(
                 &self.target,

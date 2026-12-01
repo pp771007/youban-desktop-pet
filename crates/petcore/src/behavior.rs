@@ -219,6 +219,18 @@ const BOX_HOP_HEIGHT: f32 = 0.35;
 const BOX_SINK: f32 = 0.06;
 const BOX_PEEK_SECS: f32 = 1.6;
 const BOX_POP_SECS: f32 = 0.25;
+/// 分身：整段多久；冒出來、合回來各花多久（中間各自蹦跳）；離本尊多遠、多大、多透明（以桌寵身高計）；
+/// 蹦得多高、每秒幾下。分身畫在本尊的視窗裡，離太遠會被視窗邊切掉。
+const CLONE_SECS: f32 = 4.5;
+const CLONE_POP_SECS: f32 = 0.3;
+const CLONE_MERGE_SECS: f32 = 1.0;
+/// 合體之後（冒星星）本尊再站多久才回到平常。
+const CLONE_REST_SECS: f32 = 0.4;
+const CLONE_OFFSET: f32 = 0.78;
+const CLONE_SCALE: f32 = 0.85;
+const CLONE_ALPHA: f32 = 0.55;
+const CLONE_HOP: f32 = 0.12;
+const CLONE_HOPS_PER_SEC: f32 = 2.2;
 /// 小跳時哼歌、張望時冒問號的機率。
 const NOTE_ON_HOP_CHANCE: f32 = 0.4;
 const QUESTION_ON_LOOK_CHANCE: f32 = 0.5;
@@ -528,6 +540,11 @@ enum Mode {
     Boxed {
         until: f64,
     },
+    /// 分身術：左右冒出兩隻半透明的分身蹦蹦跳跳，最後縮回本尊身上（分身由繪圖層照 `Pose::clones` 畫）。
+    /// `merged` = 合體的星星冒過了。
+    Clones {
+        merged: bool,
+    },
     Spin,
     /// 往 `dir` 翻滾一段。
     Roll {
@@ -605,6 +622,17 @@ pub struct Pose {
     pub climb: Option<f32>,
     /// 腳邊的紙箱（0 = 沒有）：繪圖層把箱子後半畫在桌寵後面、前半畫在前面。
     pub box_alpha: f32,
+    /// 分身：繪圖層在桌寵後面左右各畫一隻，用跟本尊同一張圖。
+    pub clones: Option<Clones>,
+}
+
+/// 左右兩隻分身的樣子（以桌寵身高計）：離本尊多遠、各自彈多高（往上為負）、多大、多透明。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clones {
+    pub offset: f32,
+    pub lift: [f32; 2],
+    pub scale: f32,
+    pub alpha: f32,
 }
 
 pub struct Pet {
@@ -739,7 +767,7 @@ impl Pet {
             Mode::Yawn => states::YAWN,
             Mode::Sit { .. } => states::SIT,
             Mode::Talk { .. } => states::TALK,
-            Mode::Dance { .. } | Mode::Boxed { .. } => states::IDLE,
+            Mode::Dance { .. } | Mode::Boxed { .. } | Mode::Clones { .. } => states::IDLE,
             Mode::Spin => states::SPIN,
             Mode::Roll { .. } => states::ROLL,
             Mode::Chase { .. } => states::WALK,
@@ -797,6 +825,19 @@ impl Pet {
             },
             now,
         );
+        true
+    }
+
+    /// 分身術。只有閒著（待機、坐著、張望、跟著搖）時才變；回傳有沒有變。
+    pub fn split(&mut self, now: f64) -> bool {
+        if !matches!(
+            self.mode,
+            Mode::Idle { .. } | Mode::Sit { .. } | Mode::Look | Mode::Dance { .. }
+        ) {
+            return false;
+        }
+        self.emote(Emote::Dust);
+        self.set_mode(Mode::Clones { merged: false }, now);
         true
     }
 
@@ -862,6 +903,7 @@ impl Pet {
             Mode::Idle { .. }
                 | Mode::Dance { .. }
                 | Mode::Boxed { .. }
+                | Mode::Clones { .. }
                 | Mode::Walk { .. }
                 | Mode::Sleep
                 | Mode::Happy
@@ -1055,6 +1097,16 @@ impl Pet {
                 if self.should_sleep(env) {
                     self.set_mode(Mode::Sleep, now);
                 } else if now >= until {
+                    self.set_idle(now);
+                }
+            }
+            Mode::Clones { merged } => {
+                self.stand(env, now);
+                if !merged && t >= CLONE_SECS - CLONE_REST_SECS {
+                    self.emote(Emote::Star);
+                    self.mode = Mode::Clones { merged: true };
+                }
+                if t >= CLONE_SECS {
                     self.set_idle(now);
                 }
             }
@@ -1572,6 +1624,7 @@ impl Pet {
             zzz: None,
             climb: None,
             box_alpha: 0.0,
+            clones: None,
         };
         match self.mode {
             Mode::Idle { .. } | Mode::Fetch { stepping: false } => {
@@ -1599,6 +1652,25 @@ impl Pet {
                 pose.rotation_deg = dir * angle;
                 pose.lift = -ROLL_LIFT * angle.to_radians().sin().abs();
                 pose.flip = dir < 0.0;
+            }
+            Mode::Clones { .. } => {
+                // 冒出來（從本尊身上彈出去）→ 各自蹦跳（左右錯開半拍）→ 縮回本尊身上淡掉。
+                let merge_from = CLONE_SECS - CLONE_REST_SECS - CLONE_MERGE_SECS;
+                let pop = ease_out_back((t / CLONE_POP_SECS).min(1.0));
+                let merge = ((t - merge_from) / CLONE_MERGE_SECS).clamp(0.0, 1.0);
+                let back = ease_in_out(merge);
+                let hop = |phase: f32| {
+                    let bounce = (pi * (t * CLONE_HOPS_PER_SEC + phase)).sin().abs();
+                    -CLONE_HOP * bounce * (1.0 - back)
+                };
+                if t < CLONE_SECS - CLONE_REST_SECS {
+                    pose.clones = Some(Clones {
+                        offset: CLONE_OFFSET * pop * (1.0 - back),
+                        lift: [hop(0.0), hop(0.5)],
+                        scale: CLONE_SCALE * pop * (1.0 - 0.4 * back),
+                        alpha: CLONE_ALPHA * (1.0 - back),
+                    });
+                }
             }
             Mode::Boxed { until } => {
                 // 跳進去：跳起來再落進箱子沉下去；跳出來反過來。箱子剛冒出來時彈一下。
@@ -2565,6 +2637,13 @@ fn ease_in_out(p: f32) -> f32 {
     p * p * (3.0 - 2.0 * p)
 }
 
+/// 彈出來：衝過頭一點再回到 1（easeOutBack）。
+fn ease_out_back(p: f32) -> f32 {
+    const OVERSHOOT: f32 = 1.70158;
+    let q = p.clamp(0.0, 1.0) - 1.0;
+    1.0 + (OVERSHOOT + 1.0) * q * q * q + OVERSHOOT * q * q
+}
+
 /// 走路的速度倍率：起步後 `WALK_EASE_SECS` 內加速到全速、停步前同樣時間內減速（smoothstep）。
 fn walk_ease(elapsed: f32, remaining: f32) -> f32 {
     let smooth = |x: f32| {
@@ -2630,6 +2709,58 @@ mod tests {
             focus_progress: None,
             music: false,
         }
+    }
+
+    #[test]
+    fn hops_into_the_box_peeks_and_hops_out() {
+        let env = env();
+        let mut now = 0.0;
+        let mut pet = Pet::new(500.0, 1000.0, now, 3);
+        assert!(pet.enter_box(6.0, now));
+        run(&mut pet, &mut now, 2.0, &env);
+        let inside = pet.pose(now);
+        assert!(
+            inside.box_alpha > 0.0 && inside.lift > 0.0,
+            "sunk into the box"
+        );
+        let facing = pet.facing_left;
+        run(&mut pet, &mut now, BOX_PEEK_SECS, &env);
+        assert_ne!(pet.facing_left, facing, "peeks the other way");
+        run(&mut pet, &mut now, 4.5, &env);
+        assert_eq!(pet.pose(now).box_alpha, 0.0, "hopped out, box gone");
+        assert_eq!(pet.state(), states::IDLE);
+        // 正在走路就不鑽。
+        let mut walker = Pet::new(500.0, 1000.0, now, 3);
+        walker.set_mode(
+            Mode::Walk {
+                dir: 1.0,
+                until: now + 5.0,
+                speed_mul: 1.0,
+            },
+            now,
+        );
+        assert!(!walker.enter_box(6.0, now));
+    }
+
+    #[test]
+    fn clones_pop_out_bounce_and_merge_back_with_a_sparkle() {
+        let env = env();
+        let mut now = 0.0;
+        let mut pet = Pet::new(500.0, 1000.0, now, 5);
+        assert!(pet.split(now));
+        pet.drain_emotes();
+        run(&mut pet, &mut now, 1.0, &env);
+        let c = pet.pose(now).clones.expect("clones are out");
+        assert!(c.offset > 0.5 && c.alpha > 0.0);
+        let mut sparkled = false;
+        for _ in 0..(CLONE_SECS / DT) as usize {
+            now += DT as f64;
+            pet.update(now, DT, &env);
+            sparkled |= pet.drain_emotes().contains(&Emote::Star);
+        }
+        assert!(sparkled, "merging back sparkles");
+        assert_eq!(pet.pose(now).clones, None);
+        assert_eq!(pet.state(), states::IDLE);
     }
 
     #[test]
