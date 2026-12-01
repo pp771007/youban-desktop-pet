@@ -1,0 +1,595 @@
+//! 幫我決定的便條紙：一行寫一個選項，按 Enter 就變成一張紙條掉到牠腳邊；空著按 Enter 或按「交給我～」開始抽。
+//! 空著按退格收回上一張（字回到便條紙上）。最近用過的幾組列在上面，點一下整組叫回來。
+//!
+//! 自己畫的分層視窗（跟提醒框同一套長相）。要能打中文：輸入法組字中的字畫在框裡（加底線），
+//! 選字窗由主程式放到 `caret` 的位置。游標只在一行裡左右移，沒有選取 —— 一個選項就幾個字。
+
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::core::{HSTRING, Result};
+use windows_numerics::{Matrix3x2, Vector2};
+
+use crate::bubble::popup_shadow;
+use crate::decide::MAX_CHARS;
+use crate::icons::{Icon, Icons};
+use crate::render::{Canvas, Gfx, TRANSPARENT};
+use crate::theme::{self, Palette};
+
+const WIDTH_DIP: f32 = 260.0;
+const PAD_DIP: f32 = theme::SPACE_4;
+const TITLE_DIP: f32 = 24.0;
+const CLOSE_DIP: f32 = 24.0;
+const CLOSE_GLYPH_DIP: f32 = 14.0;
+const CHIP_DIP: f32 = 28.0;
+const CHIP_ICON_DIP: f32 = 14.0;
+const INPUT_DIP: f32 = 36.0;
+const BUTTON_DIP: f32 = 36.0;
+const BUTTON_WIDTH_DIP: f32 = 104.0;
+const CARET_WIDTH_DIP: f32 = 1.5;
+/// 最近用過的那幾組，選項之間用這個隔開。
+const CHIP_JOIN: &str = "・";
+const LOCALE: &str = "zh-tw";
+
+/// 一行字與游標（以字元計，不是位元組）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NoteText {
+    chars: Vec<char>,
+    caret: usize,
+    /// 輸入法還在組的字（還沒選定），畫在游標的位置。
+    comp: String,
+}
+
+impl NoteText {
+    /// 打進來的字：控制字元不要，超過 `MAX_CHARS` 的丟掉。
+    pub fn insert(&mut self, s: &str) {
+        for c in s.chars().filter(|c| !c.is_control()) {
+            if self.chars.len() >= MAX_CHARS {
+                break;
+            }
+            self.chars.insert(self.caret, c);
+            self.caret += 1;
+        }
+    }
+
+    /// 刪游標前一個字；已經空了回傳 `false`（主程式拿來收回上一張紙條）。
+    pub fn backspace(&mut self) -> bool {
+        if self.caret == 0 {
+            return !self.chars.is_empty();
+        }
+        self.caret -= 1;
+        self.chars.remove(self.caret);
+        true
+    }
+
+    pub fn delete(&mut self) {
+        if self.caret < self.chars.len() {
+            self.chars.remove(self.caret);
+        }
+    }
+
+    pub fn left(&mut self) {
+        self.caret = self.caret.saturating_sub(1);
+    }
+
+    pub fn right(&mut self) {
+        self.caret = (self.caret + 1).min(self.chars.len());
+    }
+
+    pub fn home(&mut self) {
+        self.caret = 0;
+    }
+
+    pub fn end(&mut self) {
+        self.caret = self.chars.len();
+    }
+
+    /// 換成這段字，游標放最後（收回的紙條字還回來）。
+    pub fn set(&mut self, s: &str) {
+        self.chars.clear();
+        self.caret = 0;
+        self.insert(s);
+    }
+
+    /// 拿走整行（變成一張紙條）。
+    pub fn take(&mut self) -> String {
+        self.caret = 0;
+        std::mem::take(&mut self.chars).into_iter().collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chars.is_empty() && self.comp.is_empty()
+    }
+
+    pub fn composing(&self) -> bool {
+        !self.comp.is_empty()
+    }
+
+    pub fn set_comp(&mut self, s: &str) {
+        self.comp = s.to_owned();
+    }
+
+    /// 要畫的整行（組字中的字插在游標處）、組字的範圍與游標的位置（UTF-16 單位，給 DirectWrite）。
+    fn display(&self) -> (String, Option<DWRITE_TEXT_RANGE>, u32) {
+        let before: String = self.chars[..self.caret].iter().collect();
+        let after: String = self.chars[self.caret..].iter().collect();
+        let start = before.encode_utf16().count() as u32;
+        let comp_len = self.comp.encode_utf16().count() as u32;
+        let range = (comp_len > 0).then_some(DWRITE_TEXT_RANGE {
+            startPosition: start,
+            length: comp_len,
+        });
+        (
+            format!("{before}{}{after}", self.comp),
+            range,
+            start + comp_len,
+        )
+    }
+}
+
+/// 便條紙上可以點的地方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteHit {
+    /// 最近用過的第幾組。
+    Recent(usize),
+    Close,
+    Start,
+}
+
+pub struct NoteScene<'a> {
+    pub text: &'a NoteText,
+    pub recent: &'a [Vec<String>],
+    /// 已經掉下去幾張（0 張時「交給我～」按不了）。
+    pub slips: usize,
+    pub full: bool,
+    pub hover: Option<NoteHit>,
+    pub pressed: Option<NoteHit>,
+    /// 游標這一格亮著（閃爍）。
+    pub caret_on: bool,
+    pub palette: &'a Palette,
+    pub s: f32,
+}
+
+struct Formats {
+    scale: f32,
+    title: IDWriteTextFormat,
+    body: IDWriteTextFormat,
+    chip: IDWriteTextFormat,
+    button: IDWriteTextFormat,
+}
+
+pub struct NotePainter {
+    pub canvas: Canvas,
+    gfx: Gfx,
+    brush: ID2D1SolidColorBrush,
+    icons: Icons,
+    formats: Option<Formats>,
+    /// 上一次畫的可點範圍（視窗座標）。
+    hits: Vec<(NoteHit, D2D_RECT_F)>,
+    /// 游標在視窗裡的位置（上一次畫的），給輸入法放選字窗。
+    pub caret: D2D_RECT_F,
+}
+
+impl NotePainter {
+    pub fn new(gfx: &Gfx) -> Result<Self> {
+        let canvas = Canvas::new(gfx)?;
+        let brush = unsafe { canvas.rt.CreateSolidColorBrush(&TRANSPARENT, None)? };
+        let icons = Icons::new(&canvas.rt);
+        Ok(Self {
+            canvas,
+            gfx: gfx.clone(),
+            brush,
+            icons,
+            formats: None,
+            hits: Vec::new(),
+            caret: D2D_RECT_F::default(),
+        })
+    }
+
+    /// 視窗多大（卡片加上四周的陰影）：最近用過的組數決定高度。
+    pub fn size(recent: usize, s: f32) -> (i32, i32) {
+        let margin = theme::SHADOW_POPUP_BLUR * s;
+        let (w, h) = card_size(recent);
+        (
+            (w * s + 2.0 * margin).ceil() as i32,
+            (h * s + 2.0 * margin).ceil() as i32,
+        )
+    }
+
+    pub fn hit(&self, x: f32, y: f32) -> Option<NoteHit> {
+        self.hits
+            .iter()
+            .find(|(_, r)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+            .map(|(h, _)| *h)
+    }
+
+    fn ensure_formats(&mut self, s: f32) -> Result<()> {
+        if self.formats.as_ref().is_some_and(|f| f.scale == s) {
+            return Ok(());
+        }
+        self.icons.clear();
+        let make = |size: f32, bold: bool, center: bool| -> Result<IDWriteTextFormat> {
+            unsafe {
+                let f = self.gfx.dwrite.CreateTextFormat(
+                    &HSTRING::from(theme::FONT_FAMILY),
+                    None,
+                    if bold {
+                        DWRITE_FONT_WEIGHT_BOLD
+                    } else {
+                        DWRITE_FONT_WEIGHT_NORMAL
+                    },
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size * s,
+                    &HSTRING::from(LOCALE),
+                )?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                if center {
+                    f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                }
+                Ok(f)
+            }
+        };
+        self.formats = Some(Formats {
+            scale: s,
+            title: make(theme::FONT_SIZE_SUBTITLE, true, false)?,
+            body: make(theme::FONT_SIZE_BODY, false, false)?,
+            chip: make(theme::FONT_SIZE_CAPTION, false, false)?,
+            button: make(theme::FONT_SIZE_BODY, true, true)?,
+        });
+        Ok(())
+    }
+
+    pub fn draw(&mut self, sc: &NoteScene) -> Result<()> {
+        let s = sc.s;
+        let p = sc.palette;
+        self.ensure_formats(s)?;
+        let (w, h) = Self::size(sc.recent.len(), s);
+        self.canvas.ensure_size(w, h)?;
+        let margin = theme::SHADOW_POPUP_BLUR * s;
+        let (cw, ch) = card_size(sc.recent.len());
+        let card = D2D_RECT_F {
+            left: margin,
+            top: margin,
+            right: margin + cw * s,
+            bottom: margin + ch * s,
+        };
+        let pad = PAD_DIP * s;
+        let close_doc = self
+            .icons
+            .doc(Icon::Close, p.text_muted, CLOSE_GLYPH_DIP * s);
+        let recent_doc = self.icons.doc(Icon::History, p.accent, CHIP_ICON_DIP * s);
+        self.hits.clear();
+        let f = self.formats.as_ref().expect("formats ready");
+        let rt = &self.canvas.rt;
+        let b = &self.brush;
+        let state = |hit: NoteHit| {
+            if sc.pressed == Some(hit) {
+                2
+            } else if sc.hover == Some(hit) {
+                1
+            } else {
+                0
+            }
+        };
+        let round = |r: D2D_RECT_F, radius: f32| D2D1_ROUNDED_RECT {
+            rect: r,
+            radiusX: radius,
+            radiusY: radius,
+        };
+        unsafe {
+            rt.BeginDraw();
+            rt.Clear(Some(&TRANSPARENT));
+            let radius = theme::RADIUS_LG * s;
+            popup_shadow(rt, b, card, radius, s, p);
+            b.SetColor(&p.surface_raised.d2d());
+            rt.FillRoundedRectangle(&round(card, radius), b);
+            b.SetColor(&p.border.d2d());
+            rt.DrawRoundedRectangle(&round(card, radius), b, s, None);
+
+            // 標題與 ✕。
+            let mut y = card.top + pad;
+            let close = D2D_RECT_F {
+                left: card.right - pad - CLOSE_DIP * s + theme::SPACE_1 * s,
+                top: y,
+                right: card.right - pad + theme::SPACE_1 * s,
+                bottom: y + CLOSE_DIP * s,
+            };
+            let title = D2D_RECT_F {
+                left: card.left + pad,
+                top: y,
+                right: close.left,
+                bottom: y + TITLE_DIP * s,
+            };
+            b.SetColor(&p.text.d2d());
+            text(rt, "寫給我～", &f.title, title, b)?;
+            let close_state = state(NoteHit::Close);
+            if close_state > 0 {
+                b.SetColor(&[p.surface_sunken, p.border, p.border_strong][close_state].d2d());
+                rt.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: center(close),
+                        radiusX: CLOSE_DIP * s / 2.0,
+                        radiusY: CLOSE_DIP * s / 2.0,
+                    },
+                    b,
+                );
+            }
+            self.hits.push((NoteHit::Close, close));
+            y += TITLE_DIP * s + theme::SPACE_2 * s;
+
+            // 最近用過的幾組。
+            for (i, set) in sc.recent.iter().enumerate() {
+                let chip = D2D_RECT_F {
+                    left: card.left + pad,
+                    top: y,
+                    right: card.right - pad,
+                    bottom: y + CHIP_DIP * s,
+                };
+                let st = state(NoteHit::Recent(i));
+                b.SetColor(&[p.surface_sunken, p.border, p.border_strong][st].d2d());
+                rt.FillRoundedRectangle(&round(chip, theme::RADIUS_SM * s), b);
+                let label = D2D_RECT_F {
+                    left: chip.left + (theme::SPACE_2 + CHIP_ICON_DIP + theme::SPACE_2) * s,
+                    right: chip.right - theme::SPACE_2 * s,
+                    ..chip
+                };
+                b.SetColor(&p.text.d2d());
+                text_trimmed(rt, &self.gfx, &set.join(CHIP_JOIN), &f.chip, label, b)?;
+                self.hits.push((NoteHit::Recent(i), chip));
+                y += CHIP_DIP * s + theme::SPACE_1 * s;
+            }
+            if !sc.recent.is_empty() {
+                y += theme::SPACE_1 * s;
+            }
+
+            // 輸入框。
+            let input = D2D_RECT_F {
+                left: card.left + pad,
+                top: y,
+                right: card.right - pad,
+                bottom: y + INPUT_DIP * s,
+            };
+            let r = theme::RADIUS_SM * s;
+            b.SetColor(&p.surface_sunken.d2d());
+            rt.FillRoundedRectangle(&round(input, r), b);
+            b.SetColor(&if sc.full { p.border } else { p.focus }.d2d());
+            rt.DrawRoundedRectangle(&round(input, r), b, if sc.full { s } else { 2.0 * s }, None);
+            let inner = D2D_RECT_F {
+                left: input.left + theme::SPACE_3 * s,
+                right: input.right - theme::SPACE_3 * s,
+                ..input
+            };
+            let (line, comp, caret_at) = sc.text.display();
+            let wide: Vec<u16> = line.encode_utf16().collect();
+            let layout = self.gfx.dwrite.CreateTextLayout(
+                &wide,
+                &f.body,
+                f32::MAX / 4.0,
+                inner.bottom - inner.top,
+            )?;
+            if let Some(range) = comp {
+                layout.SetUnderline(true, range)?;
+            }
+            let (mut cx, mut cy) = (0.0f32, 0.0f32);
+            let mut m = DWRITE_HIT_TEST_METRICS::default();
+            layout.HitTestTextPosition(caret_at, false, &mut cx, &mut cy, &mut m)?;
+            // 字比框長：往左捲，游標留在框裡。
+            let visible = inner.right - inner.left;
+            let scroll = (cx - visible + CARET_WIDTH_DIP * s).max(0.0);
+            rt.PushAxisAlignedClip(&inner, D2D1_ANTIALIAS_MODE_ALIASED);
+            if line.is_empty() {
+                b.SetColor(&p.text_muted.d2d());
+                let hint = if sc.full {
+                    "最多 8 張囉～"
+                } else {
+                    "例如：拉麵"
+                };
+                // 灰字讓出游標的位置，不要疊在一起。
+                let after_caret = D2D_RECT_F {
+                    left: inner.left + CARET_WIDTH_DIP * 3.0 * s,
+                    ..inner
+                };
+                text(rt, hint, &f.body, after_caret, b)?;
+            } else {
+                b.SetColor(&p.text.d2d());
+                rt.DrawTextLayout(
+                    Vector2 {
+                        X: inner.left - scroll,
+                        Y: inner.top,
+                    },
+                    &layout,
+                    b,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
+            let caret_h = theme::FONT_SIZE_BODY * 1.4 * s;
+            self.caret = D2D_RECT_F {
+                left: inner.left - scroll + cx,
+                top: (input.top + input.bottom - caret_h) / 2.0,
+                right: inner.left - scroll + cx + CARET_WIDTH_DIP * s,
+                bottom: (input.top + input.bottom + caret_h) / 2.0,
+            };
+            if sc.caret_on && !sc.full {
+                b.SetColor(&p.text.d2d());
+                rt.FillRectangle(&self.caret, b);
+            }
+            rt.PopAxisAlignedClip();
+            y += INPUT_DIP * s + theme::SPACE_3 * s;
+
+            // 交給我～
+            let start = D2D_RECT_F {
+                left: card.right - pad - BUTTON_WIDTH_DIP * s,
+                top: y,
+                right: card.right - pad,
+                bottom: y + BUTTON_DIP * s,
+            };
+            let ready = sc.slips > 0;
+            let (fill, ink) = if ready {
+                (
+                    [p.accent, p.accent_hover, p.accent_pressed][state(NoteHit::Start)],
+                    p.on_accent,
+                )
+            } else {
+                (p.surface_sunken, p.text_disabled)
+            };
+            b.SetColor(&fill.d2d());
+            rt.FillRoundedRectangle(&round(start, r), b);
+            b.SetColor(&ink.d2d());
+            text(rt, "交給我～", &f.button, start, b)?;
+            if ready {
+                self.hits.push((NoteHit::Start, start));
+            }
+
+            // 圖示最後畫（會改掉畫布的 transform）。
+            if let Some(doc) = &close_doc {
+                let g = CLOSE_GLYPH_DIP * s;
+                let c = center(close);
+                self.icons
+                    .draw(doc, &Matrix3x2::translation(c.X - g / 2.0, c.Y - g / 2.0));
+            }
+            if let Some(doc) = &recent_doc {
+                let g = CHIP_ICON_DIP * s;
+                for (hit, rect) in &self.hits {
+                    if let NoteHit::Recent(_) = hit {
+                        self.icons.draw(
+                            doc,
+                            &Matrix3x2::translation(
+                                rect.left + theme::SPACE_2 * s,
+                                (rect.top + rect.bottom - g) / 2.0,
+                            ),
+                        );
+                    }
+                }
+            }
+            rt.SetTransform(&Matrix3x2::identity());
+            rt.EndDraw(None, None)
+        }
+    }
+}
+
+/// 卡片大小（DIP）。
+fn card_size(recent: usize) -> (f32, f32) {
+    let chips = if recent == 0 {
+        0.0
+    } else {
+        recent as f32 * (CHIP_DIP + theme::SPACE_1) + theme::SPACE_1
+    };
+    let h = PAD_DIP
+        + TITLE_DIP
+        + theme::SPACE_2
+        + chips
+        + INPUT_DIP
+        + theme::SPACE_3
+        + BUTTON_DIP
+        + PAD_DIP;
+    (WIDTH_DIP, h)
+}
+
+fn center(r: D2D_RECT_F) -> Vector2 {
+    Vector2 {
+        X: (r.left + r.right) / 2.0,
+        Y: (r.top + r.bottom) / 2.0,
+    }
+}
+
+fn text(
+    rt: &ID2D1DCRenderTarget,
+    s: &str,
+    format: &IDWriteTextFormat,
+    rect: D2D_RECT_F,
+    brush: &ID2D1SolidColorBrush,
+) -> Result<()> {
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    unsafe {
+        rt.DrawText(
+            &wide,
+            format,
+            &rect,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
+    Ok(())
+}
+
+/// 放不下就截掉加「…」。
+fn text_trimmed(
+    rt: &ID2D1DCRenderTarget,
+    gfx: &Gfx,
+    s: &str,
+    format: &IDWriteTextFormat,
+    rect: D2D_RECT_F,
+    brush: &ID2D1SolidColorBrush,
+) -> Result<()> {
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    unsafe {
+        let layout = gfx.dwrite.CreateTextLayout(
+            &wide,
+            format,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        )?;
+        let trimming = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            delimiter: 0,
+            delimiterCount: 0,
+        };
+        let sign = gfx.dwrite.CreateEllipsisTrimmingSign(format)?;
+        layout.SetTrimming(&trimming, &sign)?;
+        rt.DrawTextLayout(
+            Vector2 {
+                X: rect.left,
+                Y: rect.top,
+            },
+            &layout,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_moving_and_deleting_in_one_line() {
+        let mut t = NoteText::default();
+        t.insert("拉麵");
+        t.left();
+        t.insert("味噌");
+        assert_eq!(t.display().0, "拉味噌麵");
+        t.end();
+        assert!(t.backspace());
+        t.home();
+        t.delete();
+        assert_eq!(t.take(), "味噌");
+        assert!(!t.backspace(), "empty: the app takes back the last slip");
+    }
+
+    #[test]
+    fn the_word_being_composed_shows_at_the_caret_and_is_underlined() {
+        let mut t = NoteText::default();
+        t.insert("吃麵");
+        t.left();
+        t.set_comp("ㄌㄚ");
+        let (line, comp, caret) = t.display();
+        assert_eq!(line, "吃ㄌㄚ麵");
+        let comp = comp.expect("composing");
+        assert_eq!((comp.startPosition, comp.length), (1, 2));
+        assert_eq!(caret, 3);
+    }
+
+    #[test]
+    fn stops_at_the_length_limit_and_drops_control_characters() {
+        let mut t = NoteText::default();
+        t.insert(&format!("a\tb{}", "字".repeat(40)));
+        let line = t.display().0;
+        assert!(line.starts_with("ab"));
+        assert_eq!(line.chars().count(), MAX_CHARS);
+    }
+}

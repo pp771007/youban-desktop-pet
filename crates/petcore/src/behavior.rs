@@ -113,6 +113,11 @@ const POUNCE_RANGE_HEIGHTS: f32 = 0.6;
 const POUNCE_SECS: f32 = 0.7;
 const POUNCE_HEIGHT: f32 = 0.55;
 const POUNCE_SPEED_HEIGHTS: f32 = 1.2;
+/// 聞紙條：往前低頭幾度、每秒抽幾下鼻子、每下多低頭幾度、身體壓多少。
+const SNIFF_LEAN_DEG: f32 = 7.0;
+const SNIFF_HZ: f32 = 3.0;
+const SNIFF_BOB_DEG: f32 = 3.0;
+const SNIFF_SQUASH: f32 = 0.03;
 /// 去拿點心／球：搆得到的距離（以身高計）、跑多快、吃多久。
 const FETCH_REACH_HEIGHTS: f32 = 0.45;
 const FETCH_SPEED_MUL: f32 = 2.0;
@@ -572,6 +577,19 @@ enum Mode {
     Crouch {
         leap: Leap,
     },
+    /// 照劇本走（幫我決定）：主程式一步一步下指令。
+    Script(Act),
+}
+
+/// 劇本的一步。做完一步停在 `Await`，等主程式下一步；這段期間牠不會自己跑去做別的事（散步、追滑鼠、吃點心、睡覺）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Act {
+    /// 站著等（`Pet::script_watch` 開著時看著滑鼠：使用者在寫紙條）。
+    Await,
+    /// 走到 `x`（腳底），到了或過不去就停下來等。
+    Approach { x: f32 },
+    /// 低頭聞一聞，`secs` 秒。
+    Sniff { secs: f32 },
 }
 
 /// 一次跳躍：落到 `(x, y)`（腳底），弧線最高點在 `apex_y`。
@@ -693,6 +711,10 @@ pub struct Pet {
     focus_awake_until: f64,
     /// 現在這一覺是專注睡的（專注結束時伸懶腰醒來，不算使用者回來了）。
     focus_slept: bool,
+    /// 照劇本走中（`begin_script` 到 `end_script`）：閒下來就停在 `Act::Await`，不挑下一個動作。
+    script: bool,
+    /// 劇本裡等下一步時看著滑鼠（使用者在寫紙條）。
+    script_watch: bool,
     rng: u64,
 }
 
@@ -739,6 +761,8 @@ impl Pet {
             last_now: 0.0,
             focus_awake_until: f64::NEG_INFINITY,
             focus_slept: false,
+            script: false,
+            script_watch: false,
             rng: seed | 1,
         };
         pet.set_idle(now);
@@ -777,6 +801,9 @@ impl Pet {
             Mode::Eat => states::EAT,
             Mode::Dizzy { .. } => states::DIZZY,
             Mode::Crouch { .. } => states::LAND,
+            Mode::Script(Act::Await) => states::IDLE,
+            Mode::Script(Act::Approach { .. }) => states::WALK,
+            Mode::Script(Act::Sniff { .. }) => states::LOOK,
         }
     }
 
@@ -814,7 +841,11 @@ impl Pet {
     pub fn enter_box(&mut self, secs: f32, now: f64) -> bool {
         if !matches!(
             self.mode,
-            Mode::Idle { .. } | Mode::Sit { .. } | Mode::Look | Mode::Dance { .. }
+            Mode::Idle { .. }
+                | Mode::Sit { .. }
+                | Mode::Look
+                | Mode::Dance { .. }
+                | Mode::Script(Act::Await)
         ) {
             return false;
         }
@@ -839,6 +870,84 @@ impl Pet {
         self.emote(Emote::Dust);
         self.set_mode(Mode::Clones { merged: false }, now);
         true
+    }
+
+    /// 開始照劇本走。爬在牆上、被拎著、在空中的，先放牠落地（落地之後停在 `Act::Await`）。
+    pub fn begin_script(&mut self, now: f64) {
+        self.script = true;
+        self.script_watch = true;
+        match self.mode {
+            Mode::Climb { .. } | Mode::Cling { .. } | Mode::ClimbOver { .. } => {
+                self.set_mode(Mode::Fall { vx: 0.0, vy: 0.0 }, now);
+            }
+            Mode::Drag | Mode::Fall { .. } | Mode::Land | Mode::Crouch { .. } => {}
+            _ => self.set_mode(Mode::Script(Act::Await), now),
+        }
+    }
+
+    /// 劇本走完（或中途收掉），回到平常自己找事做。
+    pub fn end_script(&mut self, now: f64) {
+        self.script = false;
+        if matches!(self.mode, Mode::Script(_)) {
+            self.set_idle(now);
+        }
+    }
+
+    /// 等下一步時要不要看著滑鼠。
+    pub fn script_watch(&mut self, on: bool) {
+        self.script_watch = on;
+    }
+
+    /// 站在地上等下一步（上一步做完了、被點一下開心完了、被甩出去落地了都會回到這裡）。
+    pub fn script_waiting(&self) -> bool {
+        matches!(self.mode, Mode::Script(Act::Await))
+    }
+
+    /// 下劇本的一步；只有在等下一步時才接（被拎著、正在跳的時候不理）。
+    pub fn script_act(&mut self, act: Act, now: f64) -> bool {
+        if !self.script_waiting() {
+            return false;
+        }
+        self.set_mode(Mode::Script(act), now);
+        true
+    }
+
+    /// 劇本裡撲過去（跟撲小蟲同一個動作），落地後回到等下一步。
+    pub fn script_pounce(&mut self, dir: f32, now: f64) -> bool {
+        if !self.script_waiting() {
+            return false;
+        }
+        self.facing_left = dir < 0.0;
+        self.emote(Emote::Note);
+        self.set_mode(Mode::Pounce { dir }, now);
+        true
+    }
+
+    /// 劇本裡冒個表情。
+    pub fn script_emote(&mut self, e: Emote) {
+        self.emote(e);
+    }
+
+    /// 面向左邊是 -1、右邊是 1。
+    pub fn facing(&self) -> f32 {
+        if self.facing_left { -1.0 } else { 1.0 }
+    }
+
+    /// 轉向 `x` 那一邊。
+    pub fn face_toward(&mut self, x: f32) {
+        if (x - self.x).abs() > 1.0 {
+            self.facing_left = x < self.x;
+        }
+    }
+
+    /// 撲一下往前跳多遠（實體像素）：起跳到落地之間照 `POUNCE_SPEED_HEIGHTS` 前進。
+    pub fn pounce_distance(pet_height: f32) -> f32 {
+        POUNCE_SPEED_HEIGHTS * pet_height * POUNCE_SECS * (1.0 - JUMP_CROUCH - JUMP_LAND)
+    }
+
+    /// 這一層能走的左右範圍（腳底中心點）。
+    pub fn floor_span(env: &Env) -> (f32, f32) {
+        walk_bounds(env)
     }
 
     /// 馬上開始跟著音樂搖（`--frames` 的劇本用；平常是閒著時自己挑到）。音樂沒在放的話下一格就停。
@@ -1053,7 +1162,9 @@ impl Pet {
     pub fn update(&mut self, now: f64, dt: f32, env: &Env) -> bool {
         self.last_now = now;
         let mut landed = false;
-        if self.notices_item(env, now) {
+        if self.script {
+            // 照劇本走：不被點心、滑鼠、小蟲引開。
+        } else if self.notices_item(env, now) {
             self.emote(Emote::Alert);
             self.set_mode(Mode::Fetch { stepping: true }, now);
         } else if self.teased(env, now) {
@@ -1448,6 +1559,12 @@ impl Pet {
                     self.fetch(dt, env, now);
                 }
             }
+            Mode::Script(act) => {
+                self.stand(env, now);
+                if matches!(self.mode, Mode::Script(_)) {
+                    self.run_act(act, t, dt, env, now);
+                }
+            }
             Mode::Eat => {
                 self.stand(env, now);
                 if matches!(self.mode, Mode::Eat) && t >= self.eat_secs {
@@ -1604,6 +1721,7 @@ impl Pet {
                 | Mode::Talk { .. }
                 | Mode::Chase { .. }
                 | Mode::Fetch { .. }
+                | Mode::Script(_)
         );
         self.turn_from = grounded.then_some((self.last_facing_left, now));
         self.last_facing_left = self.facing_left;
@@ -1627,7 +1745,7 @@ impl Pet {
             clones: None,
         };
         match self.mode {
-            Mode::Idle { .. } | Mode::Fetch { stepping: false } => {
+            Mode::Idle { .. } | Mode::Fetch { stepping: false } | Mode::Script(Act::Await) => {
                 let b = (tau * t / 3.0).sin();
                 pose.scale_y = 1.0 + 0.015 * b;
                 pose.scale_x = 1.0 - 0.008 * b;
@@ -1720,10 +1838,17 @@ impl Pet {
                         .abs()
                     * settle;
             }
-            Mode::Fetch { stepping: true } => {
+            Mode::Fetch { stepping: true } | Mode::Script(Act::Approach { .. }) => {
                 let step = STEPS_PER_SEC * FETCH_SPEED_MUL;
                 pose.lift = -0.07 * (pi * t * step).sin().abs();
                 pose.rotation_deg = 3.5 * (pi * t * step).sin();
+            }
+            Mode::Script(Act::Sniff { .. }) => {
+                // 低頭往前湊，鼻子一抽一抽。
+                let sniff = (tau * t * SNIFF_HZ).sin().abs();
+                let lean = SNIFF_LEAN_DEG + SNIFF_BOB_DEG * sniff;
+                pose.rotation_deg = if pose.flip { -lean } else { lean };
+                pose.scale_y = 1.0 - SNIFF_SQUASH * sniff;
             }
             Mode::Eat => {
                 // 一口一口咬：身體一壓一壓。不往前傾 —— 點心叼在嘴邊（`Pet::eating`），傾斜會讓嘴離開點心。
@@ -2419,6 +2544,39 @@ impl Pet {
         self.mode = Mode::Fetch { stepping };
     }
 
+    fn run_act(&mut self, act: Act, t: f32, dt: f32, env: &Env, now: f64) {
+        let done = Mode::Script(Act::Await);
+        match act {
+            Act::Await => {
+                if self.script_watch {
+                    self.look_at_cursor(env);
+                }
+            }
+            Act::Approach { x } => {
+                let dx = x - self.x;
+                if dx.abs() <= 1.0 {
+                    self.mode = done;
+                    return;
+                }
+                self.facing_left = dx < 0.0;
+                let speed = env.walk_speed_dip.unwrap_or(DEFAULT_WALK_SPEED_DIP)
+                    * env.px_per_dip
+                    * FETCH_SPEED_MUL;
+                let (lo, hi) = walk_bounds(env);
+                let next = (self.x + dx.signum() * (speed * dt).min(dx.abs())).clamp(lo, hi);
+                if next == self.x || !self.slide_to(next, env) {
+                    // 過不去（走到這一層的邊、隔著禁止範圍）：停在這裡，劇本照樣往下走。
+                    self.mode = done;
+                }
+            }
+            Act::Sniff { secs } => {
+                if t >= secs {
+                    self.set_mode(done, now);
+                }
+            }
+        }
+    }
+
     /// 正在吃點心：吃到哪裡（0～1）。點心這段時間叼在嘴邊、一口一口變小。
     pub fn eating(&self, now: f64) -> Option<f32> {
         matches!(self.mode, Mode::Eat)
@@ -2604,6 +2762,10 @@ impl Pet {
     }
 
     fn set_idle(&mut self, now: f64) {
+        if self.script {
+            self.set_mode(Mode::Script(Act::Await), now);
+            return;
+        }
         let range = match self.activity {
             Activity::Lively => IDLE_SECS_LIVELY,
             Activity::Normal => IDLE_SECS,
@@ -2678,12 +2840,13 @@ fn walk_bounds(env: &Env) -> (f32, f32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const DT: f32 = 1.0 / 60.0;
 
-    fn env() -> Env {
+    /// 地面在 y = 1000、身高 128 的一般環境（`decide` 的測試也用）。
+    pub(crate) fn env() -> Env {
         Env {
             ground_y: 1000.0,
             min_x: 100.0,

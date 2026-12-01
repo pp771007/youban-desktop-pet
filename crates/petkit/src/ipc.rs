@@ -93,6 +93,14 @@ pub const CMD_BENTO: &str = "bento";
 pub const CMD_BOX: &str = "box";
 /// 測試用：馬上變出分身（牠正在忙別的就不變）。
 pub const CMD_CLONES: &str = "clones";
+/// 打開幫我決定的便條紙（跟右鍵選單一樣）。
+pub const CMD_DECIDE: &str = "decide";
+/// 測試用：在便條紙上打字 `{"text"}`、按鍵 `{"key": "enter" | "back" | "escape"}`。
+pub const CMD_DECIDE_INPUT: &str = "decideInput";
+/// 測試用：固定下一次的抽法與抽到第幾張 `{"style": "pounce" | "box", "winner"}`。
+pub const CMD_DECIDE_FORCE: &str = "decideForce";
+/// 測試用：按打開的紙條上的按鈕 `{"accept": true}` = 就這個、`false` = 再抽一次。
+pub const CMD_DECIDE_CHOOSE: &str = "decideChoose";
 /// 在螢幕上畫一個範圍 `{"kind": "allowed" | "forbidden"}`：畫好由核心寫進設定檔。
 pub const CMD_DRAW_AREA: &str = "drawArea";
 /// 在桌面上框出一個範圍給人看 `{"kind", "area": {"left", "top", "right", "bottom"}}`；不帶 `area` = 收掉。

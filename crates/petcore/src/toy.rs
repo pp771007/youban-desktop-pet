@@ -19,6 +19,7 @@ const BOUNCE_FOOD: f32 = 0.15;
 const WALL_BOUNCE: f32 = 0.6;
 /// 在地上滾的時候每秒減速多少（DIP/秒²）。
 const ROLL_FRICTION_DIP: f32 = 420.0;
+const SLIP_FRICTION_DIP: f32 = 2400.0;
 /// 比這個慢（DIP/秒）就停下來。
 const REST_SPEED_DIP: f32 = 30.0;
 /// 落在平台上的判定距離（像素）。
@@ -72,6 +73,8 @@ pub enum ToyKind {
     Bento {
         eaten: bool,
     },
+    /// 幫我決定的紙條（折起來的）。
+    Slip,
 }
 
 /// 便當放在牠前面多遠（以身高計）：幾乎在正前方，蓋在牠身前，像坐在便當後面吃。
@@ -120,6 +123,16 @@ impl ToyKind {
             .map(ToyKind::Food)
             .chain((0..BALL_ART.len()).map(ToyKind::Ball))
             .chain([false, true].map(|eaten| ToyKind::Bento { eaten }))
+            .chain([ToyKind::Slip])
+    }
+
+    /// 落地反彈保留多少速度。
+    fn bounce(self) -> f32 {
+        if self.is_food() || self == ToyKind::Slip {
+            BOUNCE_FOOD
+        } else {
+            BOUNCE_BALL
+        }
     }
 
     /// 吃的東西（落地不太彈、桌寵不會去踢）；吃完的空便當也算。
@@ -143,6 +156,7 @@ impl ToyKind {
             ToyKind::Ball(i) => BALL_ART[i],
             ToyKind::Bento { eaten: false } => include_bytes!("../assets/life/bento_01.png"),
             ToyKind::Bento { eaten: true } => include_bytes!("../assets/life/bento_02.png"),
+            ToyKind::Slip => include_bytes!("../assets/life/slip_folded.png"),
         }
     }
 }
@@ -286,11 +300,7 @@ impl Toy {
         let mut landed = false;
         if let Some(top) = floor.or((self.y >= w.ground_y).then_some(w.ground_y)) {
             self.y = top;
-            let bounce = if self.kind.is_food() {
-                BOUNCE_FOOD
-            } else {
-                BOUNCE_BALL
-            };
+            let bounce = self.kind.bounce();
             landed = self.vy > REST_SPEED_DIP * s * 4.0;
             self.vy = if self.vy * bounce > REST_SPEED_DIP * s * 3.0 {
                 -self.vy * bounce
@@ -299,8 +309,13 @@ impl Toy {
             };
             self.on_surface = self.vy == 0.0;
             if self.on_surface {
-                // 在地上滾：摩擦減速。
-                let slow = ROLL_FRICTION_DIP * s * dt;
+                // 在地上滾：摩擦減速。紙條貼著地面滑一下就停。
+                let friction = if self.kind == ToyKind::Slip {
+                    SLIP_FRICTION_DIP
+                } else {
+                    ROLL_FRICTION_DIP
+                };
+                let slow = friction * s * dt;
                 self.vx = if self.vx.abs() <= slow {
                     0.0
                 } else {
@@ -312,9 +327,17 @@ impl Toy {
                 }
             }
         }
-        // 球滾動時跟著轉（滾過的距離 ÷ 半徑）；點心只在空中翻一點點。
-        let turn = if self.kind.is_food() { 0.25 } else { 1.0 };
+        // 球滾動時跟著轉（滾過的距離 ÷ 半徑）；點心、紙條只在空中翻一點點。
+        let turn = if self.kind.is_food() || self.kind == ToyKind::Slip {
+            0.25
+        } else {
+            1.0
+        };
         self.spin_deg = (self.spin_deg + (self.vx * dt / r).to_degrees() * turn) % 360.0;
+        if self.kind == ToyKind::Slip && self.on_surface {
+            // 紙條落地就平躺。
+            self.spin_deg = 0.0;
+        }
         landed
     }
 
@@ -330,6 +353,15 @@ impl Toy {
         self.on_surface = false;
         self.vx = dir * KICK_X_DIP * px_per_dip;
         self.vy = -KICK_UP_DIP * px_per_dip;
+    }
+
+    /// 往上拋（初速 `up_dip` DIP/秒），落回同樣高度時剛好在 `x`。
+    pub fn launch_to(&mut self, x: f32, up_dip: f32, px_per_dip: f32) {
+        let flight_secs = 2.0 * up_dip / GRAVITY_DIP;
+        self.resting = false;
+        self.on_surface = false;
+        self.vx = (x - self.x) / flight_secs;
+        self.vy = -up_dip * px_per_dip;
     }
 
     /// 使用者點了一下：往上彈，水平方向 `jitter` -1～1。

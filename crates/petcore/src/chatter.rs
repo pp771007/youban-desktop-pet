@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::behavior::{ClickedDuring, Emote, Happening};
 use crate::critter::CritterKind;
+use crate::decide;
 
 /// 開機後等幾秒再打招呼（桌寵先出現、站穩）。
 const GREET_DELAY_SECS: f64 = 3.0;
@@ -286,6 +287,27 @@ const BENTO_EATEN: &[&str] = &[
     "嗝～好飽喔",
     "吃飽了，下午也有力氣囉！",
 ];
+/// 幫我決定：交給牠（攤在地上撲／丟進紙箱）、聞紙條、重抽第一次／第二次／第三次以上、就這個、收掉、被拎走。
+const DECIDE_START: &[&str] = &["交給我～", "我來幫你選！", "嘿嘿，看我的～", "讓我想想喔～"];
+const DECIDE_START_BOX: &[&str] = &[
+    "丟進箱子裡，我來抽～",
+    "抽籤時間到囉～",
+    "等我一下，我去箱子裡找～",
+];
+const DECIDE_SNIFF: &[&str] = &["嗯…", "這張好像不錯…", "聞聞看～", "是這張嗎…？"];
+const DECIDE_REROLL_FIRST: &[&str] = &["不是叫我決定嗎～", "咦？不喜歡這個喔～"];
+const DECIDE_REROLL_AGAIN: &[&str] = &["好啦好啦，再一次～", "這次要聽我的喔～"];
+const DECIDE_REROLL_MANY: &[&str] = &["你心裡早就有答案了吧～", "嘿嘿，其實你已經想好了對不對～"];
+const DECIDE_ACCEPT: &[&str] = &["好耶～就這麼決定囉！", "選得好～", "嘿嘿，我很會選吧～"];
+const DECIDE_CANCEL: &[&str] = &["不選了嗎～好吧～", "那下次再幫你選喔～"];
+const DECIDE_INTERRUPTED: &[&str] = &[
+    "抽到一半被抓走了啦～要選再叫我喔",
+    "咦？還沒選好耶～再叫我一次嘛",
+];
+/// 打開的紙條：答案上面那句；問「要不要」時答案寫成這幾種。
+const DECIDE_CAPTION: &[&str] = &["就決定是…", "我抽到的是…", "答案是…"];
+const DECIDE_YES: &[&str] = &["要！", "要啊～", "當然要！"];
+const DECIDE_NO: &[&str] = &["不要～", "先不要好了～", "今天先不要～"];
 /// 小蟲飛來、撲牠、飛走。
 const BUTTERFLY_SEEN: &[&str] = &["有蝴蝶耶！", "蝴蝶等等我～", "好漂亮的蝴蝶喔～"];
 const DRAGONFLY_SEEN: &[&str] = &["是蜻蜓！", "蜻蜓飛好快喔～", "蜻蜓你停下來嘛～"];
@@ -1007,6 +1029,39 @@ impl Chatter {
     /// 鑽進紙箱了。
     pub fn box_start(&mut self, ctx: &Ctx) -> Option<Say> {
         self.remark(BOX_START, ctx)
+    }
+
+    /// 幫我決定途中講的話：使用者叫牠做的事，照「講話」設定以外一律回（跟被點一下一樣）。
+    pub fn decide(&mut self, line: &decide::Line, ctx: &Ctx) -> Option<Say> {
+        let lines = match line {
+            decide::Line::Start => DECIDE_START,
+            decide::Line::StartBox => DECIDE_START_BOX,
+            decide::Line::Sniff => DECIDE_SNIFF,
+            decide::Line::Reroll(1) => DECIDE_REROLL_FIRST,
+            decide::Line::Reroll(2) => DECIDE_REROLL_AGAIN,
+            decide::Line::Reroll(_) => DECIDE_REROLL_MANY,
+            decide::Line::Accept => DECIDE_ACCEPT,
+            decide::Line::Cancel => DECIDE_CANCEL,
+            decide::Line::Interrupted => DECIDE_INTERRUPTED,
+        };
+        self.react(lines, None, ctx, true)
+    }
+
+    /// 打開的紙條上寫什麼：(答案上面那句, 答案)。`yes` 是問「要不要」時抽到的答案，`question` 是問的那件事。
+    pub fn decide_paper(
+        &mut self,
+        answer: &str,
+        question: Option<&str>,
+        yes: Option<bool>,
+        now: f64,
+    ) -> (String, String) {
+        match (question, yes) {
+            (Some(q), Some(yes)) => {
+                let lines = if yes { DECIDE_YES } else { DECIDE_NO };
+                (format!("{q}？"), self.say(lines, None, now).text)
+            }
+            _ => (self.say(DECIDE_CAPTION, None, now).text, answer.to_owned()),
+        }
     }
 
     /// 自己的便當吃完了（不是使用者餵的，不道謝）。

@@ -14,6 +14,8 @@ use crate::app::{anchor, window_size};
 use crate::behavior::{Emote, Env, Input, Pet, Pose};
 use crate::bubble::{Card, CardPainter, Scene as CardScene, Shown};
 use crate::card_stack;
+use crate::decide_note::{NoteHit, NotePainter, NoteScene, NoteText};
+use crate::decide_paper::{self, PaperButton, PaperPainter, PaperScene};
 use crate::effects::Effects;
 use crate::icons::Icon;
 use crate::paths;
@@ -496,6 +498,67 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             let (w, h) = menus.render(entries, palette, s, hover)?;
             sheet.push(w, h, menus.canvas.pixels());
         }
+    }
+    // 幫我決定：便條紙（空的、有最近用過的、打到一半在組字、滿了），打開的紙條（平常、滑過、問要不要）。
+    let mut note = NotePainter::new(&gfx)?;
+    let recent = vec![
+        vec!["拉麵".to_string(), "便當".into(), "滷肉飯".into()],
+        vec!["要不要去運動".to_string()],
+    ];
+    let mut typing = NoteText::default();
+    typing.insert("麥當");
+    typing.set_comp("ㄌㄠˊ");
+    let empty = NoteText::default();
+    for palette in [&theme::LIGHT, &theme::DARK] {
+        for (text, recent, slips, full, hover) in [
+            (&empty, &[][..], 0, false, None),
+            (&typing, &recent[..], 2, false, Some(NoteHit::Recent(0))),
+            (&empty, &recent[..1], 8, true, Some(NoteHit::Start)),
+        ] {
+            note.draw(&NoteScene {
+                text,
+                recent,
+                slips,
+                full,
+                hover,
+                pressed: None,
+                caret_on: true,
+                palette,
+                s,
+            })?;
+            let (w, h) = note.canvas.size();
+            sheet.push(w, h, note.canvas.pixels());
+        }
+    }
+    let mut paper = PaperPainter::new(&gfx)?;
+    let pw = decide_paper::PAPER_DIP * s;
+    let ph = pw * decide_paper::open_aspect();
+    for (caption, answer, hover) in [
+        ("就決定是…", "拉麵", None),
+        ("我抽到的是…", "巷口那家咖哩飯", Some(PaperButton::Reroll)),
+        ("要不要去運動？", "先不要好了～", Some(PaperButton::Accept)),
+    ] {
+        paper.draw(&PaperScene {
+            width: pw.ceil() as i32,
+            height: ph.ceil() as i32,
+            from: windows_numerics::Vector2 { X: 0.0, Y: 0.0 },
+            folded_size: 40.0 * s,
+            to: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: pw,
+                bottom: ph,
+            },
+            unfold: 1.0,
+            caption,
+            answer,
+            hover,
+            pressed: None,
+            palette: &theme::LIGHT,
+            s,
+        })?;
+        let (w, h) = paper.canvas.size();
+        sheet.push(w, h, paper.canvas.pixels());
     }
     sheet.save(&wic, out)
 }

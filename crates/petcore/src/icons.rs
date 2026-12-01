@@ -53,6 +53,7 @@ pub enum Icon {
     CloudFog,
     Snowflake,
     Yarn,
+    Dice,
 }
 
 impl Icon {
@@ -91,6 +92,7 @@ impl Icon {
             Icon::CloudFog => include_str!("../../petsettings/ui/icons/cloud-fog.svg"),
             Icon::Snowflake => include_str!("../../petsettings/ui/icons/snowflake.svg"),
             Icon::Yarn => include_str!("../../petsettings/ui/icons/yarn.svg"),
+            Icon::Dice => include_str!("../../petsettings/ui/icons/dice.svg"),
         }
     }
 }

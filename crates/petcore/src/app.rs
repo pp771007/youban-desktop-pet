@@ -72,6 +72,9 @@ use crate::updater::{self, WM_UPDATE_READY};
 use crate::weather_module::{self, WeatherModule};
 use crate::weather_sync::{self, WM_WEATHER_UPDATED};
 use crate::window_restore::{self, WindowRestore};
+
+mod decide_glue;
+use decide_glue::{DecideSlot, NoteInput, PaperInput};
 use petkit::relay_log::RelayLog;
 
 /// 設定程式靠這個類別名稱找到核心（`petkit::ipc::PET_WINDOW_CLASS`）。
@@ -204,6 +207,7 @@ const MENU_SHOW_PET: u32 = 18;
 const MENU_PET_SETTINGS: u32 = 19;
 /// 打開點心、球那一層（本身不會被選到）。
 const MENU_PLAY: u32 = 20;
+const MENU_DECIDE: u32 = 21;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 const SETTINGS_PAGE_PETS: &str = "pets";
@@ -243,6 +247,9 @@ enum Event {
     Area(AreaInput),
     /// 右鍵選單上的滑鼠與鍵盤。
     MenuInput(isize, MenuInput),
+    /// 幫我決定的便條紙、打開的紙條上的輸入。
+    Note(NoteInput),
+    Paper(PaperInput),
 }
 
 /// 桌面上的點心或球，與它自己的視窗。
@@ -470,6 +477,8 @@ struct App {
     toy_painter: ToyPainter,
     /// 在點心／球上按下左鍵的位置（還沒放開）：拖超過門檻就抓起來。
     toy_press: Option<(f32, f32)>,
+    /// 幫我決定（便條紙開著、或正在抽）。
+    decide: Option<DecideSlot>,
     /// 今天吃過自己的便當了沒（見 `RuntimeState::bento_on`）。
     bento_on: Option<chrono::NaiveDate>,
     /// 飛來身邊的小蟲與牠的視窗（滑鼠點得穿）。
@@ -639,6 +648,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         next_clones_at: CLONES_EVERY_SECS.0 as f64,
         last_critter: runtime.last_critter,
         toy_press: None,
+        decide: None,
         glow_hwnd,
         glow: GlowPainter::new(&gfx)?,
         countdown: Countdown::new(&gfx, countdown_hwnd)?,
@@ -933,6 +943,7 @@ fn create_windows() -> Result<(HWND, HWND, HWND, HWND, HWND, HWND)> {
     register_class(GLOW_CLASS, Some(glow_proc), IDC_ARROW)?;
     register_class(AREA_CLASS, Some(area_proc), IDC_CROSS)?;
     register_class(MENU_CLASS, Some(menu_proc), IDC_ARROW)?;
+    decide_glue::register()?;
     unsafe {
         TASKBAR_CREATED.store(
             RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -1394,6 +1405,8 @@ impl App {
                         slot.fading.get_or_insert(now);
                     }
                 }
+                Event::Note(input) => self.note_input(input),
+                Event::Paper(input) => self.paper_input(input),
                 Event::Card(kind, x, y) => {
                     let press = self.bubble.pointer(kind, x, y);
                     OVER_BUTTON.set(self.bubble.is_over_button(x, y));
@@ -1587,7 +1600,8 @@ impl App {
             return Ok(());
         };
         log!("command: {text}");
-        match v["cmd"].as_str().unwrap_or_default() {
+        let cmd = v["cmd"].as_str().unwrap_or_default();
+        match cmd {
             ipc::CMD_TEST_REMINDER => {
                 // 設定裡的「看看樣子」：`style` 跟提醒檔同一組代號，沒給就是確認框。
                 let title = v["title"].as_str().unwrap_or("測試提醒").to_owned();
@@ -1643,6 +1657,10 @@ impl App {
                 let now = self.now();
                 self.enter_box(now);
             }
+            ipc::CMD_DECIDE
+            | ipc::CMD_DECIDE_INPUT
+            | ipc::CMD_DECIDE_FORCE
+            | ipc::CMD_DECIDE_CHOOSE => self.decide_command(cmd, &v),
             ipc::CMD_CLONES => {
                 let now = self.now();
                 self.split(now);
@@ -1787,6 +1805,7 @@ impl App {
             "behind": self.cards.behind().len(),
             "speech": self.speech.as_ref().map(|s| s.text.clone()),
             "days": self.companions.days(&self.pack.id),
+            "decide": self.decide.as_ref().map(DecideSlot::status),
             "toy": self.toy.as_ref().map(|t| serde_json::json!({ "kind": format!("{:?}", t.toy.kind), "x": t.toy.x, "y": t.toy.y, "resting": t.toy.resting, "kicks": t.toy.kicks })),
             "critter": self.critter.as_ref().map(|c| serde_json::json!({ "kind": c.kind, "x": c.x, "y": c.y, "visiting": c.visiting() })),
             "queued": self.cards.len(),
@@ -1860,6 +1879,7 @@ impl App {
                 children: vec![
                     Item::entry(MENU_FEED, "餵點心", Icon::Cookie),
                     Item::entry(MENU_BALL, "丟球", Icon::Ball),
+                    Item::entry(MENU_DECIDE, "幫我決定…", Icon::Dice),
                 ],
             }));
         }
@@ -1936,6 +1956,7 @@ impl App {
             MENU_DAYS | MENU_PET_SETTINGS => self.open_settings(Some(SETTINGS_PAGE_PETS)),
             MENU_FEED => self.spawn_toy(false),
             MENU_BALL => self.spawn_toy(true),
+            MENU_DECIDE => self.open_decide(),
             MENU_HIDE_PET => self.set_user_hidden(true),
             MENU_SHOW_PET => self.set_user_hidden(false),
             id if (MENU_PET_BASE..crate::modules::MENU_BASE).contains(&id) => {
@@ -2023,6 +2044,7 @@ impl App {
                 .is_some_and(AreaPreview::blinking)
             || self.now() - self.last_ride_move < RIDE_SMOOTH_SECS
             || self.critter.is_some()
+            || self.decide.is_some()
             || self
                 .toy
                 .as_ref()
@@ -2066,6 +2088,7 @@ impl App {
                     self.glow.hide(self.glow_hwnd);
                     self.bubble.hide();
                     self.remove_critter();
+                    self.abort_decide(now);
                 } else {
                     // 重新出現時馬上放回最上層。
                     self.last_topmost = f64::NEG_INFINITY;
@@ -2095,17 +2118,21 @@ impl App {
         } else {
             (self.toy_hwnd, self.hwnd)
         };
+        // 幫我決定：地上的紙條墊在桌寵下面，打開的紙條蓋在上面，便條紙在卡片之上。
+        let (slips, paper, note) = self
+            .decide
+            .as_ref()
+            .map(DecideSlot::layers)
+            .unwrap_or_default();
         // 小蟲飛在桌寵前面。
-        for hwnd in [
-            self.glow_hwnd,
-            below,
-            above,
-            self.critter_hwnd,
-            self.countdown.hwnd(),
-            self.card_hwnd,
-        ]
-        .into_iter()
-        .chain(menu)
+        for hwnd in [self.glow_hwnd]
+            .into_iter()
+            .chain(slips)
+            .chain([below, above])
+            .chain(paper)
+            .chain([self.critter_hwnd, self.countdown.hwnd(), self.card_hwnd])
+            .chain(note)
+            .chain(menu)
         {
             unsafe {
                 let _ = SetWindowPos(
@@ -2482,6 +2509,7 @@ impl App {
         };
         self.renderer.draw(anchor, &scene)?;
         self.renderer.canvas.present(self.hwnd, origin, 1.0)?;
+        self.update_decide(now, dt, &env)?;
         self.update_toy(now, dt)?;
         self.update_critter(now, dt)?;
         Ok(())
@@ -2594,11 +2622,12 @@ impl App {
         }
     }
 
-    /// 牠現在有空做自己的事（便當、追小蟲）：在桌面上、醒著、使用者在電腦前、沒有卡片、沒在專注、沒在換桌寵。
+    /// 牠現在有空做自己的事（便當、追小蟲）：在桌面上、醒著、使用者在電腦前、沒有卡片、沒在專注、沒在換桌寵、沒在幫忙決定。
     fn free_for_own_things(&self) -> bool {
         !self.hidden
             && self.cards.is_empty()
             && self.transition.is_none()
+            && self.decide.is_none()
             && !self.focusing()
             && self.pet.state() != states::SLEEP
             && idle_input_secs() < PRESENT_IDLE_SECS
@@ -2872,7 +2901,9 @@ impl App {
         self.apply(out);
 
         let ctx = self.talk_ctx(now);
-        if let Some(say) = self.chatter.tick(&ctx) {
+        // 照樣要 tick（它也在算連續用電腦多久）；幫忙決定的時候不閒聊，泡泡會跟便條紙、紙條疊在一起。
+        let chat = self.chatter.tick(&ctx);
+        if let Some(say) = chat.filter(|_| self.decide.is_none()) {
             self.say(say, now);
         }
         self.own_things_tick(now);

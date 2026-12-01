@@ -26,6 +26,11 @@ pub fn relay_state_file() -> PathBuf {
     local_dir().join("relay-state.json")
 }
 
+/// 幫我決定最近用過的幾組選項。
+pub fn decide_file() -> PathBuf {
+    local_dir().join("decide.json")
+}
+
 pub fn settings_exe() -> Option<PathBuf> {
     sibling_exe(SETTINGS_EXE)
 }

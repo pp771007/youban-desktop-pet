@@ -13,6 +13,8 @@ use windows::core::{Error, Result};
 use crate::app::{anchor, window_size};
 use crate::behavior::{self, Demo, Env, Happening, Input, ItemView, Pet, Platform, Rect};
 use crate::critter::{Critter, CritterKind, CritterPainter, Sky};
+use crate::decide::{self, Decide, Out, Style};
+use crate::decide_paper::{self, PaperPainter, PaperScene};
 use crate::effects::{Effects, WeatherFx};
 use crate::glow::{GlowPainter, GlowStyle};
 use crate::paths;
@@ -148,6 +150,20 @@ const WEATHER_SCRIPT_SECS: f32 = 6.5;
 /// 劇本長度涵蓋整段來去：繞最短的時間（`CRITTER_STAY_PICK` = 0）再淡出完。
 const CRITTER_SCRIPT_SECS: f32 = 33.0;
 const CRITTER_STAY_PICK: f32 = 0.0;
+/// 幫我決定：(名稱, 抽法, 要不要先重抽一次)。三張紙條，抽中第二張；
+/// 紙條寫好掉下來之後多久交給牠、打開的紙條給人看多久才按按鈕。
+const DECIDE_SCRIPTS: &[(&str, Style, bool)] = &[
+    ("41-decide-pounce", Style::Pounce, false),
+    ("42-decide-box", Style::Box, false),
+    ("43-decide-reroll", Style::Box, true),
+];
+const DECIDE_OPTIONS: [&str; 3] = ["拉麵", "便當", "滷肉飯"];
+const DECIDE_WINNER: usize = 1;
+const DECIDE_SCRIPT_SECS: f32 = 16.0;
+const DECIDE_START_SECS: f64 = 1.5;
+const DECIDE_HOLD_SECS: f64 = 2.0;
+/// 預覽沒有講話系統：紙條上那句固定用這句。
+const DECIDE_CAPTION: &str = "就決定是…";
 /// 點心從桌寵右邊幾個身高、地面往上幾個身高的地方掉下來。
 const FOOD_DROP_SIDE_HEIGHTS: f32 = 1.4;
 const FOOD_DROP_HEIGHTS: f32 = 2.0;
@@ -431,6 +447,13 @@ fn scripts() -> Vec<Script> {
         setup: nothing,
         each: nothing_each,
     }));
+    out.extend(DECIDE_SCRIPTS.iter().map(|(name, ..)| Script {
+        name,
+        secs: DECIDE_SCRIPT_SECS,
+        start_x: 0.5,
+        setup: nothing,
+        each: nothing_each,
+    }));
     out.extend(leaps);
     out
 }
@@ -622,6 +645,22 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
         {
             effects.spawn_weather(fx, 0.0);
         }
+        // 幫我決定：一開始就寫好三張紙條，過一下交給牠，打開後看一下就按按鈕（重抽的劇本先按一次「再抽一次」）。
+        let decide_script = DECIDE_SCRIPTS.iter().find(|d| d.0 == script.name);
+        let mut decide = decide_script.map(|&(_, style, _)| {
+            let mut d = Decide::new(5);
+            d.force(Some(style), Some(DECIDE_WINNER));
+            pet.begin_script(0.0);
+            for o in DECIDE_OPTIONS {
+                d.add(o, &pet, &env);
+            }
+            d
+        });
+        let mut decide_started = false;
+        let mut revealed_at: Option<f64> = None;
+        let mut rerolls_left = decide_script.map_or(0, |d| d.2 as u32);
+        let mut paper = PaperPainter::new(&gfx)?;
+        let mut slip_painter = ToyPainter::new(&gfx)?;
         let mut now = 0.0f64;
         (script.setup)(&mut pet, now, &env, h);
         let mut last_state = "";
@@ -667,6 +706,47 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
                     && c.update(dt, (pet.x, pet.y), h, sky)
                 {
                     critter = None;
+                }
+                if let Some(d) = decide.as_mut() {
+                    if !decide_started && now >= DECIDE_START_SECS {
+                        decide_started = d.start(&mut pet, &env, now);
+                    }
+                    let world = toy::World {
+                        ground_y: env.ground_y,
+                        wall_left: 0.0,
+                        wall_right: stage_w as f32,
+                        platforms: &env.platforms,
+                        px_per_dip,
+                    };
+                    let pose = pet.pose(now);
+                    let mouth = pack.mouth.zip(pack.resolve(pose.state)).map(|(m, res)| {
+                        let variant = &sprites.states[res.source].variants[0];
+                        let idle = &sprites.states[states::IDLE].variants[0].frames[0];
+                        mouth_point(
+                            (pet.x, pet.y),
+                            &pose,
+                            !res.own || variant.procedural,
+                            idle,
+                            h,
+                            m,
+                        )
+                    });
+                    d.update(now, dt, &mut pet, &env, &world, mouth);
+                    for out in d.drain() {
+                        if let Out::Revealed { .. } = out
+                            && let Some(r) = d.reveal()
+                        {
+                            let answer = r.answer.clone();
+                            d.set_words(DECIDE_CAPTION.into(), answer);
+                            revealed_at = Some(now);
+                        }
+                    }
+                    if revealed_at.is_some_and(|t| now - t >= DECIDE_HOLD_SECS) {
+                        revealed_at = None;
+                        let accept = rerolls_left == 0;
+                        rerolls_left = rerolls_left.saturating_sub(1);
+                        d.choose(accept, &mut pet, now);
+                    }
                 }
                 if let Some((t, None)) = food.as_mut() {
                     let world = toy::World {
@@ -772,6 +852,22 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
             if !carried {
                 blit_food(&mut stage)?;
             }
+            // 地上的紙條墊在桌寵下面（同實機的視窗順序）。
+            for (t, alpha) in decide.iter().flat_map(|d| d.visible()) {
+                slip_painter.draw(t)?;
+                let (side, origin) = t.window();
+                blit(
+                    &mut stage,
+                    stage_w,
+                    stage_h,
+                    slip_painter.canvas.pixels(),
+                    side as usize,
+                    side as usize,
+                    origin.x,
+                    origin.y,
+                    alpha,
+                );
+            }
             blit(
                 &mut stage,
                 stage_w,
@@ -801,6 +897,48 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
                     origin.y,
                     c.opacity(),
                 );
+            }
+            // 打開的紙條蓋在桌寵上面。
+            if let Some(r) = decide.as_ref().and_then(|d| d.reveal()) {
+                let alpha = r
+                    .closing
+                    .map_or(1.0, |c| 1.0 - (now - c) as f32 / decide::FADE_SECS);
+                if alpha > 0.0 {
+                    let folded = decide::SLIP_PER_HEIGHT * h;
+                    let place = decide_paper::place(
+                        (pet.x, pet.y),
+                        h,
+                        px_per_dip,
+                        r.from,
+                        folded,
+                        (0.0, 0.0, stage_w as f32, env.ground_y),
+                    );
+                    paper.draw(&PaperScene {
+                        width: place.width,
+                        height: place.height,
+                        from: place.from,
+                        folded_size: folded,
+                        to: place.to,
+                        unfold: ((now - r.opened_at) as f32 / decide::UNFOLD_SECS).min(1.0),
+                        caption: &r.caption,
+                        answer: &r.shown_answer,
+                        hover: None,
+                        pressed: None,
+                        palette: &theme::LIGHT,
+                        s: px_per_dip,
+                    })?;
+                    blit(
+                        &mut stage,
+                        stage_w,
+                        stage_h,
+                        paper.canvas.pixels(),
+                        place.width as usize,
+                        place.height as usize,
+                        place.origin.0,
+                        place.origin.1,
+                        alpha,
+                    );
+                }
             }
             wic.save_png(
                 &dir.join(format!("{i:03}.png")),
