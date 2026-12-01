@@ -391,6 +391,22 @@ function renderReminderList(page) {
       settingRow('連續用電腦太久提醒起來動一動', configSwitch('restReminder', '休息提醒')),
       state.config.restReminder ? settingRow('連續用多久', segmented(REST_CHOICES, state.config.restEveryMinutes, (v) => setRest('restEveryMinutes', v))) : null,
       state.config.restReminder ? settingRow('跳出方式', segmented(STYLE_CHOICES, state.config.restStyle, (v) => setRest('restStyle', v))) : null)));
+  page.append(moreSettings('reminders', '「稍後」的時間', [settingRow('按「稍後」可以選', snoozePicker())]));
+}
+
+/** 「稍後」的三個時間：各一個下拉，別格選走的不能再選；存的時候由小排到大（確認框上也是這個順序）。 */
+function snoozePicker() {
+  const picks = state.config.snoozeMinutes;
+  const set = async (i, minutes) => {
+    const next = picks.slice();
+    next[i] = minutes;
+    state.config.snoozeMinutes = next.sort((a, b) => a - b);
+    await saveConfig();
+    render();
+  };
+  return h('div', { class: 'snooze-picks' }, picks.map((m, i) =>
+    h('select', { class: 'select', 'aria-label': `「稍後」第 ${i + 1} 個時間`, onchange: (e) => set(i, Number(e.target.value)) },
+      state.snoozeOptions.map(([v, label]) => h('option', { value: v, selected: v === m, disabled: v !== m && picks.includes(v) }, label)))));
 }
 
 // ---------- 紀念日 ----------
@@ -1705,6 +1721,7 @@ async function main() {
   state.defaultPet = constants.defaultPet;
   state.lunarMonths = constants.lunarMonths;
   state.lunarDays = constants.lunarDays;
+  state.snoozeOptions = constants.snoozeOptions;
   state.version = constants.version;
   state.coreExe = constants.coreExe;
   document.getElementById('app-version').textContent = constants.version;

@@ -29,6 +29,21 @@ pub const SIZE_CHOICES_DIP: [u32; 3] = [96, DEFAULT_SIZE_DIP, 176];
 /// 多久沒碰電腦就睡著。
 pub const DEFAULT_SLEEP_AFTER_SECS: u64 = 300;
 
+/// 確認框按「稍後」展開幾個選項。
+pub const SNOOZE_COUNT: usize = 3;
+pub const DEFAULT_SNOOZE_MINUTES: [u32; SNOOZE_COUNT] = [5, 15, 60];
+/// 設定裡「稍後」的時間可以挑哪些（分鐘）。
+pub const SNOOZE_OPTIONS: [u32; 11] = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240];
+
+/// 「稍後」按鈕上的字（提醒卡與設定程式共用）：整點寫幾小時，其他寫幾分鐘。
+pub fn snooze_label(minutes: u32) -> String {
+    if minutes >= 60 && minutes.is_multiple_of(60) {
+        format!("{} 小時", minutes / 60)
+    } else {
+        format!("{minutes} 分鐘")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
@@ -55,6 +70,8 @@ pub struct Config {
     pub reminder_sound: bool,
     /// 全螢幕時桌寵躲起來了，提醒卡照樣跳（放在螢幕右下角）；關著就等離開全螢幕才跳。
     pub remind_in_fullscreen: bool,
+    /// 確認框按「稍後」展開的選項（分鐘）；畫的時候由小排到大、重複的只留一個。
+    pub snooze_minutes: [u32; SNOOZE_COUNT],
     /// 每天看一次有沒有新版，有就自動下載、找空檔換上。
     pub auto_update: bool,
     /// 設定程式、提醒卡、講話泡泡、右鍵選單用淺色還是深色。
@@ -223,6 +240,7 @@ impl Default for Config {
             hide_in_fullscreen: true,
             reminder_sound: true,
             remind_in_fullscreen: false,
+            snooze_minutes: DEFAULT_SNOOZE_MINUTES,
             auto_update: true,
             color_scheme: ColorScheme::default(),
             announce_new_windows: true,

@@ -7,6 +7,7 @@
 //! 尺寸、顏色、圓角、字級、動畫全部來自設計參數（`theme`）。
 
 use chrono::{NaiveDate, NaiveDateTime};
+use petkit::config;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -171,8 +172,25 @@ pub enum CardAction {
     Dismiss,
 }
 
-/// 「稍後」展開後的選項（分鐘）。
-pub const SNOOZE_CHOICES: [(u32, &str); 3] = [(5, "5 分鐘"), (15, "15 分鐘"), (60, "1 小時")];
+/// 「稍後」展開後的選項（分鐘，設定裡的 `snooze_minutes`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Snooze(pub [u32; config::SNOOZE_COUNT]);
+
+impl Default for Snooze {
+    fn default() -> Self {
+        Self(config::DEFAULT_SNOOZE_MINUTES)
+    }
+}
+
+impl Snooze {
+    /// 由小排到大，0 和重複的拿掉（設定檔是文字檔，可能被手改過）。
+    fn choices(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self.0.iter().copied().filter(|&m| m > 0).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pointer {
@@ -207,6 +225,7 @@ pub struct Scene {
     /// 還在功能那邊排隊、沒放上來的則數（算進「+N」）。
     pub waiting: usize,
     pub expanded: bool,
+    pub snooze: Snooze,
 }
 
 impl Scene {
@@ -512,7 +531,16 @@ impl CardPainter {
                 y += (edge_count as f32 * EDGE_STEP_DIP * s).max(BADGE_HEIGHT_DIP * s / 2.0);
             }
             let mut own = Vec::new();
-            let block = self.card_block(&top.card, s, margin, y, Zone::Top, reserve, &mut own)?;
+            let block = self.card_block(
+                &top.card,
+                s,
+                margin,
+                y,
+                Zone::Top,
+                reserve,
+                scene.snooze,
+                &mut own,
+            )?;
             for k in (1..=edge_count).rev() {
                 let (dy, dx) = (k as f32 * EDGE_STEP_DIP * s, k as f32 * EDGE_INSET_DIP * s);
                 edges.push((
@@ -565,7 +593,16 @@ impl CardPainter {
                 y += (edge_count as f32 * EDGE_STEP_DIP * s).max(BADGE_HEIGHT_DIP * s / 2.0);
             }
             let mut own = Vec::new();
-            let block = self.card_block(&front.card, s, margin, y, Zone::Front, 0.0, &mut own)?;
+            let block = self.card_block(
+                &front.card,
+                s,
+                margin,
+                y,
+                Zone::Front,
+                0.0,
+                scene.snooze,
+                &mut own,
+            )?;
             for k in (1..=edge_count).rev() {
                 let (dy, dx) = (k as f32 * EDGE_STEP_DIP * s, k as f32 * EDGE_INSET_DIP * s);
                 edges.push((
@@ -636,6 +673,7 @@ impl CardPainter {
         y0: f32,
         zone: Zone,
         reserve: f32,
+        snooze: Snooze,
         buttons: &mut Vec<Button>,
     ) -> Result<Block> {
         let pad = theme::SPACE_4 * s;
@@ -753,9 +791,10 @@ impl CardPainter {
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Text));
                 y = (y + h).max(tile_rect.bottom) + theme::SPACE_4 * s;
                 let items = if *snooze_open {
-                    SNOOZE_CHOICES
-                        .iter()
-                        .map(|(m, l)| (l.to_string(), CardAction::Snooze(*m), false))
+                    snooze
+                        .choices()
+                        .into_iter()
+                        .map(|m| (config::snooze_label(m), CardAction::Snooze(m), false))
                         .collect()
                 } else {
                     vec![

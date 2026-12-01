@@ -12,7 +12,7 @@ use windows::core::{Error, Result};
 
 use crate::app::{anchor, window_size};
 use crate::behavior::{Emote, Env, Input, Pet, Pose};
-use crate::bubble::{Card, CardPainter, Scene as CardScene, Shown};
+use crate::bubble::{Card, CardPainter, Scene as CardScene, Shown, Snooze};
 use crate::card_stack;
 use crate::decide_note::{NoteHit, NotePainter, NoteScene, NoteText};
 use crate::decide_paper::{self, PaperButton, PaperPainter, PaperScene};
@@ -333,6 +333,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             } else {
                 CardScene {
                     front: shown,
+                    // 「稍後」展開的那張用不是預設的時間：看得到「分鐘」「小時」兩種字放不放得下。
+                    snooze: Snooze([10, 90, 120]),
                     ..CardScene::default()
                 }
             };
@@ -378,6 +380,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         behind,
         waiting: 0,
         expanded: false,
+        snooze: Default::default(),
     };
     // 上面那則提示框是傳話的，✕ 後面多一顆蓋住整個框的，所以都往後一格。
     scenes.push((stacked.clone(), Some(2)));

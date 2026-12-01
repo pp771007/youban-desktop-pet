@@ -480,6 +480,10 @@ button, input, select { font: inherit; color: inherit; }
 .alert-row { display: flex; align-items: center; gap: calc(var(--space-2) * 1px); }
 .alert-row .select { width: 120px; }
 
+/* 「稍後」的三個時間：一排三個下拉。 */
+.snooze-picks { display: flex; gap: calc(var(--space-2) * 1px); }
+.snooze-picks .select { width: 104px; }
+
 .empty {
   display: flex;
   flex-direction: column;

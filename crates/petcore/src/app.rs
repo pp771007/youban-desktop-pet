@@ -42,7 +42,7 @@ use windows_numerics::Vector2;
 use crate::area_editor::{AreaEditor, AreaInput, AreaKind, AreaPreview, Outcome};
 use crate::behavior::{self, Emote, Env, Happening, Input, ItemView, Pet, Platform, Rect};
 use crate::bubble::{
-    self, Bubble, Card, CardAction, More, Pointer, Press, Scene as CardScene, Shown,
+    self, Bubble, Card, CardAction, More, Pointer, Press, Scene as CardScene, Shown, Snooze,
 };
 use crate::card_stack::{self, CardStack};
 use crate::chatter::{self, Chatter, ChatterSaved, Moment, Say};
@@ -3417,6 +3417,7 @@ impl App {
                 behind: self.cards.behind().iter().map(|q| q.card.clone()).collect(),
                 waiting: self.modules.waiting(),
                 expanded: self.cards.expanded,
+                snooze: Snooze(self.config.snooze_minutes),
             };
             self.bubble.set_scene(scene, now);
         } else {

@@ -36,7 +36,7 @@ function mockBackend(tokens) {
   const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const LUNAR_DAYS = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
   const db = {
-    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, autoUpdate: true, announceNewWindows: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', features: { reminders: true, windowRestore: true, focus: true, relay: true, weather: false } },
+    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], autoUpdate: true, announceNewWindows: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', features: { reminders: true, windowRestore: true, focus: true, relay: true, weather: false } },
     // 氣象署授權碼（真的存在 Windows 認證管理員）。
     cwaKey: null,
     file: {
@@ -78,7 +78,7 @@ function mockBackend(tokens) {
   const handlers = {
     initial_page: () => null,
     tokens: () => tokens,
-    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update'] }),
+    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [[5, '5 分鐘'], [10, '10 分鐘'], [15, '15 分鐘'], [30, '30 分鐘'], [60, '1 小時'], [120, '2 小時']], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update'] }),
     // 真的換算在 Rust（petkit::anniversary 有測）；這裡只回固定的「下一次在 2027/4/11、還有 12 天」。
     anniversary_info: ({ anniversary: a }) => ({
       label: a.date.calendar === 'lunar' ? `農曆${a.date.leap ? '閏' : ''}${LUNAR_MONTHS[a.date.month - 1]}${LUNAR_DAYS[a.date.day - 1]}` : `國曆 ${a.date.month}/${a.date.day}`,
@@ -213,6 +213,14 @@ for (const scheme of ['light', 'dark']) {
     check(await page.evaluate(() => window.__mock.config.remindInFullscreen) === true, 'remind-in-fullscreen switch writes config');
     await page.locator('#reminder-style .setting', { hasText: '提示框' }).getByRole('button', { name: '看看樣子' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'testReminder' && c.style === 'notice')), 'notice preview shows a notice on the pet');
+    // 「稍後」的時間：收在更多設定裡；1 小時換成 10 分鐘 → 由小排到大存起來，別格選走的不能再選
+    await page.locator('.more > summary', { hasText: '「稍後」的時間' }).click();
+    await page.waitForFunction(() => state.moreOpen.reminders);
+    await page.getByRole('combobox', { name: '「稍後」第 3 個時間' }).selectOption({ label: '10 分鐘' });
+    const snooze = await page.evaluate(() => window.__mock.config.snoozeMinutes.join());
+    const takenDisabled = await page.getByRole('combobox', { name: '「稍後」第 1 個時間' }).locator('option', { hasText: '15 分鐘' }).isDisabled();
+    check(snooze === '5,10,15' && takenDisabled, `snooze times save sorted and can't repeat (${snooze})`);
+    if (shotDir) await page.locator('.more', { hasText: '「稍後」的時間' }).screenshot({ path: path.join(shotDir, 'settings-snooze-light.png') });
 
     // 新增：沒填內容不能存；工作日沒有「遇到假日」；存檔寫出正確的 JSON
     await page.getByRole('button', { name: '新增提醒' }).first().click();
