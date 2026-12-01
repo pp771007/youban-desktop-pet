@@ -110,15 +110,12 @@ pub enum Card {
         detail: Option<String>,
         tone: Tone,
     },
-    /// 新版下載好了：「現在更新」= `Done`，「下次啟動時」= `Dismiss`。
-    Update { version: String },
     /// 桌寵講的話：沒有圖示、沒有按鈕，寬度跟著字數；點一下收掉（`Dismiss`）。
     Speech { text: String },
 }
 
 impl Card {
     /// 要使用者按掉才算數的卡（確認框、錯過的提醒）：沒按就關掉柚伴的話，重開再跳。
-    /// 新版本的卡由更新那邊每次啟動重新判斷，不在這裡。
     pub fn needs_done(&self) -> bool {
         matches!(self, Card::Confirm { .. } | Card::Missed { .. })
     }
@@ -777,33 +774,6 @@ impl CardPainter {
                 y = list_rows(rows, *more, More::RelayLog, y, &mut texts, buttons)?;
                 (Icon::MessageDots, Tint::Accent)
             }
-            Card::Update { version } => {
-                let (t, _, h) = self.text(
-                    &format!("新版 {version} 準備好了"),
-                    &body_bold,
-                    text_w,
-                    Some(TITLE_MAX_LINES),
-                )?;
-                texts.push((
-                    t,
-                    Vector2 {
-                        X: text_left,
-                        Y: y + ((tile_size - h) / 2.0).max(0.0),
-                    },
-                    Ink::Text,
-                ));
-                y = (y + h).max(tile_rect.bottom) + theme::SPACE_4 * s;
-                button_row(
-                    y,
-                    vec![
-                        ("現在更新".to_string(), CardAction::Done, true),
-                        ("下次啟動時".to_string(), CardAction::Dismiss, false),
-                    ],
-                    buttons,
-                );
-                y += BUTTON_HEIGHT_DIP * s;
-                (Icon::Download, Tint::Accent)
-            }
             Card::Speech { .. } => unreachable!("laid out by layout_speech"),
             Card::Info {
                 title,
@@ -1415,12 +1385,6 @@ fn row_parts(card: &Card) -> (Icon, String, String, bool) {
             Icon::History,
             "錯過的提醒".into(),
             format!("{} 則", rows.len() + more),
-            false,
-        ),
-        Card::Update { version } => (
-            Icon::Download,
-            format!("新版 {version} 準備好了"),
-            String::new(),
             false,
         ),
         Card::Notice { title, time, icon } => (*icon, title.clone(), time.clone(), false),

@@ -133,9 +133,11 @@ const CHIME_GAP_SECS: f64 = 3.0;
 /// 多久看一次要不要下載新的辦公日曆（真的下載還要看上次是何時）。
 const HOLIDAY_CHECK_SECS: f64 = 3600.0;
 const UPDATE_CHECK_SECS: f64 = 3600.0;
+/// 自動更新挑的空檔（`quiet_for_update`）：剛打開後多久內、離開電腦多久以上（跟預設睡著的時間一樣）。
+const UPDATE_AT_START_SECS: f64 = 60.0;
+const UPDATE_AWAY_SECS: f32 = petkit::config::DEFAULT_SLEEP_AFTER_SECS as f32;
 /// 天氣快取超過幾次更新間隔還沒換新（一直抓不到），閒聊與特效就當作不知道現在的天氣。
 const WEATHER_STALE_AFTER_REFRESHES: i32 = 2;
-const UPDATE_CARD_KEY: &str = "update";
 /// 休息提醒的卡（核心自己的，按「稍後」時核心自己處理）。
 const REST_CARD_KEY: &str = "rest";
 /// 休息提醒卡左邊的圖示：跟專注休息時的倒數同一個杯子（一般提醒是鈴鐺）。
@@ -400,10 +402,8 @@ struct App {
     /// 已經看過要不要下載動作圖的那隻（換桌寵、剛啟動時再看一次）。
     pet_download_checked: String,
     last_update_check: f64,
-    /// 新版解好了，還沒問過使用者。
+    /// 新版解好了，等空檔換上（`quiet_for_update`）。
     update_ready: bool,
-    /// 這次執行已經問過了（按「下次啟動時」就不要每小時再問）。
-    update_offered: bool,
     memwatch: MemWatch,
     tray: Tray,
     bubble: Bubble,
@@ -574,7 +574,6 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         pet_download_checked: String::new(),
         last_update_check: f64::NEG_INFINITY,
         update_ready: false,
-        update_offered: false,
         memwatch: MemWatch::new(started),
         tray,
         bubble: Bubble::new(card_hwnd, &gfx)?,
@@ -1526,13 +1525,6 @@ impl App {
             if let CardAction::Snooze(minutes) = action {
                 let every = self.rest_every_secs();
                 self.chatter.snooze_rest(self.now(), minutes, every);
-            }
-            return;
-        }
-        if q.owner == "core" && q.key == UPDATE_CARD_KEY {
-            // 「下次啟動時」什麼都不用做：解好的新版留著，下次啟動就會先換上。
-            if action == CardAction::Done {
-                self.update_now();
             }
             return;
         }
@@ -2882,16 +2874,22 @@ impl App {
                 updater::spawn(dir, &install, self.hwnd);
             }
         }
-        if !self.update_ready || self.update_offered {
-            return;
+        if self.update_ready && self.quiet_for_update(now) {
+            self.update_ready = false;
+            log!("applying update in a quiet moment");
+            self.update_now();
         }
-        self.update_ready = false;
-        self.update_offered = true;
-        if let Some(version) = updater::staged_version(&paths::update_dir())
-            .filter(|_| updater::staged(&paths::update_dir()).is_some())
-        {
-            self.enqueue("core", UPDATE_CARD_KEY.into(), Card::Update { version });
-        }
+    }
+
+    /// 自動更新不問人，挑這種時候換上（換的時候桌寵消失一下子）：
+    /// - 柚伴剛打開那一分鐘：從不離開電腦、下班直接關機的人，只等「離開時」就永遠換不上。
+    /// - 人離開電腦一陣子：但全螢幕看影片、專注時也會很久不碰滑鼠，那兩種不算。
+    ///
+    /// 頭上有框時不換：自己消失的那種重開就沒了。
+    fn quiet_for_update(&self, now: f64) -> bool {
+        let starting = now < UPDATE_AT_START_SECS;
+        let away = idle_input_secs() >= UPDATE_AWAY_SECS && !self.fullscreen && !self.focusing();
+        (starting || away) && self.cards.is_empty() && self.transition.is_none()
     }
 
     /// 設定裡按了「檢查更新」：不等每天的定時檢查，也不管自動更新有沒有開。
@@ -2905,9 +2903,6 @@ impl App {
             updater::staged_version(&dir).filter(|_| updater::staged(&dir).is_some())
         {
             updater::report(&UpdateStatus::Ready { version });
-            // 之前的更新卡被關掉了也再跳一次。
-            self.update_offered = false;
-            self.update_ready = true;
             return;
         }
         updater::spawn(dir, &install, self.hwnd);

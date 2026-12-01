@@ -272,7 +272,6 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         ),
         (Card::success("已把 12 個視窗放回原位", Some("2 個需要以系統管理員身分執行柚伴才能移動".into())), None),
         (Card::warning("這隻桌寵讀不進來", Some("缺少站姿圖：frames/ 裡至少要有一張 idle_01.png".into())), None),
-        (Card::Update { version: "0.2.0".into() }, None),
         (Card::Speech { text: "嗯？".into() }, None),
         (Card::Speech { text: "已經連續用電腦 50 分鐘了，起來走走吧".into() }, None),
         (Card::Speech { text: "早安！今天也一起加油吧。昨天睡得好嗎？我做了一個很長很長的夢，夢到一大片橘子園，還有溫泉可以泡，真想再睡一次".into() }, None),
