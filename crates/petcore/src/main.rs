@@ -19,6 +19,7 @@ mod icons;
 mod logger;
 mod memwatch;
 mod modules;
+mod music;
 mod paths;
 mod pet_fetch;
 mod platforms;

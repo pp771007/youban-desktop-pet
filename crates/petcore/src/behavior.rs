@@ -204,6 +204,14 @@ const SIT_CALM_MUL: f32 = 2.0;
 const NEXT_IDLE: f32 = 10.0;
 const NEXT_SPIN: f32 = 5.0;
 const NEXT_ROLL: f32 = 6.0;
+/// 放音樂時「跟著搖」的權重：跟其他全部加起來差不多，一半左右的時間在搖，中間穿插別的事。
+const NEXT_DANCE: f32 = 120.0;
+/// 跟著搖：一次搖多久（秒，隨機範圍）、每秒幾拍（一拍擺到一邊）、擺幾度、彈多高（身高的幾成）、多久冒一個音符。
+const DANCE_SECS: (f32, f32) = (6.0, 14.0);
+const DANCE_BEATS_PER_SEC: f32 = 1.8;
+const DANCE_SWAY_DEG: f32 = 10.0;
+const DANCE_BOUNCE: f32 = 0.045;
+const DANCE_NOTE_EVERY_SECS: f32 = 2.4;
 /// 小跳時哼歌、張望時冒問號的機率。
 const NOTE_ON_HOP_CHANCE: f32 = 0.4;
 const QUESTION_ON_LOOK_CHANCE: f32 = 0.5;
@@ -325,6 +333,8 @@ pub struct Env {
     pub critter: Option<(f32, f32)>,
     /// 專注中（不含休息）這一輪過了幾成（0～1）：前段陪著、中段想睡、後段睡著。
     pub focus_progress: Option<f32>,
+    /// 電腦正在放音樂（喇叭持續有聲音一陣子了）：閒著時常常跟著搖。
+    pub music: bool,
 }
 
 impl Env {
@@ -501,6 +511,10 @@ enum Mode {
     },
     /// 講話（頭上有對話泡泡）。
     Talk {
+        until: f64,
+    },
+    /// 電腦在放音樂：左右搖擺、輕輕彈，偶爾冒音符；音樂停了就不搖。
+    Dance {
         until: f64,
     },
     Spin,
@@ -712,6 +726,7 @@ impl Pet {
             Mode::Yawn => states::YAWN,
             Mode::Sit { .. } => states::SIT,
             Mode::Talk { .. } => states::TALK,
+            Mode::Dance { .. } => states::IDLE,
             Mode::Spin => states::SPIN,
             Mode::Roll { .. } => states::ROLL,
             Mode::Chase { .. } => states::WALK,
@@ -754,11 +769,21 @@ impl Pet {
         }
     }
 
+    /// 馬上開始跟著音樂搖（`--frames` 的劇本用；平常是閒著時自己挑到）。音樂沒在放的話下一格就停。
+    pub fn dance(&mut self, now: f64) {
+        let until = now + DANCE_SECS.1 as f64;
+        self.set_mode(Mode::Dance { until }, now);
+    }
+
     /// 開口講話 `secs` 秒：只有在原地閒著時才換成講話動作（走路、睡覺、被拎著就照原本的動作，泡泡照樣出現）。
     pub fn talk(&mut self, secs: f32, now: f64) {
         if matches!(
             self.mode,
-            Mode::Idle { .. } | Mode::Sit { .. } | Mode::Look | Mode::Talk { .. }
+            Mode::Idle { .. }
+                | Mode::Dance { .. }
+                | Mode::Sit { .. }
+                | Mode::Look
+                | Mode::Talk { .. }
         ) {
             self.set_mode(
                 Mode::Talk {
@@ -804,6 +829,7 @@ impl Pet {
         let calm = matches!(
             self.mode,
             Mode::Idle { .. }
+                | Mode::Dance { .. }
                 | Mode::Walk { .. }
                 | Mode::Sleep
                 | Mode::Happy
@@ -915,6 +941,7 @@ impl Pet {
         if !matches!(
             self.mode,
             Mode::Idle { .. }
+                | Mode::Dance { .. }
                 | Mode::Walk { .. }
                 | Mode::Hop
                 | Mode::Look
@@ -997,6 +1024,18 @@ impl Pet {
                     self.set_mode(Mode::Sleep, now);
                 } else if now >= until {
                     self.set_idle(now);
+                }
+            }
+            Mode::Dance { until } => {
+                self.stand(env, now);
+                if self.should_sleep(env) {
+                    self.set_mode(Mode::Sleep, now);
+                } else if !env.music || now >= until {
+                    self.set_idle(now);
+                } else if (t / DANCE_NOTE_EVERY_SECS).floor()
+                    > ((t - dt) / DANCE_NOTE_EVERY_SECS).floor()
+                {
+                    self.emote(Emote::Note);
                 }
             }
             Mode::Sit { until } => {
@@ -1458,6 +1497,7 @@ impl Pet {
         let grounded = matches!(
             self.mode,
             Mode::Idle { .. }
+                | Mode::Dance { .. }
                 | Mode::Walk { .. }
                 | Mode::Look
                 | Mode::Hop
@@ -1515,6 +1555,13 @@ impl Pet {
                 pose.rotation_deg = dir * angle;
                 pose.lift = -ROLL_LIFT * angle.to_radians().sin().abs();
                 pose.flip = dir < 0.0;
+            }
+            Mode::Dance { .. } => {
+                // 每一拍擺到一邊，擺到邊上時輕輕彈起來；剛開始的半拍慢慢擺開，不會突然一歪。
+                let beat = pi * t * DANCE_BEATS_PER_SEC;
+                let ease = (t * DANCE_BEATS_PER_SEC * 2.0).min(1.0);
+                pose.rotation_deg = DANCE_SWAY_DEG * beat.sin() * ease;
+                pose.lift = -DANCE_BOUNCE * beat.sin().abs() * ease;
             }
             Mode::Chase { .. } => {
                 let step = STEPS_PER_SEC * CHASE_SPEED_MUL;
@@ -2094,6 +2141,7 @@ impl Pet {
             && matches!(
                 self.mode,
                 Mode::Idle { .. }
+                    | Mode::Dance { .. }
                     | Mode::Walk { .. }
                     | Mode::Look
                     | Mode::Sit { .. }
@@ -2153,6 +2201,7 @@ impl Pet {
             && matches!(
                 self.mode,
                 Mode::Idle { .. }
+                    | Mode::Dance { .. }
                     | Mode::Walk { .. }
                     | Mode::Sit { .. }
                     | Mode::Look
@@ -2169,6 +2218,7 @@ impl Pet {
             && matches!(
                 self.mode,
                 Mode::Idle { .. }
+                    | Mode::Dance { .. }
                     | Mode::Walk { .. }
                     | Mode::Sit { .. }
                     | Mode::Look
@@ -2339,6 +2389,7 @@ impl Pet {
         let moving = env.activity != Activity::Calm;
         let spin = NEXT_SPIN;
         let roll = if moving { NEXT_ROLL } else { 0.0 };
+        let dance = if env.music { NEXT_DANCE } else { 0.0 };
         let choices = [
             walk,
             NEXT_HOP,
@@ -2349,6 +2400,7 @@ impl Pet {
             sit,
             spin,
             roll,
+            dance,
             NEXT_IDLE,
         ];
         let total: f32 = choices.iter().sum();
@@ -2408,6 +2460,10 @@ impl Pet {
             8 => {
                 let dir = if self.rand01() < 0.5 { -1.0 } else { 1.0 };
                 self.set_mode(Mode::Roll { dir }, now);
+            }
+            9 => {
+                let until = now + self.rand_range(DANCE_SECS) as f64;
+                self.set_mode(Mode::Dance { until }, now);
             }
             _ => self.set_idle(now),
         }
@@ -2510,6 +2566,41 @@ mod tests {
             item: None,
             critter: None,
             focus_progress: None,
+            music: false,
+        }
+    }
+
+    #[test]
+    fn dances_while_music_plays_and_stops_with_it() {
+        let mut env = env();
+        env.music = true;
+        let mut now = 0.0;
+        let mut pet = Pet::new(500.0, 1000.0, now, 7);
+        let mut danced = 0.0;
+        let mut notes = 0;
+        for _ in 0..(120.0 / DT) as usize {
+            now += DT as f64;
+            pet.update(now, DT, &env);
+            if matches!(pet.mode, Mode::Dance { .. }) {
+                danced += DT;
+            }
+            notes += pet
+                .drain_emotes()
+                .iter()
+                .filter(|e| **e == Emote::Note)
+                .count();
+        }
+        assert!(danced > 30.0, "dances a good part of the time: {danced}s");
+        assert!(notes > 5, "notes pop up while dancing: {notes}");
+        pet.dance(now);
+        env.music = false;
+        run(&mut pet, &mut now, 0.1, &env);
+        assert!(!matches!(pet.mode, Mode::Dance { .. }));
+        // 沒在放音樂就不會自己挑到。
+        for _ in 0..(120.0 / DT) as usize {
+            now += DT as f64;
+            pet.update(now, DT, &env);
+            assert!(!matches!(pet.mode, Mode::Dance { .. }));
         }
     }
 

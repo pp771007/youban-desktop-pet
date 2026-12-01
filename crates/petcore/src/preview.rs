@@ -135,6 +135,8 @@ const CRITTER_SCRIPTS: &[(&str, CritterKind)] = &[
     ("32-dragonfly", CritterKind::Dragonfly),
     ("33-bee", CritterKind::Bee),
 ];
+/// 電腦在放音樂：一開始就跟著搖。
+const DANCE_SCRIPT: &str = "38-dance";
 /// 頭上的天氣：一開始就演一陣，劇本長度剛好演完。
 const WEATHER_SCRIPTS: &[(&str, WeatherFx)] = &[
     ("34-weather-rain", WeatherFx::Rain),
@@ -397,6 +399,13 @@ fn scripts() -> Vec<Script> {
         setup: nothing,
         each: nothing_each,
     }));
+    out.push(Script {
+        name: DANCE_SCRIPT,
+        secs: 6.0,
+        start_x: 0.5,
+        setup: |pet, now, _, _| pet.dance(now),
+        each: nothing_each,
+    });
     out.extend(WEATHER_SCRIPTS.iter().map(|(name, _)| Script {
         name,
         secs: WEATHER_SCRIPT_SECS,
@@ -493,6 +502,7 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
         item: None,
         critter: None,
         focus_progress: None,
+        music: false,
     };
     let frame_dt = 1.0 / FPS;
     let anchor = anchor(size);
@@ -508,6 +518,7 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
         let dir = out_dir.join(script.name);
         fs::create_dir_all(&dir).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
         let mut env = env.clone();
+        env.music = script.name == DANCE_SCRIPT;
         if script.name == WALL_SCRIPT {
             let left = stage_w as f32 * WALL_LEFT_RATIO;
             env.blocks = vec![Rect {

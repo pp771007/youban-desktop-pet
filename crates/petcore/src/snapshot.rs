@@ -132,6 +132,7 @@ pub fn pet(out: &Path, dpi: u32) -> Result<()> {
         item: None,
         critter: None,
         focus_progress: None,
+        music: false,
     };
     let mut sim = Sim {
         pet: Pet::new(5000.0, ground, 0.0, 12345),

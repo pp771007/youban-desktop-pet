@@ -444,6 +444,9 @@ struct App {
     weather: Option<petkit::weather::Cache>,
     /// 背景正在抓天氣（同時只抓一份）。
     weather_fetching: bool,
+    /// 喇叭有沒有在放音樂（`music`，每秒看一次）。
+    music: crate::music::Music,
+    music_on: bool,
     companions: CompanionFile,
     /// 今天剛好是第一天或紀念日，等牠有空（沒在講別的、沒有提醒卡）再講：(哪一天, 第幾天)。
     pending_milestone: Option<(chrono::NaiveDate, u32)>,
@@ -604,6 +607,8 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         day_info: None,
         weather: petkit::weather::Cache::load(&paths::weather_cache_file()),
         weather_fetching: false,
+        music: crate::music::Music::default(),
+        music_on: false,
         companions: load_companions(),
         pending_milestone: runtime.milestone.filter(|(day, _)| *day == today),
         rest_at: runtime.rest_at,
@@ -2147,6 +2152,8 @@ impl App {
             idle_input_secs: idle_input_secs(),
             sleep_after_secs: self.config.sleep_after_secs as f32,
             focus_progress: self.focus_progress(),
+            // 專注時安靜陪著，音樂開著也不搖。
+            music: self.music_on && !self.focusing(),
             walk_speed_dip: self.pack.states.get(states::WALK).and_then(|s| s.speed),
             cursor: Some(cursor()),
             pet_height: self.sprites.base_height,
@@ -2782,6 +2789,7 @@ impl App {
 
     /// 每秒一次：功能模組、設定檔變動、辦公日曆下載。
     fn slow_tick(&mut self, now: f64) {
+        self.music_on = !self.hidden && self.music.update(now);
         let today = local_now().date();
         if today != self.cards_day {
             self.cards_day = today;
