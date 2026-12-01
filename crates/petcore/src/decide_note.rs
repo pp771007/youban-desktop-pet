@@ -448,16 +448,16 @@ impl NotePainter {
             if line.is_empty() {
                 b.SetColor(&p.text_muted.d2d());
                 let hint = if sc.full {
-                    "最多 8 張囉～"
+                    format!("最多 {MAX_SLIPS} 張囉～")
                 } else {
-                    "例如：拉麵"
+                    "例如：拉麵".to_owned()
                 };
                 // 灰字讓出游標的位置，不要疊在一起。
                 let after_caret = D2D_RECT_F {
                     left: inner.left + CARET_WIDTH_DIP * 3.0 * s,
                     ..inner
                 };
-                text(rt, hint, &f.body, after_caret, b)?;
+                text(rt, &hint, &f.body, after_caret, b)?;
             } else {
                 b.SetColor(&p.text.d2d());
                 rt.DrawTextLayout(
