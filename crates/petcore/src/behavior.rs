@@ -212,6 +212,13 @@ const DANCE_BEATS_PER_SEC: f32 = 1.8;
 const DANCE_SWAY_DEG: f32 = 10.0;
 const DANCE_BOUNCE: f32 = 0.045;
 const DANCE_NOTE_EVERY_SECS: f32 = 2.4;
+/// 鑽紙箱：跳進、跳出各花多久、跳多高，在箱子裡沉多深（身高的幾成；剛好只露出頭），多久換邊張望一次，
+/// 箱子冒出來彈多久。沉的深度跟 `effects::BOX_PER_HEIGHT` 的箱子大小一起調。
+const BOX_HOP_SECS: f32 = 0.45;
+const BOX_HOP_HEIGHT: f32 = 0.35;
+const BOX_SINK: f32 = 0.06;
+const BOX_PEEK_SECS: f32 = 1.6;
+const BOX_POP_SECS: f32 = 0.25;
 /// 小跳時哼歌、張望時冒問號的機率。
 const NOTE_ON_HOP_CHANCE: f32 = 0.4;
 const QUESTION_ON_LOOK_CHANCE: f32 = 0.5;
@@ -517,6 +524,10 @@ enum Mode {
     Dance {
         until: f64,
     },
+    /// 鑽進冒出來的紙箱：跳進去、只露出頭左右張望，`until` 時跳出來（紙箱由繪圖層照 `Pose::box_alpha` 畫）。
+    Boxed {
+        until: f64,
+    },
     Spin,
     /// 往 `dir` 翻滾一段。
     Roll {
@@ -592,6 +603,8 @@ pub struct Pose {
     pub zzz: Option<f32>,
     /// 貼在牆上（-1 左牆、1 右牆）：繪圖層把桌寵轉成腳貼著牆；`lift` 這時代表離牆的距離。
     pub climb: Option<f32>,
+    /// 腳邊的紙箱（0 = 沒有）：繪圖層把箱子後半畫在桌寵後面、前半畫在前面。
+    pub box_alpha: f32,
 }
 
 pub struct Pet {
@@ -726,7 +739,7 @@ impl Pet {
             Mode::Yawn => states::YAWN,
             Mode::Sit { .. } => states::SIT,
             Mode::Talk { .. } => states::TALK,
-            Mode::Dance { .. } => states::IDLE,
+            Mode::Dance { .. } | Mode::Boxed { .. } => states::IDLE,
             Mode::Spin => states::SPIN,
             Mode::Roll { .. } => states::ROLL,
             Mode::Chase { .. } => states::WALK,
@@ -767,6 +780,24 @@ impl Pet {
         if self.happenings.len() < MAX_PENDING {
             self.happenings.push(h);
         }
+    }
+
+    /// 旁邊冒出紙箱，鑽進去待 `secs` 秒。只有閒著（待機、坐著、張望、跟著搖）時才鑽；回傳有沒有鑽進去。
+    pub fn enter_box(&mut self, secs: f32, now: f64) -> bool {
+        if !matches!(
+            self.mode,
+            Mode::Idle { .. } | Mode::Sit { .. } | Mode::Look | Mode::Dance { .. }
+        ) {
+            return false;
+        }
+        self.emote(Emote::Dust);
+        self.set_mode(
+            Mode::Boxed {
+                until: now + secs as f64,
+            },
+            now,
+        );
+        true
     }
 
     /// 馬上開始跟著音樂搖（`--frames` 的劇本用；平常是閒著時自己挑到）。音樂沒在放的話下一格就停。
@@ -830,6 +861,7 @@ impl Pet {
             self.mode,
             Mode::Idle { .. }
                 | Mode::Dance { .. }
+                | Mode::Boxed { .. }
                 | Mode::Walk { .. }
                 | Mode::Sleep
                 | Mode::Happy
@@ -1024,6 +1056,17 @@ impl Pet {
                     self.set_mode(Mode::Sleep, now);
                 } else if now >= until {
                     self.set_idle(now);
+                }
+            }
+            Mode::Boxed { until } => {
+                self.stand(env, now);
+                let inside = t > BOX_HOP_SECS && (until - now) as f32 > BOX_HOP_SECS;
+                if now >= until {
+                    self.emote(Emote::Dust);
+                    self.set_idle(now);
+                } else if inside && (t / BOX_PEEK_SECS).floor() > ((t - dt) / BOX_PEEK_SECS).floor()
+                {
+                    self.facing_left = !self.facing_left;
                 }
             }
             Mode::Dance { until } => {
@@ -1528,6 +1571,7 @@ impl Pet {
             flip: self.facing_left,
             zzz: None,
             climb: None,
+            box_alpha: 0.0,
         };
         match self.mode {
             Mode::Idle { .. } | Mode::Fetch { stepping: false } => {
@@ -1555,6 +1599,24 @@ impl Pet {
                 pose.rotation_deg = dir * angle;
                 pose.lift = -ROLL_LIFT * angle.to_radians().sin().abs();
                 pose.flip = dir < 0.0;
+            }
+            Mode::Boxed { until } => {
+                // 跳進去：跳起來再落進箱子沉下去；跳出來反過來。箱子剛冒出來時彈一下。
+                let left = (until - now) as f32;
+                let (hop, sink) = if t < BOX_HOP_SECS {
+                    let q = t / BOX_HOP_SECS;
+                    (q, q)
+                } else if left < BOX_HOP_SECS {
+                    let q = 1.0 - left / BOX_HOP_SECS;
+                    (q, 1.0 - q)
+                } else {
+                    (0.0, 1.0)
+                };
+                if hop > 0.0 && hop < 1.0 {
+                    pose.state = states::HOP;
+                }
+                pose.lift = -BOX_HOP_HEIGHT * (pi * hop).sin() + BOX_SINK * sink;
+                pose.box_alpha = (t / BOX_POP_SECS).min(1.0);
             }
             Mode::Dance { .. } => {
                 // 每一拍擺到一邊，擺到邊上時輕輕彈起來；剛開始的半拍慢慢擺開，不會突然一歪。

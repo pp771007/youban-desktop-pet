@@ -400,6 +400,15 @@ fn scripts() -> Vec<Script> {
         each: nothing_each,
     }));
     out.push(Script {
+        name: "39-box",
+        secs: 7.5,
+        start_x: 0.5,
+        setup: |pet, now, _, _| {
+            pet.enter_box(6.5, now);
+        },
+        each: nothing_each,
+    });
+    out.push(Script {
         name: DANCE_SCRIPT,
         secs: 6.0,
         start_x: 0.5,

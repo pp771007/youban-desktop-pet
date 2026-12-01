@@ -215,10 +215,17 @@ impl PetRenderer {
             rt.Clear(Some(&TRANSPARENT));
             let f = scene.frame;
             let fx_anchor = effect_anchor(anchor, scene);
-            // 畫在桌寵後面的（撐的傘）先畫。
-            let behind =
-                self.effects
-                    .draw_behind(&self.target, scene.effects, scene.now, fx_anchor);
+            // 畫在桌寵後面的（撐的傘、紙箱的內壁）先畫。
+            let behind = self
+                .effects
+                .draw_behind(&self.target, scene.effects, scene.now, fx_anchor)
+                .and(self.effects.draw_box(
+                    &self.target,
+                    anchor,
+                    scene.base_height,
+                    scene.pose.box_alpha,
+                    false,
+                ));
             // 站在地上時腳底對齊身體重心；貼在牆上時要的是外框邊緣碰到牆，所以用外框中心。
             let left = if scene.pose.climb.is_some() {
                 anchor.X - f.width / 2.0
@@ -258,6 +265,14 @@ impl PetRenderer {
                 None,
             );
             rt.SetTransform(&Matrix3x2::identity());
+            // 紙箱正面蓋住桌寵沉進去的身體。
+            let boxed = self.effects.draw_box(
+                &self.target,
+                anchor,
+                scene.base_height,
+                scene.pose.box_alpha,
+                true,
+            );
             let zzz = match scene.pose.zzz {
                 Some(t) => self.effects.draw_zzz(
                     &self.target,
@@ -273,7 +288,7 @@ impl PetRenderer {
                 .effects
                 .draw(&self.target, scene.effects, scene.now, fx_anchor);
             let end = rt.EndDraw(None, None);
-            behind.and(zzz).and(fx).and(end)
+            behind.and(boxed).and(zzz).and(fx).and(end)
         }
     }
 }

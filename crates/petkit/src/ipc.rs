@@ -89,6 +89,8 @@ pub const CMD_TOY: &str = "toy";
 /// 測試用：馬上叫一隻小蟲飛來（跟上一隻不同種）、馬上拿出便當。
 pub const CMD_CRITTER: &str = "critter";
 pub const CMD_BENTO: &str = "bento";
+/// 測試用：馬上冒出紙箱、鑽進去（牠正在忙別的就不鑽）。
+pub const CMD_BOX: &str = "box";
 /// 在螢幕上畫一個範圍 `{"kind": "allowed" | "forbidden"}`：畫好由核心寫進設定檔。
 pub const CMD_DRAW_AREA: &str = "drawArea";
 /// 在桌面上框出一個範圍給人看 `{"kind", "area": {"left", "top", "right", "bottom"}}`；不帶 `area` = 收掉。

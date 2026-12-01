@@ -268,6 +268,12 @@ const BENTO_START: &[&str] = &[
     "我自己帶便當喔～",
     "肚子餓了，來吃便當～",
 ];
+const BOX_START: &[&str] = &[
+    "嘿嘿，躲進箱子裡～",
+    "箱子好舒服喔～",
+    "你找不到我～",
+    "我是箱子裡的寶物喔～",
+];
 const BENTO_EATEN: &[&str] = &[
     "吃飽飽～",
     "自己的便當最好吃了～",
@@ -985,6 +991,11 @@ impl Chatter {
     /// 牠自己拿出便當來吃。
     pub fn bento_start(&mut self, ctx: &Ctx) -> Option<Say> {
         self.remark(BENTO_START, ctx)
+    }
+
+    /// 鑽進紙箱了。
+    pub fn box_start(&mut self, ctx: &Ctx) -> Option<Say> {
+        self.remark(BOX_START, ctx)
     }
 
     /// 自己的便當吃完了（不是使用者餵的，不道謝）。
