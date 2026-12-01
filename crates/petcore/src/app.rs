@@ -638,7 +638,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         app.enqueue(
             "core",
             "info".into(),
-            Card::success(format!("已更新到 {}", env!("CARGO_PKG_VERSION")), None),
+            Card::success(format!("我換成新版 {} 囉～", env!("CARGO_PKG_VERSION")), None),
         );
     }
     app.tick()?;
