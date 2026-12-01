@@ -89,6 +89,8 @@ const WEATHER_ART_PER_HEIGHT: f32 = UMBRELLA_PER_HEIGHT;
 const DROP_COUNT: usize = 10;
 const RAIN_FALL_SECS: f32 = 0.7;
 const SNOW_FALL_SECS: f32 = 2.6;
+/// 水花圖（`splash.png`，64×53）的半高佔長邊的幾成：水花的底要貼在落點上。
+const SPLASH_HALF_HEIGHT: f32 = 0.41;
 /// 撐傘時的雨從頭頂上方多高落下、左右散多寬（以桌寵身高計；視窗頭上約有一個身高的空間）。
 const RAIN_FROM_HEIGHTS: f32 = 0.85;
 const RAIN_SPREAD_HEIGHTS: f32 = 1.3;
@@ -122,6 +124,14 @@ const WEATHER_FILES: [&[u8]; 8] = [
     include_bytes!("../assets/weather/snowflake_01.png"),
     include_bytes!("../assets/weather/snowflake_02.png"),
     include_bytes!("../assets/weather/umbrella.png"),
+];
+
+/// 紙箱多寬（以桌寵身高計）：寬一點才裝得下側身的桌寵；箱子正面的高度決定桌寵露出多少（`behavior::BOX_SINK` 一起調）。
+const BOX_PER_HEIGHT: f32 = 1.05;
+/// 紙箱的後半、前半（`EffectPainter::draw_box` 的 `front` 當索引）。
+const BOX_FILES: [&[u8]; 2] = [
+    include_bytes!("../assets/life/box_back.png"),
+    include_bytes!("../assets/life/box_front.png"),
 ];
 
 /// 傘撐在哪：圖的中心與大小（長邊），以及傘面的範圍（雨滴打在上面）。
@@ -229,6 +239,8 @@ pub struct EffectPainter {
     sprites: Option<(u32, Vec<Sprite>)>,
     /// 天氣的圖，同上；沒演過天氣就不解碼。
     weather_sprites: Option<(u32, Vec<Sprite>)>,
+    /// 紙箱的後半、前半（`BOX_FILES`），同上。
+    box_sprites: Option<(u32, Vec<Sprite>)>,
 }
 
 impl EffectPainter {
@@ -237,7 +249,39 @@ impl EffectPainter {
             wic: Wic::new()?,
             sprites: None,
             weather_sprites: None,
+            box_sprites: None,
         })
+    }
+
+    /// 腳邊的紙箱：`front` = 畫前半（在桌寵前面），否則畫後半（內壁與蓋子，在桌寵後面）。
+    /// 兩張同樣大小、疊起來就是整個箱子；箱底貼著地面，剛冒出來時從小彈到原本大小。
+    pub fn draw_box(
+        &mut self,
+        rt: &ID2D1RenderTarget,
+        feet: Vector2,
+        height: f32,
+        appear: f32,
+        front: bool,
+    ) -> Result<()> {
+        if appear <= 0.0 {
+            return Ok(());
+        }
+        let side = (height * BOX_PER_HEIGHT).round().max(1.0) as u32;
+        if self.box_sprites.as_ref().is_none_or(|(s, _)| *s != side) {
+            self.box_sprites = Some((side, Self::decode(&self.wic, &BOX_FILES, rt, side)?));
+        }
+        let Some((_, list)) = &self.box_sprites else {
+            return Ok(());
+        };
+        let s = &list[usize::from(front)];
+        let size = height * BOX_PER_HEIGHT * theme::ease(theme::MOTION_SPRING, appear);
+        let k = size / s.width.max(s.height);
+        let c = Vector2 {
+            X: feet.X,
+            Y: feet.Y - s.height * k / 2.0,
+        };
+        Self::blit(rt, s, c, size, appear.min(1.0), false, 0.0);
+        Ok(())
     }
 
     fn decode(
@@ -592,17 +636,25 @@ impl EffectPainter {
                 _ => {
                     const SPLASH_FROM: f32 = 0.85;
                     // 落點：傘面上（傘是圓頂，越外側越低），或傘外的地上。
+                    // 雨滴的底碰到落點就停，水花的底貼著落點往上濺；用中心對齊的話會有一半陷進傘裡。
                     let (land, splash) = match umbrella.surface(x0) {
                         Some(y) => (y, 0.08 * h),
-                        None => (ground - 0.02 * h, 0.1 * h),
+                        None => (ground, 0.1 * h),
                     };
+                    let drop_size = 0.085 * h;
                     if phase < SPLASH_FROM {
-                        let y = top + (land - top) * (phase / SPLASH_FROM);
-                        let drop = Vector2 { X: x0, Y: y };
-                        self.put_weather(rt, WeatherArt::Raindrop, drop, 0.085 * h, alpha);
+                        let bottom = top + (land - top) * (phase / SPLASH_FROM);
+                        let drop = Vector2 {
+                            X: x0,
+                            Y: bottom - drop_size / 2.0,
+                        };
+                        self.put_weather(rt, WeatherArt::Raindrop, drop, drop_size, alpha);
                     } else {
                         let k = (phase - SPLASH_FROM) / (1.0 - SPLASH_FROM);
-                        let c = Vector2 { X: x0, Y: land };
+                        let c = Vector2 {
+                            X: x0,
+                            Y: land - splash * SPLASH_HALF_HEIGHT,
+                        };
                         self.put_weather(rt, WeatherArt::Splash, c, splash, alpha * (1.0 - k));
                     }
                 }
