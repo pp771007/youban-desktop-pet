@@ -101,12 +101,10 @@ pub enum Card {
         more: usize,
     },
     /// 提示清單：同時有好幾則提示框就合成一個（`card_stack::CardStack::top_card` 合的），版面同錯過的提醒
-    /// 但沒有按鈕，跟提示框一樣自己消失。`relay_log` = 全部都是傳話：「還有 N 則」點了打開傳話紀錄。
+    /// 但沒有按鈕，跟提示框一樣自己消失。「還有 N 則」點了原地攤開。
     NoticeList {
         rows: Vec<(String, String)>,
         more: usize,
-        #[serde(default)]
-        relay_log: bool,
     },
     Info {
         title: String,
@@ -261,10 +259,12 @@ pub enum Press {
     Open { top: bool },
 }
 
-/// 「還有 N 則」要打開哪裡。
+/// 「還有 N 則」點了做什麼。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum More {
-    RelayLog,
+    /// 提示清單原地攤開，列出全部：裡面可能混著不同功能的，不是每種都有紀錄頁可以看。
+    Expand,
+    /// 錯過的提醒：打開設定的提醒頁。
     Reminders,
 }
 
@@ -288,7 +288,7 @@ impl Press {
     fn zone(self) -> Zone {
         match self {
             Press::Top(_) | Press::Open { top: true } => Zone::Top,
-            Press::More(More::RelayLog) => Zone::Top,
+            Press::More(More::Expand) => Zone::Top,
             Press::Pick(_) | Press::Done(_) => Zone::Rows,
             Press::Front(_)
             | Press::Toggle
@@ -692,11 +692,11 @@ impl CardPainter {
                 }
             };
 
-        // 清單型的卡：一列一則，左邊名稱、右邊時間，超過的收成「還有 N 則」（`link` 有給才能點，點了打開設定看全部）；
+        // 清單型的卡：一列一則，左邊名稱、右邊時間，超過的收成「還有 N 則」（點了做 `link`）；
         // 回傳排到哪裡。
         let list_rows = |rows: &[(String, String)],
                          more: usize,
-                         link: Option<More>,
+                         link: More,
                          mut y: f32,
                          texts: &mut Vec<(IDWriteTextLayout, Vector2, Ink)>,
                          buttons: &mut Vec<Button>|
@@ -722,21 +722,18 @@ impl CardPainter {
             }
             if more > 0 {
                 let label = format!("還有 {more} 則");
-                let (layout, w, h) = self.text(&label, &caption, inner_w, Some(1.0))?;
-                match link {
-                    Some(link) => buttons.push(Button {
-                        rect: D2D_RECT_F {
-                            left,
-                            top: y,
-                            right: left + w,
-                            bottom: y + h,
-                        },
-                        label,
-                        press: Press::More(link),
-                        look: Look::Link,
-                    }),
-                    None => texts.push((layout, Vector2 { X: left, Y: y }, Ink::Muted)),
-                }
+                let (_, w, h) = self.text(&label, &caption, inner_w, Some(1.0))?;
+                buttons.push(Button {
+                    rect: D2D_RECT_F {
+                        left,
+                        top: y,
+                        right: left + w,
+                        bottom: y + h,
+                    },
+                    label,
+                    press: Press::More(link),
+                    look: Look::Link,
+                });
                 y += h;
             }
             Ok(y)
@@ -790,7 +787,7 @@ impl CardPainter {
                     Ink::Text,
                 ));
                 y = tile_rect.bottom + theme::SPACE_3 * s;
-                y = list_rows(rows, *more, Some(More::Reminders), y, &mut texts, buttons)?;
+                y = list_rows(rows, *more, More::Reminders, y, &mut texts, buttons)?;
                 y += theme::SPACE_3 * s;
                 button_row(
                     y,
@@ -800,11 +797,7 @@ impl CardPainter {
                 y += BUTTON_HEIGHT_DIP * s;
                 (Icon::History, Tint::Accent)
             }
-            Card::NoticeList {
-                rows,
-                more,
-                relay_log,
-            } => {
+            Card::NoticeList { rows, more } => {
                 let count = rows.len() + more;
                 let (t, _, h) = self.text(
                     &format!("有 {count} 件事要跟你說喔～"),
@@ -821,8 +814,7 @@ impl CardPainter {
                     Ink::Text,
                 ));
                 y = tile_rect.bottom + theme::SPACE_3 * s;
-                let link = relay_log.then_some(More::RelayLog);
-                y = list_rows(rows, *more, link, y, &mut texts, buttons)?;
+                y = list_rows(rows, *more, More::Expand, y, &mut texts, buttons)?;
                 (Icon::MessageDots, Tint::Accent)
             }
             Card::Speech { .. } => unreachable!("laid out by layout_speech"),

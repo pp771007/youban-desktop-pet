@@ -263,11 +263,26 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                     ("磁碟剩不到 10%".into(), "備份腳本 · 14:06".into()),
                 ],
                 more: 3,
-                relay_log: true,
             },
             None,
         ),
-        // 不同功能的提示框同時跳：併成一個清單（「還有 N 則」不能點，因為不全是傳話）。
+        // 上一個點了「還有 3 則」：原地攤開，列出全部。
+        (
+            Card::NoticeList {
+                rows: vec![
+                    ("建置完成".into(), "Claude・柚伴 · 14:02".into()),
+                    ("測試全部通過了".into(), "Claude・柚伴 · 14:05".into()),
+                    ("部署到測試站了，可以去點點看".into(), "Codex・網站 · 14:03".into()),
+                    ("磁碟剩不到 10%".into(), "備份腳本 · 14:06".into()),
+                    ("坐好久囉，起來動一動嘛".into(), "14:06".into()),
+                    ("今天多雲耶～".into(), "北區 · 20～27 度 · 降雨 0%".into()),
+                    ("看看遠方，讓眼睛休息".into(), "14:07".into()),
+                ],
+                more: 0,
+            },
+            None,
+        ),
+        // 不同功能的提示框同時跳：併成一個清單。
         (
             Card::NoticeList {
                 rows: vec![
@@ -276,7 +291,6 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                     ("看看遠方，讓眼睛休息".into(), "14:30".into()),
                 ],
                 more: 0,
-                relay_log: false,
             },
             None,
         ),

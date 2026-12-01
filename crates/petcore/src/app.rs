@@ -1549,7 +1549,7 @@ impl App {
                     self.finish_card(seq, CardAction::Done);
                 }
             }
-            Press::More(More::RelayLog) => self.open_settings(Some(SETTINGS_PAGE_RELAY)),
+            Press::More(More::Expand) => self.cards.top_expanded = true,
             Press::More(More::Reminders) => self.open_settings(Some(SETTINGS_PAGE_REMINDERS)),
             Press::Open { top } => {
                 let page = if top {

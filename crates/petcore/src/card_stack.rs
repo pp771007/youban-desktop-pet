@@ -58,6 +58,8 @@ pub struct CardStack {
     /// 目前顯示在上面那區的，與它已經倒數了多久。
     top: Option<u64>,
     top_elapsed: f64,
+    /// 上面那區的提示清單點了「還有 N 則」：列出全部，直到這一區收掉。
+    pub top_expanded: bool,
     /// 下面那區攤開成清單。
     pub expanded: bool,
 }
@@ -134,6 +136,7 @@ impl CardStack {
                 .find(|q| linger_secs(&q.card).is_some())
                 .map(|q| q.seq);
             self.top_elapsed = 0.0;
+            self.top_expanded = false;
         }
         if self.picked.is_some_and(|seq| self.find(seq).is_none()) {
             self.picked = None;
@@ -210,13 +213,14 @@ impl CardStack {
                         _ => None,
                     })
                     .collect();
-                let more = rows.len().saturating_sub(LIST_MAX_ROWS);
-                rows.truncate(LIST_MAX_ROWS);
-                Some(Card::NoticeList {
-                    rows,
-                    more,
-                    relay_log: many.iter().all(|q| q.owner == relay_module::ID),
-                })
+                let shown = if self.top_expanded {
+                    rows.len()
+                } else {
+                    LIST_MAX_ROWS
+                };
+                let more = rows.len().saturating_sub(shown);
+                rows.truncate(shown);
+                Some(Card::NoticeList { rows, more })
             }
         }
     }
@@ -372,21 +376,44 @@ mod tests {
         s.push("weather", "tomorrow".into(), notice("明天是大晴天耶～"));
         s.push(reminder_module::ID, "drink".into(), notice("喝水"));
         s.refresh(false);
-        let Some(Card::NoticeList {
-            rows, relay_log, ..
-        }) = s.top_card()
-        else {
+        let Some(Card::NoticeList { rows, .. }) = s.top_card() else {
             panic!("expected a notice list, got {:?}", s.top_card());
         };
         let titles: Vec<&str> = rows.iter().map(|(t, _)| t.as_str()).collect();
         assert_eq!(titles, ["今天多雲耶～", "明天是大晴天耶～", "喝水"]);
-        assert!(
-            !relay_log,
-            "not all relayed: the overflow line opens nothing"
-        );
         assert!(s.tick(NOTICE_SECS - 1.0, false).is_empty());
         assert_eq!(s.tick(1.0, false).len(), 3);
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn expanding_the_list_shows_every_notice_until_it_goes_away() {
+        let mut s = CardStack::default();
+        for i in 0..LIST_MAX_ROWS + 2 {
+            s.push("weather", format!("w{i}"), notice(&format!("第 {i} 則")));
+        }
+        s.push(relay_module::ID, "r".into(), notice("傳話"));
+        s.refresh(false);
+        let rows_more = |s: &CardStack| match s.top_card() {
+            Some(Card::NoticeList { rows, more }) => (rows.len(), more),
+            other => panic!("expected a notice list, got {other:?}"),
+        };
+        assert_eq!(
+            rows_more(&s),
+            (LIST_MAX_ROWS, 3),
+            "mixed features: collapsed with an overflow line"
+        );
+        s.top_expanded = true;
+        assert_eq!(
+            rows_more(&s),
+            (LIST_MAX_ROWS + 3, 0),
+            "expanded: every notice listed"
+        );
+        s.take_top();
+        s.push("weather", "a".into(), notice("新的"));
+        s.push("weather", "b".into(), notice("又一則"));
+        s.refresh(false);
+        assert!(!s.top_expanded, "the next list starts collapsed");
     }
 
     #[test]
