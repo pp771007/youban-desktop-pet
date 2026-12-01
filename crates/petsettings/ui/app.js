@@ -307,6 +307,8 @@ function featureOff(page, key) {
 
 const REMINDER_TABS = [['reminders', '提醒'], ['anniversaries', '紀念日'], ['days', '假日']];
 const DEFAULT_REMINDER_TAB = 'reminders';
+/** 右鍵選單「新增提醒…」叫來的頁名（`petcore` 的 `SETTINGS_PAGE_ADD_REMINDER`）：提醒頁，並打開新增的編輯框。 */
+const ADD_REMINDER_PAGE = 'add-reminder';
 /** 記住上次停在哪個分頁（只是方便，讀不到就回第一個）。 */
 const REMINDER_TAB_KEY = 'reminderTab';
 
@@ -723,6 +725,8 @@ function closeEditor() {
   drawer.classList.remove('open');
   drawer.setAttribute('aria-hidden', 'true');
   document.getElementById('drawer-backdrop').hidden = true;
+  // 還沒跑的預覽一起取消：不然緊接著打開的別的框（紀念日、桌寵）也叫 `editor`，會被當成提醒去預覽。
+  clearTimeout(updatePreview.timer);
   editor = null;
 }
 
@@ -1672,6 +1676,15 @@ const RELOADERS = {
   update: async () => { state.update = await invoke('update_status'); },
 };
 
+/** 桌寵那邊叫來的頁（`--page`，或已經開著時 `open-page` 事件）。叫到提醒頁的固定停在「提醒」分頁。 */
+async function openPage(page) {
+  const addReminder = page === ADD_REMINDER_PAGE;
+  if (addReminder || page === 'reminders') state.reminderTab = DEFAULT_REMINDER_TAB;
+  await go(addReminder ? 'reminders' : page || DEFAULT_PAGE);
+  // 正在編輯別的提醒就不蓋掉。
+  if (addReminder && !editor) openEditor(null);
+}
+
 async function onDataChanged(kind) {
   const snapshot = () => JSON.stringify([state.config, state.file, state.pets, state.windows, state.relayLog, state.update]);
   const before = snapshot();
@@ -1686,8 +1699,8 @@ async function main() {
   const [config, constants, pets, initialPage, towns] = await Promise.all([invoke('load_config'), invoke('constants'), invoke('list_pets'), invoke('initial_page'), invoke('weather_towns')]);
   state.config = config;
   state.towns = towns;
-  // 從右鍵選單「新增提醒…」打開的固定停在「提醒」分頁，其他時候回到上次那個（在第一次畫畫面之前定好）。
-  state.reminderTab = initialPage === 'reminders' ? DEFAULT_REMINDER_TAB : loadReminderTab();
+  // 叫到提醒頁的，第一次畫畫面之前就定好分頁（不然先閃一下上次那個）；`openPage` 會再定一次。
+  state.reminderTab = initialPage === 'reminders' || initialPage === ADD_REMINDER_PAGE ? DEFAULT_REMINDER_TAB : loadReminderTab();
   state.sizes = constants.sizes;
   state.defaultPet = constants.defaultPet;
   state.lunarMonths = constants.lunarMonths;
@@ -1707,8 +1720,9 @@ async function main() {
   const missing = constants.watched.filter((k) => !RELOADERS[k]);
   if (missing.length) throw new Error(`RELOADERS missing ${missing.join(', ')}`);
   await window.__TAURI__.event.listen('data-changed', (e) => onDataChanged(e.payload));
+  await window.__TAURI__.event.listen('open-page', (e) => openPage(e.payload));
   await pollCore();
-  await go(initialPage || DEFAULT_PAGE);
+  await openPage(initialPage);
   setInterval(pollCore, CORE_POLL_MS);
   setInterval(tickPlayers, PLAYER_TICK_MS);
 }

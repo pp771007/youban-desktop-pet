@@ -13,6 +13,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const DATA_CHANGED: &str = "data-changed";
+/// 已經開著時又被叫去某一頁（`paths::settings_page_request_file`），畫面收到就切過去。
+const OPEN_PAGE: &str = "open-page";
 /// 看一次幾個檔的修改時間很便宜；半秒內跟上，畫完範圍回到設定視窗時已經是新的。
 const INTERVAL: Duration = Duration::from_millis(500);
 
@@ -99,12 +101,25 @@ impl DataWatch {
 }
 
 pub fn spawn(app: AppHandle) {
+    // 上次沒讀到就結束了的（開著的那個剛好當掉）：這次是自己打開的，不照它切。
+    let _ = std::fs::remove_file(paths::settings_page_request_file());
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(INTERVAL);
             for kind in app.state::<DataWatch>().changed() {
                 let _ = app.emit(DATA_CHANGED, kind);
             }
+            if let Some(page) = take_page_request() {
+                let _ = app.emit(OPEN_PAGE, page);
+            }
         }
     });
+}
+
+/// 讀出又被叫去哪一頁，讀完就刪（同一個要求只切一次）。
+fn take_page_request() -> Option<String> {
+    let path = paths::settings_page_request_file();
+    let page = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    Some(page.trim().to_owned()).filter(|p| !p.is_empty())
 }

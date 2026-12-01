@@ -745,13 +745,18 @@ fn open_cwa_site() -> CmdResult<()> {
         .map_err(err)
 }
 
-/// 已經開著就把那個視窗叫到前面，不開第二個。
-fn focus_existing() -> bool {
+/// 已經開著就把那個視窗叫到前面，不開第二個；有指定哪一頁就留給開著的那個切過去（`watch` 會讀到）。
+fn focus_existing(page: Option<&str>) -> bool {
     unsafe {
         let _guard = CreateMutexW(None, true, w!("Local\\YoubanDesktopPet.Settings"));
         if GetLastError() != ERROR_ALREADY_EXISTS {
             std::mem::forget(_guard);
             return false;
+        }
+        if let Some(p) = page
+            && let Err(e) = std::fs::write(paths::settings_page_request_file(), p)
+        {
+            eprintln!("settings page request not written: {e}");
         }
         if let Ok(hwnd) = FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::SETTINGS_WINDOW_TITLE)) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -762,18 +767,18 @@ fn focus_existing() -> bool {
 }
 
 fn main() {
-    if focus_existing() {
-        return;
-    }
-    for problem in paths::migrate_legacy_dirs() {
-        eprintln!("legacy data folder not moved: {problem}");
-    }
     let args: Vec<String> = std::env::args().collect();
     let page = args
         .iter()
         .position(|a| a == PAGE_FLAG)
         .and_then(|i| args.get(i + 1))
         .cloned();
+    if focus_existing(page.as_deref()) {
+        return;
+    }
+    for problem in paths::migrate_legacy_dirs() {
+        eprintln!("legacy data folder not moved: {problem}");
+    }
     tauri::Builder::default()
         .manage(Init { page })
         .manage(DataWatch::new())

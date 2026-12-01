@@ -209,6 +209,8 @@ const MENU_PLAY: u32 = 20;
 const MENU_DECIDE: u32 = 21;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
+/// 提醒頁，並打開新增提醒的編輯框（`ui/app.js` 的 `ADD_REMINDER_PAGE`）。
+const SETTINGS_PAGE_ADD_REMINDER: &str = "add-reminder";
 const SETTINGS_PAGE_PETS: &str = "pets";
 const SETTINGS_PAGE_RELAY: &str = "relay";
 
@@ -1986,7 +1988,7 @@ impl App {
         log!("menu pick {id}");
         match id {
             MENU_EXIT => self.exit(),
-            MENU_ADD_REMINDER => self.open_settings(Some(SETTINGS_PAGE_REMINDERS)),
+            MENU_ADD_REMINDER => self.open_settings(Some(SETTINGS_PAGE_ADD_REMINDER)),
             MENU_RELAY_LOG => self.open_settings(Some(SETTINGS_PAGE_RELAY)),
             MENU_SETTINGS => self.open_settings(None),
             MENU_PET_SETTINGS => self.open_settings(Some(SETTINGS_PAGE_PETS)),

@@ -165,6 +165,8 @@ function mockBackend(tokens) {
     clear_cwa_key: () => { db.cwaKey = null; },
     open_cwa_site: () => { db.calls.push({ cmd: 'open_cwa_site' }); },
   };
+  // 後端主動發的事件（例：`src/watch.rs` 的 open-page）。
+  db.emit = (name, payload) => (listeners[name] || []).forEach((cb) => cb({ payload }));
   window.__mock = db;
   window.__TAURI__ = {
     core: {
@@ -323,6 +325,13 @@ for (const scheme of ['light', 'dark']) {
     check(afterRight.join() === 'tab-days,tab-days', `arrow keys move between tabs and keep focus on the tab (${afterRight})`);
     await page.keyboard.press('ArrowLeft');
     check(await selectedTab() === 'tab-anniversaries' && await page.getByRole('button', { name: '新增紀念日' }).count() === 1 && await page.getByRole('button', { name: '新增提醒' }).count() === 0, 'anniversaries tab puts 新增紀念日 at the top');
+
+    // 已經開著時，又從右鍵選單「新增提醒…」叫過來：切回「提醒」分頁、打開新增的框
+    await page.evaluate(() => window.__mock.emit('open-page', 'add-reminder'));
+    await page.waitForFunction(() => document.activeElement?.id === 'title');
+    check(await selectedTab() === 'tab-reminders' && await page.getByRole('heading', { name: '新增提醒' }).isVisible(), 'add-reminder from the pet menu opens the new reminder editor on the 提醒 tab');
+    await page.keyboard.press('Escape');
+    await page.locator('#tab-anniversaries').click();
 
     // 紀念日：列表看得到農曆日期、滿幾年、什麼時候提醒、還有幾天
     const momRow = page.locator('.list-row', { hasText: '媽媽生日' });

@@ -106,6 +106,11 @@ pub fn weather_state_file() -> PathBuf {
     local_dir().join("weather-state.json")
 }
 
+/// 設定程式已經開著時，又被叫去某一頁（`--page`）：後開的那個寫下頁名就結束，開著的那個讀到就切過去、刪掉。
+pub fn settings_page_request_file() -> PathBuf {
+    local_dir().join("settings-page-request")
+}
+
 /// `dumpStatus` 指令寫出的目前狀態。
 pub fn status_file() -> PathBuf {
     local_dir().join("status.json")
