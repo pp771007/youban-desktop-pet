@@ -1890,9 +1890,9 @@ impl App {
                 picture: None,
                 checked: false,
                 children: vec![
+                    Item::entry(MENU_DECIDE, "幫我決定…", Icon::Dice),
                     Item::entry(MENU_FEED, "餵點心", Icon::Cookie),
                     Item::entry(MENU_BALL, "丟球", Icon::Ball),
-                    Item::entry(MENU_DECIDE, "幫我決定…", Icon::Dice),
                 ],
             }));
         }

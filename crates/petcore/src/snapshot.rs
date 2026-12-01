@@ -438,6 +438,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         children: children.clone(),
     };
     let play = vec![
+        Item::entry(33, "幫我決定…", Icon::Dice),
         Item::entry(31, "餵點心", Icon::Cookie),
         Item::entry(32, "丟球", Icon::Ball),
     ];
