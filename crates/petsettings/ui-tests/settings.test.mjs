@@ -205,22 +205,25 @@ for (const scheme of ['light', 'dark']) {
     await page.getByRole('checkbox', { name: '提醒音' }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.reminderSound) === false, 'reminder sound switch writes config');
     await page.getByRole('button', { name: '30 分' }).click();
-    await page.locator('.section', { hasText: '休息提醒' }).getByRole('button', { name: '要按完成' }).click();
-    check(await page.evaluate(() => { const c = window.__mock.config; return c.restEveryMinutes === 30 && c.restStyle === 'confirm'; }), 'rest reminder interval and card style write config');
-    await page.getByRole('checkbox', { name: '休息提醒' }).click({ force: true });
-    check(await page.evaluate(() => window.__mock.config.restReminder) === false && !(await page.getByText('連續用多久').isVisible()), 'turning the rest reminder off hides its options');
-    await page.getByRole('checkbox', { name: '全螢幕時照樣跳出來' }).click({ force: true });
-    check(await page.evaluate(() => window.__mock.config.remindInFullscreen) === true, 'remind-in-fullscreen switch writes config');
+    check(await page.evaluate(() => window.__mock.config.restEveryMinutes) === 30, 'rest reminder interval writes config');
     await page.locator('#reminder-style .setting', { hasText: '提示框' }).getByRole('button', { name: '看看樣子' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'testReminder' && c.style === 'notice')), 'notice preview shows a notice on the pet');
-    // 「稍後」的時間：收在更多設定裡；1 小時換成 10 分鐘 → 由小排到大存起來，別格選走的不能再選
+    // 第一眼只有提醒音、看看樣子、休息提醒的開關與間隔；全螢幕、「稍後」、休息提醒怎麼跳收在更多設定裡
+    check(!(await page.getByText('全螢幕時照樣跳出來').isVisible()) && !(await page.getByText('休息提醒的跳出方式').isVisible()), 'rarely changed reminder options start tucked away');
     await page.locator('.more > summary', { hasText: '「稍後」的時間' }).click();
     await page.waitForFunction(() => state.moreOpen.reminders);
+    await page.locator('.setting', { hasText: '休息提醒的跳出方式' }).getByRole('button', { name: '要按完成' }).click();
+    check(await page.evaluate(() => window.__mock.config.restStyle) === 'confirm', 'rest reminder card style writes config');
+    await page.getByRole('checkbox', { name: '全螢幕時照樣跳出來' }).click({ force: true });
+    check(await page.evaluate(() => window.__mock.config.remindInFullscreen) === true, 'remind-in-fullscreen switch writes config');
+    // 「稍後」的時間：1 小時換成 10 分鐘 → 由小排到大存起來，別格選走的不能再選
     await page.getByRole('combobox', { name: '「稍後」第 3 個時間' }).selectOption({ label: '10 分鐘' });
     const snooze = await page.evaluate(() => window.__mock.config.snoozeMinutes.join());
     const takenDisabled = await page.getByRole('combobox', { name: '「稍後」第 1 個時間' }).locator('option', { hasText: '15 分鐘' }).isDisabled();
     check(snooze === '5,10,15' && takenDisabled, `snooze times save sorted and can't repeat (${snooze})`);
     if (shotDir) await page.locator('.more', { hasText: '「稍後」的時間' }).screenshot({ path: path.join(shotDir, 'settings-snooze-light.png') });
+    await page.getByRole('checkbox', { name: '休息提醒' }).click({ force: true });
+    check(await page.evaluate(() => window.__mock.config.restReminder) === false && !(await page.getByText('連續用多久').isVisible()) && !(await page.getByText('休息提醒的跳出方式').isVisible()), 'turning the rest reminder off hides its options');
 
     // 新增：沒填內容不能存；工作日沒有「遇到假日」；存檔寫出正確的 JSON
     await page.getByRole('button', { name: '新增提醒' }).first().click();
@@ -454,8 +457,12 @@ for (const scheme of ['light', 'dark']) {
     await page.getByRole('button', { name: '大' }).click();
     check(await page.evaluate(() => window.__mock.config.sizeDip) === 176, 'size choice writes config');
     await page.getByRole('button', { name: '安靜' }).click();
-    await page.getByRole('button', { name: '避開這些地方' }).click();
     await page.getByRole('button', { name: '常講' }).click();
+    // 活動範圍、睡覺、站到視窗上、全螢幕收在更多設定裡
+    check(!(await page.getByText('活動範圍', { exact: true }).isVisible()), 'roaming and the other rarely changed behavior start tucked away');
+    await page.locator('.more > summary', { hasText: '活動範圍' }).click();
+    await page.waitForFunction(() => state.moreOpen.pets);
+    await page.getByRole('button', { name: '避開這些地方' }).click();
     await page.getByRole('checkbox', { name: '站到視窗上' }).click({ force: true });
     await page.getByRole('button', { name: '10 分' }).click();
     const cfg = await page.evaluate(() => window.__mock.config);
@@ -528,6 +535,7 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.nav-item[data-page="windows"]').click();
     await page.getByRole('button', { name: '記住目前位置' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'saveLayout')), 'save layout sends command');
+    await page.locator('.more > summary', { hasText: '記住新視窗時說一聲' }).click();
     await page.getByRole('checkbox', { name: '記住新視窗時說一聲' }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.announceNewWindows) === false, 'new-window announcement switch writes config');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-windows-light.png') });
@@ -541,6 +549,8 @@ for (const scheme of ['light', 'dark']) {
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'focusStop')), 'stop focus sends command');
     await page.getByRole('button', { name: '開始專注' }).waitFor();
     await page.getByRole('button', { name: '45 分' }).click();
+    check(!(await page.getByText('倒數', { exact: true }).isVisible()), 'focus pop-up style and countdown start tucked away');
+    await page.locator('.more > summary', { hasText: '倒數' }).click();
     await page.getByRole('button', { name: '滑鼠移過去才顯示' }).click();
     check(await page.evaluate(() => { const c = window.__mock.config; return c.focusMinutes === 45 && c.focusCountdown === 'hover'; }), 'focus length and countdown mode write config');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-focus-light.png') });

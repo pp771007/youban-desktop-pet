@@ -381,7 +381,6 @@ function renderReminderList(page) {
     h('h2', {}, '提醒方式'),
     h('div', { class: 'card' },
       settingRow('提醒音', configSwitch('reminderSound', '提醒音')),
-      settingRow('全螢幕時照樣跳出來', configSwitch('remindInFullscreen', '全螢幕時照樣跳出來')),
       settingRow('確認框', previewButton('confirm', '這是確認框的樣子')),
       settingRow('提示框', previewButton('notice', '這是提示框的樣子')))));
   const setRest = async (key, value) => { state.config[key] = value; await saveConfig(); render(); };
@@ -389,9 +388,12 @@ function renderReminderList(page) {
     h('h2', {}, '休息提醒'),
     h('div', { class: 'card' },
       settingRow('連續用電腦太久提醒起來動一動', configSwitch('restReminder', '休息提醒')),
-      state.config.restReminder ? settingRow('連續用多久', segmented(REST_CHOICES, state.config.restEveryMinutes, (v) => setRest('restEveryMinutes', v))) : null,
-      state.config.restReminder ? settingRow('跳出方式', segmented(STYLE_CHOICES, state.config.restStyle, (v) => setRest('restStyle', v))) : null)));
-  page.append(moreSettings('reminders', '「稍後」的時間', [settingRow('按「稍後」可以選', snoozePicker())]));
+      state.config.restReminder ? settingRow('連續用多久', segmented(REST_CHOICES, state.config.restEveryMinutes, (v) => setRest('restEveryMinutes', v))) : null)));
+  page.append(moreSettings('reminders', '全螢幕、「稍後」的時間、休息提醒怎麼跳', [
+    settingRow('全螢幕時照樣跳出來', configSwitch('remindInFullscreen', '全螢幕時照樣跳出來')),
+    settingRow('按「稍後」可以選', snoozePicker()),
+    state.config.restReminder ? settingRow('休息提醒的跳出方式', segmented(STYLE_CHOICES, state.config.restStyle, (v) => setRest('restStyle', v))) : null,
+  ]));
 }
 
 /** 「稍後」的三個時間：各一個下拉，別格選走的不能再選；存的時候由小排到大（確認框上也是這個順序）。 */
@@ -456,6 +458,7 @@ function renderAnniversaries(page) {
   page.append(h('div', { class: 'tab-foot' },
     icon('bell'), '提醒音與全螢幕時要不要跳出來，跟一般提醒共用',
     h('button', { class: 'btn btn-ghost btn-small', onclick: () => {
+      state.moreOpen.reminders = true; // 全螢幕那一項收在更多設定裡
       setReminderTab('reminders');
       document.getElementById('reminder-style')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } }, '去設定', icon('chevron-right'))));
@@ -1308,12 +1311,14 @@ function renderBehavior() {
       settingRow('名字', petNameInput()),
       settingRow('怎麼叫你', userNameInput()),
       settingRow('活潑程度', segmented(ACTIVITY_CHOICES, state.config.activity, (v) => set('activity', v))),
+      settingRow('講話', segmented(TALK_CHOICES, state.config.talk, (v) => set('talk', v)))),
+    moreSettings('pets', '活動範圍、睡覺、站到視窗上、全螢幕', [
       settingRow('活動範圍', segmented(ROAM_CHOICES, state.config.roam, (v) => set('roam', v))),
       ...areaRows(),
-      settingRow('講話', segmented(TALK_CHOICES, state.config.talk, (v) => set('talk', v))),
       settingRow('沒碰電腦多久就睡覺', segmented(SLEEP_CHOICES, state.config.sleepAfterSecs, (v) => set('sleepAfterSecs', v))),
       settingRow('站到視窗上', configSwitch('standOnWindows', '站到視窗上')),
-      settingRow('全螢幕時躲起來', configSwitch('hideInFullscreen', '全螢幕時躲起來'))));
+      settingRow('全螢幕時躲起來', configSwitch('hideInFullscreen', '全螢幕時躲起來')),
+    ]));
 }
 
 // ---------- 頁面：視窗歸位 ----------
@@ -1344,8 +1349,9 @@ function renderWindows(page) {
         h('div', { class: 'row-meta' }, w.exe)),
       h('span', { class: 'tag' }, `${w.left}, ${w.top}　${w.width} × ${w.height}`)))));
   }
-  page.append(h('div', { class: 'section' }, h('div', { class: 'card' },
-    settingRow('記住新視窗時說一聲', configSwitch('announceNewWindows', '記住新視窗時說一聲')))));
+  page.append(moreSettings('windows', '記住新視窗時說一聲', [
+    settingRow('記住新視窗時說一聲', configSwitch('announceNewWindows', '記住新視窗時說一聲')),
+  ]));
 }
 
 /** 直接打數字改一個視窗記下的位置，套用時馬上把視窗搬過去。 */
@@ -1388,9 +1394,11 @@ function renderFocus(page) {
     settingRow('專注', segmented(FOCUS_CHOICES, c.focusMinutes, (v) => set('focusMinutes', v))),
     settingRow('短休息', segmented(SHORT_BREAK_CHOICES, c.shortBreakMinutes, (v) => set('shortBreakMinutes', v))),
     settingRow(`長休息（每 ${c.focusRoundsBeforeLong} 輪一次）`, segmented(LONG_BREAK_CHOICES, c.longBreakMinutes, (v) => set('longBreakMinutes', v))),
-    settingRow('休息完自動開始下一輪', configSwitch('focusAutoContinue', '休息完自動開始下一輪')),
+    settingRow('休息完自動開始下一輪', configSwitch('focusAutoContinue', '休息完自動開始下一輪'))));
+  page.append(moreSettings('focus', '跳出方式、倒數', [
     settingRow('跳出方式', segmented(STYLE_CHOICES, c.focusStyle, (v) => set('focusStyle', v))),
-    settingRow('倒數', segmented(COUNTDOWN_CHOICES, c.focusCountdown, (v) => set('focusCountdown', v)))));
+    settingRow('倒數', segmented(COUNTDOWN_CHOICES, c.focusCountdown, (v) => set('focusCountdown', v))),
+  ]));
 }
 
 /** 沒在專注是「開始專注」，專注／休息中跟右鍵選單一樣是「停止專注（還剩幾分）」。 */
