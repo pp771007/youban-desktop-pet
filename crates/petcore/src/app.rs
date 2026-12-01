@@ -1906,9 +1906,13 @@ impl App {
             for row in group.rows {
                 match row {
                     MenuRow::One((id, label, icon)) => features.push(Item::entry(id, label, icon)),
-                    MenuRow::Pair((a, la, ia), (b, lb, ib)) => {
-                        features.push(Item::entry(a, la, ia));
-                        features.push(Item::beside(b, lb, ib));
+                    MenuRow::Choices {
+                        label,
+                        icon,
+                        choices,
+                    } => {
+                        features.push(Entry::Label { text: label, icon });
+                        features.extend(choices.into_iter().map(|(id, l)| Item::beside(id, l)));
                     }
                 }
             }

@@ -497,18 +497,14 @@ impl Module for WeatherModule {
         if Self::town(config).is_none() {
             return Vec::new();
         }
-        vec![MenuRow::Pair(
-            (
-                MENU_TODAY,
-                "今天天氣".to_owned(),
-                self.summary_icon(config, now, Day::Today),
-            ),
-            (
-                MENU_TOMORROW,
-                "明天天氣".to_owned(),
-                self.summary_icon(config, now, Day::Tomorrow),
-            ),
-        )]
+        vec![MenuRow::Choices {
+            label: "天氣".to_owned(),
+            icon: self.summary_icon(config, now, Day::Today),
+            choices: vec![
+                (MENU_TODAY, "今天".to_owned()),
+                (MENU_TOMORROW, "明天".to_owned()),
+            ],
+        }]
     }
 
     /// 要按完成的天氣框重開後：同一天的照樣再跳，過了那天就不跳（「今天」的框隔天看是錯的）。

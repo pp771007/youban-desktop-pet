@@ -1,5 +1,5 @@
 //! 右鍵選單（桌寵身上、托盤圖示共用）：自己畫的分層視窗，跟提醒卡同一套長相 ——
-//! Windows 內建的選單跟桌寵的畫風搭不起來。成對的兩個項目（今天／明天天氣）左右並排在同一行；
+//! Windows 內建的選單跟桌寵的畫風搭不起來。一個功能的幾個同類動作放成一行：名稱加一排小按鈕（天氣｜今天｜明天）；
 //! 放哪些項目由呼叫端決定（沒開的功能整組不放）。
 //!
 //! 有下一層的項目，滑鼠移上去就在旁邊展開第二個視窗（只支援兩層）。第二層不搶焦點：
@@ -35,6 +35,11 @@ const ROW_DIP: f32 = 34.0;
 const HEADER_DIP: f32 = 26.0;
 const SEPARATOR_DIP: f32 = 9.0;
 const ICON_DIP: f32 = 18.0;
+/// 右上角叉叉能點的方塊、與裡面的圖示。
+const CLOSE_DIP: f32 = 22.0;
+const CLOSE_ICON_DIP: f32 = 14.0;
+/// 名稱右邊那排小按鈕的高度。
+const CHIP_DIP: f32 = 24.0;
 /// 桌寵小圖的大小（放在圖示的位置，比圖示大一點才看得出是誰）。
 const PICTURE_DIP: f32 = 26.0;
 /// 文字跟右邊箭頭（或勾）之間至少留多少。
@@ -48,6 +53,11 @@ pub enum Entry {
     /// 分組的小標題（點不了）。
     Header(String),
     Item(Item),
+    /// 一行左邊點不了的名稱（有圖示），右邊接著後面那幾個 `beside` 的小按鈕。
+    Label {
+        text: String,
+        icon: Icon,
+    },
     Separator,
 }
 
@@ -62,7 +72,7 @@ pub struct Item {
     pub checked: bool,
     /// 第二層；有的話右邊畫箭頭，滑鼠移上去就展開。
     pub children: Vec<Entry>,
-    /// 跟上一個項目並排在同一行，佔右半邊（兩個都不能有下一層）。
+    /// 前面那個 `Label` 那一行右邊的小按鈕（只有字、沒有下一層）。
     pub beside: bool,
 }
 
@@ -80,13 +90,17 @@ impl Item {
         })
     }
 
-    /// 跟上一個項目並排的右半邊。
-    pub fn beside(id: u32, label: impl Into<String>, icon: Icon) -> Entry {
-        let mut entry = Self::entry(id, label, icon);
-        if let Entry::Item(item) = &mut entry {
-            item.beside = true;
-        }
-        entry
+    /// 前面那個 `Label` 那一行右邊的小按鈕。
+    pub fn beside(id: u32, label: impl Into<String>) -> Entry {
+        Entry::Item(Self {
+            id,
+            label: label.into(),
+            icon: None,
+            picture: None,
+            checked: false,
+            children: Vec::new(),
+            beside: true,
+        })
     }
 }
 
@@ -130,6 +144,10 @@ pub struct MenuPainter {
     /// 圖示（或桌寵小圖）那一欄的寬度。
     lead: f32,
     scale: f32,
+    /// 右上角的叉叉（第一列是小標題時放在那一列右邊，不多佔高度）。
+    close: Option<D2D_RECT_F>,
+    close_hover: bool,
+    close_pressed: bool,
 }
 
 impl MenuPainter {
@@ -148,6 +166,9 @@ impl MenuPainter {
             card: D2D_RECT_F::default(),
             lead: 0.0,
             scale: 0.0,
+            close: None,
+            close_hover: false,
+            close_pressed: false,
         })
     }
 
@@ -219,11 +240,13 @@ impl MenuPainter {
         self.lead = if has_picture { PICTURE_DIP } else { ICON_DIP } * s;
         let text_left = side + self.lead + side;
         let mut texts = Vec::new();
-        // 每一項至少要多寬（文字加兩邊）；並排的一行兩格一樣寬，要兩倍。
+        // 每一項至少要多寬（文字加兩邊）；小按鈕另外算（同一個選單的小按鈕都一樣寬，上下才對齊）。
         let mut needs = Vec::new();
+        let mut chip_text = 0.0f32;
         for e in &entries {
             let text = match e {
                 Entry::Header(label) => Some((label.as_str(), &caption, side + side)),
+                Entry::Label { text, .. } => Some((text.as_str(), &body, text_left)),
                 Entry::Item(item) => {
                     let trailing = if trailing_icon(item).is_some() {
                         TRAILING_GAP_DIP * s + icon + side
@@ -248,8 +271,14 @@ impl MenuPainter {
                     };
                     let mut m = DWRITE_TEXT_METRICS::default();
                     unsafe { layout.GetMetrics(&mut m)? };
-                    needs.push((m.widthIncludingTrailingWhitespace + extra).ceil());
-                    Some((layout, m.height))
+                    let tw = m.widthIncludingTrailingWhitespace;
+                    if is_beside(e) {
+                        chip_text = chip_text.max(tw);
+                        needs.push(0.0);
+                    } else {
+                        needs.push((tw + extra).ceil());
+                    }
+                    Some((layout, m.width, m.height))
                 }
                 None => {
                     needs.push(0.0);
@@ -257,45 +286,71 @@ impl MenuPainter {
                 }
             });
         }
-        let mut width = MIN_WIDTH_DIP * s;
-        for (i, (e, need)) in entries.iter().zip(&needs).enumerate() {
-            let paired = is_beside(e) || entries.get(i + 1).is_some_and(is_beside);
-            // 並排的左半格文字後面是分隔線，多留一段空才不會貼上去。
-            width = width.max(if paired { (need + side) * 2.0 } else { *need });
+        let chip_w = (chip_text + 2.0 * theme::SPACE_3 * s).ceil();
+        let chip_gap = theme::SPACE_2 * s;
+        let chips_after = |i: usize| entries[i + 1..].iter().take_while(|e| is_beside(e)).count();
+        // 一排小按鈕連同左邊的空、右邊的邊距要多寬。
+        let chips_w =
+            |n: usize| side + n as f32 * chip_w + n.saturating_sub(1) as f32 * chip_gap + chip_gap;
+        for (i, e) in entries.iter().enumerate() {
+            if matches!(e, Entry::Label { .. }) {
+                needs[i] += chips_w(chips_after(i));
+            }
         }
+        let has_close = matches!(entries.first(), Some(Entry::Header(_)));
+        if has_close {
+            needs[0] += CLOSE_DIP * s;
+        }
+        let width = needs.iter().fold(MIN_WIDTH_DIP * s, |w, n| w.max(*n));
         let margin = (theme::SHADOW_POPUP_BLUR * s).ceil();
         let pad = theme::SPACE_1 * s;
         let left = margin + pad;
         let mut y = margin + pad;
         self.rows.clear();
-        for (e, text) in entries.iter().zip(texts) {
+        // 目前這一行的小按鈕：(這一行的範圍, 第幾個, 共幾個)。
+        let mut chips: Option<(D2D_RECT_F, usize, usize)> = None;
+        for (i, (e, text)) in entries.iter().zip(texts).enumerate() {
+            if is_beside(e) {
+                let Some((line, k, n)) = chips.as_mut() else {
+                    continue;
+                };
+                let chip_h = CHIP_DIP * s;
+                let cy = (line.top + line.bottom) / 2.0;
+                let right = line.right - chip_gap - (*n - 1 - *k) as f32 * (chip_w + chip_gap);
+                let rect = D2D_RECT_F {
+                    left: right - chip_w,
+                    top: (cy - chip_h / 2.0).round(),
+                    right,
+                    bottom: (cy + chip_h / 2.0).round(),
+                };
+                *k += 1;
+                let text = text.map(|(layout, tw, th)| {
+                    let at = Vector2 {
+                        X: rect.left + (chip_w - tw) / 2.0,
+                        Y: rect.top + (rect.bottom - rect.top - th) / 2.0,
+                    };
+                    (layout, at)
+                });
+                self.rows.push(Row { rect, text });
+                continue;
+            }
             let h = match e {
                 Entry::Header(_) => HEADER_DIP,
-                Entry::Item(_) => ROW_DIP,
+                Entry::Item(_) | Entry::Label { .. } => ROW_DIP,
                 Entry::Separator => SEPARATOR_DIP,
             } * s;
-            let mut rect = D2D_RECT_F {
+            let rect = D2D_RECT_F {
                 left,
                 top: y,
                 right: left + width,
                 bottom: y + h,
             };
-            if is_beside(e) {
-                // 跟上一個項目同一行：上一個縮成左半邊，這個佔右半邊。
-                rect.top -= h;
-                rect.bottom -= h;
-                y -= h;
-                let mid = (left + width / 2.0).round();
-                if let Some(prev) = self.rows.last_mut() {
-                    prev.rect.right = mid;
-                }
-                rect.left = mid;
-            }
-            let text = text.map(|(layout, th)| {
+            chips = matches!(e, Entry::Label { .. }).then(|| (rect, 0, chips_after(i)));
+            let text = text.map(|(layout, _, th)| {
                 let x = if matches!(e, Entry::Header(_)) {
                     left + side
                 } else {
-                    rect.left + text_left
+                    left + text_left
                 };
                 // 小標題貼著下面那組，不置中。
                 let ty = if matches!(e, Entry::Header(_)) {
@@ -314,6 +369,18 @@ impl MenuPainter {
             right: left + width + pad,
             bottom: y + pad,
         };
+        let size = CLOSE_DIP * s;
+        self.close = has_close.then(|| {
+            let row = self.rows[0].rect;
+            let cy = (row.top + row.bottom) / 2.0;
+            D2D_RECT_F {
+                left: row.right - size,
+                top: cy - size / 2.0,
+                right: row.right,
+                bottom: cy + size / 2.0,
+            }
+        });
+        (self.close_hover, self.close_pressed) = (false, false);
         self.entries = entries;
         let w = (self.card.right + margin).ceil() as i32;
         let h = (self.card.bottom + margin).ceil() as i32;
@@ -332,6 +399,11 @@ impl MenuPainter {
         })
     }
 
+    fn hit_close(&self, x: f32, y: f32) -> bool {
+        self.close
+            .is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+    }
+
     pub fn paint(
         &mut self,
         palette: &Palette,
@@ -344,9 +416,16 @@ impl MenuPainter {
         // 先把要畫的圖示都準備好（拿圖示要可變借用，畫的時候不行）。
         let mut docs = Vec::new();
         for e in &self.entries {
-            let Entry::Item(item) = e else {
-                docs.push((None, None));
-                continue;
+            let item = match e {
+                Entry::Item(item) => item,
+                Entry::Label { icon: ic, .. } => {
+                    docs.push((self.icons.doc(*ic, palette.accent, icon), None));
+                    continue;
+                }
+                _ => {
+                    docs.push((None, None));
+                    continue;
+                }
             };
             let lead = if item.picture.is_some() {
                 None
@@ -369,6 +448,15 @@ impl MenuPainter {
             });
             docs.push((lead, trail));
         }
+        let close_icon = CLOSE_ICON_DIP * s;
+        let close_doc = self.close.and_then(|_| {
+            let color = if self.close_hover || self.close_pressed {
+                palette.text
+            } else {
+                palette.text_muted
+            };
+            self.icons.doc(Icon::Close, color, close_icon)
+        });
         let rt = &self.canvas.rt;
         let brush = &self.brush;
         let radius = theme::RADIUS_MD * s;
@@ -385,6 +473,31 @@ impl MenuPainter {
             rt.FillRoundedRectangle(&card, brush);
             brush.SetColor(&palette.border.d2d());
             rt.DrawRoundedRectangle(&card, brush, s, None);
+            if let (Some(r), Some(doc)) = (self.close, &close_doc) {
+                if self.close_hover || self.close_pressed {
+                    brush.SetColor(
+                        &if self.close_pressed {
+                            palette.border
+                        } else {
+                            palette.accent_soft
+                        }
+                        .d2d(),
+                    );
+                    let rr = theme::RADIUS_SM * s;
+                    rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: r,
+                            radiusX: rr,
+                            radiusY: rr,
+                        },
+                        brush,
+                    );
+                }
+                let inset = (CLOSE_DIP * s - close_icon) / 2.0;
+                self.icons
+                    .draw(doc, &Matrix3x2::translation(r.left + inset, r.top + inset));
+                rt.SetTransform(&Matrix3x2::identity());
+            }
 
             for (i, ((row, e), (lead, trail))) in
                 self.rows.iter().zip(&self.entries).zip(&docs).enumerate()
@@ -414,6 +527,57 @@ impl MenuPainter {
                             rt.DrawTextLayout(*at, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
                         }
                     }
+                    Entry::Label { .. } => {
+                        if let Some(doc) = lead {
+                            let mid_y = (r.top + r.bottom) / 2.0;
+                            self.icons.draw(
+                                doc,
+                                &Matrix3x2::translation(
+                                    r.left + side + (self.lead - icon) / 2.0,
+                                    mid_y - icon / 2.0,
+                                ),
+                            );
+                            rt.SetTransform(&Matrix3x2::identity());
+                        }
+                        if let Some((layout, at)) = &row.text {
+                            brush.SetColor(&palette.text.d2d());
+                            rt.DrawTextLayout(*at, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                        }
+                    }
+                    Entry::Item(item) if item.beside => {
+                        // 小按鈕：平常只有外框，滑過才填色。
+                        let rr = theme::RADIUS_SM * s;
+                        let chip = D2D1_ROUNDED_RECT {
+                            rect: r,
+                            radiusX: rr,
+                            radiusY: rr,
+                        };
+                        if hover == Some(i) || pressed == Some(i) {
+                            let fill = if pressed == Some(i) {
+                                palette.border
+                            } else {
+                                palette.accent_soft
+                            };
+                            brush.SetColor(&fill.d2d());
+                            rt.FillRoundedRectangle(&chip, brush);
+                        }
+                        let half = s / 2.0;
+                        let edge = D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: r.left + half,
+                                top: r.top + half,
+                                right: r.right - half,
+                                bottom: r.bottom - half,
+                            },
+                            ..chip
+                        };
+                        brush.SetColor(&palette.border.d2d());
+                        rt.DrawRoundedRectangle(&edge, brush, s, None);
+                        if let Some((layout, at)) = &row.text {
+                            brush.SetColor(&palette.text.d2d());
+                            rt.DrawTextLayout(*at, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                        }
+                    }
                     Entry::Item(item) => {
                         if hover == Some(i) || pressed == Some(i) {
                             let fill = if pressed == Some(i) {
@@ -430,26 +594,6 @@ impl MenuPainter {
                                     radiusY: rr,
                                 },
                                 brush,
-                            );
-                        }
-                        // 並排的兩格中間一條短直線，看得出是兩個項目；滑過其中一格時反白已經分得出來，不畫。
-                        let lit = |k: usize| hover == Some(k) || pressed == Some(k);
-                        if item.beside && !lit(i) && !lit(i - 1) {
-                            let x = r.left.floor() + 0.5;
-                            let inset = theme::SPACE_2 * s;
-                            brush.SetColor(&palette.border.d2d());
-                            rt.DrawLine(
-                                Vector2 {
-                                    X: x,
-                                    Y: r.top + inset,
-                                },
-                                Vector2 {
-                                    X: x,
-                                    Y: r.bottom - inset,
-                                },
-                                brush,
-                                s,
-                                None,
                             );
                         }
                         let mid_y = (r.top + r.bottom) / 2.0;
@@ -512,6 +656,19 @@ impl MenuPainter {
         across(&self.entries, from, right)
     }
 
+    /// 截圖工具用：排版並畫一個滑鼠停在右上角叉叉上的選單。
+    pub fn render_close_hover(
+        &mut self,
+        entries: Vec<Entry>,
+        palette: &Palette,
+        s: f32,
+    ) -> Result<(i32, i32)> {
+        let size = self.layout(entries, s)?;
+        self.close_hover = true;
+        self.paint(palette, None, None)?;
+        Ok(size)
+    }
+
     /// 截圖工具用：排版並畫一個選單（不開視窗）。
     pub fn render(
         &mut self,
@@ -526,12 +683,21 @@ impl MenuPainter {
     }
 }
 
-/// 能點的項目裡，從 `from` 往上或往下一行（鍵盤）：並排的一行停在左半格。
+/// 這一格所在那一行的第一格：小按鈕是那排的第一個，一般項目就是自己。
+fn row_start(entries: &[Entry], i: usize) -> usize {
+    let mut j = i;
+    while j > 0 && is_beside(&entries[j]) && is_beside(&entries[j - 1]) {
+        j -= 1;
+    }
+    j
+}
+
+/// 能點的項目裡，從 `from` 往上或往下一行（鍵盤）：有小按鈕的那行停在第一個小按鈕。
 fn step(entries: &[Entry], from: Option<usize>, down: bool) -> Option<usize> {
     let items: Vec<usize> = (0..entries.len())
-        .filter(|&i| matches!(&entries[i], Entry::Item(it) if !it.beside))
+        .filter(|&i| matches!(&entries[i], Entry::Item(_)) && row_start(entries, i) == i)
         .collect();
-    let from = from.map(|h| if is_beside(&entries[h]) { h - 1 } else { h });
+    let from = from.map(|h| row_start(entries, h));
     let pos = from.and_then(|h| items.iter().position(|&i| i == h));
     let next = match (pos, down) {
         (None, true) => 0,
@@ -542,16 +708,17 @@ fn step(entries: &[Entry], from: Option<usize>, down: bool) -> Option<usize> {
     items.get(next).copied()
 }
 
-/// 同一行並排的另一格（左右鍵）：`right` = 從左半格往右。
+/// 同一排小按鈕的左邊或右邊那個（左右鍵）。
 fn across(entries: &[Entry], from: usize, right: bool) -> Option<usize> {
-    if right {
-        entries
-            .get(from + 1)
-            .is_some_and(is_beside)
-            .then_some(from + 1)
-    } else {
-        is_beside(entries.get(from)?).then(|| from - 1)
+    if !is_beside(entries.get(from)?) {
+        return None;
     }
+    let to = if right {
+        from + 1
+    } else {
+        from.checked_sub(1)?
+    };
+    entries.get(to).is_some_and(is_beside).then_some(to)
 }
 
 /// 右邊要畫什麼：有下一層畫箭頭；用小圖的那種打勾畫在右邊（左邊被小圖佔了）。(圖示, 用強調色)
@@ -849,6 +1016,18 @@ impl PopupMenu {
         }
         match input {
             MenuInput::Move(x, y) => {
+                let on_close = self.painter.hit_close(x, y);
+                if on_close != self.painter.close_hover {
+                    self.painter.close_hover = on_close;
+                    if on_close {
+                        // 叉叉跟項目不會同時反白。
+                        self.main.hover = None;
+                        if self.sub.is_some() && self.close_sub_at.is_none() {
+                            self.close_sub_at = Some(now + SUB_CLOSE_DELAY_SECS);
+                        }
+                    }
+                    self.redraw_main()?;
+                }
                 let hit = self.painter.hit(x, y);
                 if let Some(i) = hit {
                     if self.has_children(i) {
@@ -866,18 +1045,26 @@ impl PopupMenu {
             MenuInput::Leave => {
                 // 移到第二層去了：展開的那一列保持反白。
                 let keep = self.sub_index();
-                if self.main.hover != keep || self.main.pressed.is_some() {
+                let close_lit = self.painter.close_hover || self.painter.close_pressed;
+                if self.main.hover != keep || self.main.pressed.is_some() || close_lit {
                     self.main.hover = keep;
                     self.main.pressed = None;
+                    (self.painter.close_hover, self.painter.close_pressed) = (false, false);
                     self.redraw_main()?;
                 }
             }
             MenuInput::Down(x, y) => {
                 self.main.pressed = self.painter.hit(x, y);
+                self.painter.close_pressed = self.painter.hit_close(x, y);
                 self.redraw_main()?;
             }
             MenuInput::Up(x, y) => {
+                let closing = self.painter.close_pressed && self.painter.hit_close(x, y);
                 self.main.pressed = None;
+                self.painter.close_pressed = false;
+                if closing {
+                    return Ok(Some(Outcome::Close));
+                }
                 self.redraw_main()?;
                 if let Some(i) = self.painter.hit(x, y) {
                     return self.choose_main(i);
@@ -987,35 +1174,54 @@ impl PopupMenu {
 mod tests {
     use super::*;
 
-    /// 0 標題、1 一般、2+3 並排、4 分隔線、5 一般。
+    /// 0 標題、1 一般、2 天氣｜3 今天｜4 明天、5 視窗歸位｜6 記住｜7 恢復、8 分隔線、9 一般。
     fn entries() -> Vec<Entry> {
         vec![
             Entry::Header("小柚".into()),
             Item::entry(1, "新增提醒…", Icon::Bell),
-            Item::entry(2, "今天天氣", Icon::Sun),
-            Item::beside(3, "明天天氣", Icon::Cloud),
+            Entry::Label {
+                text: "天氣".into(),
+                icon: Icon::Sun,
+            },
+            Item::beside(2, "今天"),
+            Item::beside(3, "明天"),
+            Entry::Label {
+                text: "視窗歸位".into(),
+                icon: Icon::AppWindow,
+            },
+            Item::beside(4, "記住"),
+            Item::beside(5, "恢復"),
             Entry::Separator,
-            Item::entry(4, "結束", Icon::Power),
+            Item::entry(6, "結束", Icon::Power),
         ]
     }
 
     #[test]
-    fn up_down_moves_by_row_and_left_right_moves_within_a_pair() {
+    fn up_down_moves_by_row_and_left_right_moves_between_chips() {
         let e = entries();
         assert_eq!(
             step(&e, Some(1), true),
-            Some(2),
-            "down lands on the left half"
+            Some(3),
+            "down lands on the first chip"
         );
-        assert_eq!(across(&e, 2, true), Some(3));
         assert_eq!(
-            step(&e, Some(3), true),
-            Some(5),
-            "down from the right half goes to the next row"
+            step(&e, Some(4), true),
+            Some(6),
+            "down from the second chip goes to the next row's first chip"
         );
-        assert_eq!(step(&e, Some(3), false), Some(1));
-        assert_eq!(across(&e, 3, false), Some(2));
-        assert_eq!(across(&e, 3, true), None, "no third cell");
-        assert_eq!(across(&e, 1, true), None, "a single row has no other half");
+        assert_eq!(step(&e, Some(7), true), Some(9));
+        assert_eq!(step(&e, Some(9), false), Some(6));
+        assert_eq!(across(&e, 3, true), Some(4));
+        assert_eq!(
+            across(&e, 4, true),
+            None,
+            "the right end does not jump to the next row"
+        );
+        assert_eq!(
+            across(&e, 6, false),
+            None,
+            "the left end does not jump to the row above"
+        );
+        assert_eq!(across(&e, 1, true), None, "a plain row has no chips");
     }
 }

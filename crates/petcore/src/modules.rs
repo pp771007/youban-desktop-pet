@@ -112,18 +112,32 @@ pub struct Session {
 /// 右鍵選單上的一個項目：(編號, 文字, 圖示)。
 pub type MenuItem = (u32, String, Icon);
 
-/// 右鍵選單上的一行：一個項目，或成對的兩個左右並排（今天／明天天氣之類）。
+/// 右鍵選單上的一行。
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuRow {
     One(MenuItem),
-    Pair(MenuItem, MenuItem),
+    /// 左邊一個點不了的名稱，右邊幾個小按鈕：「天氣｜今天｜明天」。
+    Choices {
+        label: String,
+        icon: Icon,
+        /// (編號, 按鈕上的字)。
+        choices: Vec<(u32, String)>,
+    },
 }
 
 impl MenuRow {
     fn renumber(self, f: impl Fn(u32) -> u32) -> Self {
         match self {
             Self::One((id, label, icon)) => Self::One((f(id), label, icon)),
-            Self::Pair((a, la, ia), (b, lb, ib)) => Self::Pair((f(a), la, ia), (f(b), lb, ib)),
+            Self::Choices {
+                label,
+                icon,
+                choices,
+            } => Self::Choices {
+                label,
+                icon,
+                choices: choices.into_iter().map(|(id, l)| (f(id), l)).collect(),
+            },
         }
     }
 }

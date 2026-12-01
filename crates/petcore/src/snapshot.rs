@@ -444,7 +444,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Item::entry(31, "餵點心", Icon::Cookie),
         Item::entry(32, "丟球", Icon::Ball),
     ];
-    // 功能全開：天氣、視窗歸位是並排的兩格。
+    // 功能全開：天氣、視窗歸位是名稱加一排小按鈕。
     let main = vec![
         Entry::Header("小柚・陪你第 12 天".into()),
         Item::entry(20, "隱藏桌寵", Icon::EyeOff),
@@ -461,10 +461,18 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Entry::Separator,
         Item::entry(4, "開始專注 25 分鐘", Icon::Clock),
         Item::entry(5, "新增提醒…", Icon::Bell),
-        Item::entry(22, "今天天氣", Icon::Sun),
-        Item::beside(23, "明天天氣", Icon::CloudRain),
-        Item::entry(6, "記住視窗位置", Icon::Save),
-        Item::beside(7, "恢復視窗位置", Icon::RotateCcw),
+        Entry::Label {
+            text: "天氣".into(),
+            icon: Icon::CloudSun,
+        },
+        Item::beside(22, "今天"),
+        Item::beside(23, "明天"),
+        Entry::Label {
+            text: "視窗歸位".into(),
+            icon: Icon::AppWindow,
+        },
+        Item::beside(6, "記住"),
+        Item::beside(7, "恢復"),
         Item::entry(24, "傳話紀錄（2）", Icon::History),
         Entry::Separator,
         Item::entry(8, "設定…", Icon::Settings),
@@ -497,7 +505,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     for palette in [&theme::LIGHT, &theme::DARK] {
         for (entries, hover) in [
             (main.clone(), Some(3)),
-            (main.clone(), Some(8)),
+            (main.clone(), Some(9)),
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
             (hidden.clone(), Some(1)),
@@ -505,6 +513,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             let (w, h) = menus.render(entries, palette, s, hover)?;
             sheet.push(w, h, menus.canvas.pixels());
         }
+        let (w, h) = menus.render_close_hover(main.clone(), palette, s)?;
+        sheet.push(w, h, menus.canvas.pixels());
     }
     // 幫我決定：便條紙（空的、有最近用過的、打到一半在組字、滿了），打開的紙條（平常、滑過、問要不要）。
     let mut note = NotePainter::new(&gfx)?;

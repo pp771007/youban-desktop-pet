@@ -365,12 +365,13 @@ impl Module for WindowRestore {
         }
     }
 
-    /// 跟設定程式那一頁的按鈕同名；選單上沒有「視窗歸位」的小標題，字裡要講出是視窗。
+    /// 名稱跟設定程式那一頁的標題一樣，按鈕對上那一頁的「記住目前位置」「恢復位置」。
     fn menu(&self, _now: chrono::NaiveDateTime, _config: &petkit::config::Config) -> Vec<MenuRow> {
-        vec![MenuRow::Pair(
-            (MENU_SAVE, "記住視窗位置".into(), Icon::Save),
-            (MENU_RESTORE, "恢復視窗位置".into(), Icon::RotateCcw),
-        )]
+        vec![MenuRow::Choices {
+            label: "視窗歸位".into(),
+            icon: Icon::AppWindow,
+            choices: vec![(MENU_SAVE, "記住".into()), (MENU_RESTORE, "恢復".into())],
+        }]
     }
 
     /// 只丟會自己消失的通知卡（「搬回原位囉」），沒有要按完成的卡；重開不用再跳。
