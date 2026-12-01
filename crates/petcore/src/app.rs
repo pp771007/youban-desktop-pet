@@ -285,6 +285,8 @@ thread_local! {
     static COMMANDS_DONE: Cell<u64> = const { Cell::new(0) };
     /// 滑鼠在卡片按鈕上（給 WM_SETCURSOR 換成手指游標）。
     static OVER_BUTTON: Cell<bool> = const { Cell::new(false) };
+    /// 滑鼠在右鍵選單點得下去的地方（項目、小按鈕、叉叉）上：同上，換成手指。
+    static OVER_MENU_ITEM: Cell<bool> = const { Cell::new(false) };
 }
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -1054,6 +1056,14 @@ extern "system" fn menu_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
     let no_activate = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE.0 != 0;
     if msg == WM_MOUSEACTIVATE && no_activate {
         return LRESULT(MA_NOACTIVATE as isize);
+    }
+    if msg == WM_SETCURSOR && OVER_MENU_ITEM.get() {
+        unsafe {
+            if let Ok(c) = LoadCursorW(None, IDC_HAND) {
+                SetCursor(Some(c));
+            }
+        }
+        return LRESULT(1);
     }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
@@ -1950,7 +1960,17 @@ impl App {
         let Some(menu) = self.menu.as_mut() else {
             return Ok(());
         };
-        match menu.input(hwnd, input, now)? {
+        let outcome = menu.input(hwnd, input, now)?;
+        // 按下、放開時滑鼠還在同一格上，游標不動；收掉或移出去才換回箭頭。
+        match input {
+            MenuInput::Move(x, y) => OVER_MENU_ITEM.set(menu.is_clickable(hwnd, x, y)),
+            MenuInput::Leave | MenuInput::Deactivate => OVER_MENU_ITEM.set(false),
+            _ => {}
+        }
+        if outcome.is_some() {
+            OVER_MENU_ITEM.set(false);
+        }
+        match outcome {
             Some(MenuOutcome::Pick(id)) => {
                 self.menu = None;
                 self.menu_pick(id);

@@ -899,6 +899,18 @@ impl PopupMenu {
             .collect()
     }
 
+    /// `hwnd` 視窗裡的 (`x`, `y`) 點得下去嗎（項目、小按鈕、叉叉；標題、名稱、分隔線不算）：游標換成手指用。
+    pub fn is_clickable(&self, hwnd: HWND, x: f32, y: f32) -> bool {
+        if hwnd == self.main.hwnd {
+            return self.painter.hit(x, y).is_some() || self.painter.hit_close(x, y);
+        }
+        self.sub
+            .as_ref()
+            .filter(|(_, l)| l.hwnd == hwnd)
+            .and_then(|(i, _)| self.sub_painters.get(i))
+            .is_some_and(|p| p.hit(x, y).is_some())
+    }
+
     fn sub_index(&self) -> Option<usize> {
         self.sub.as_ref().map(|(i, _)| *i)
     }
