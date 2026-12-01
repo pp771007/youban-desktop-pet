@@ -559,9 +559,11 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let written: Vec<String> = [
         "拉麵",
         "便當",
+        "巷口那家很好吃的咖哩飯",
         "滷肉飯",
         "7-11 御飯糰",
-        "巷口那家很好吃的咖哩飯",
+        // 剛好 `MAX_CHARS` 個字：一整列要放得下。
+        "週末跟朋友去爬山然後再吃燒肉好了",
     ]
     .map(String::from)
     .into();

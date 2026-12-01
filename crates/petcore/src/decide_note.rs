@@ -1,6 +1,6 @@
 //! 幫我決定的便條紙：一行寫一個選項，按 Enter 就變成一張紙條掉到牠腳邊；空著按 Enter 或按「我來抽～」開始抽。
 //! 空著按退格收回上一張（字回到便條紙上）。最近用過的幾組列在上面，點一下整組叫回來。
-//! 寫好的選項排成兩欄列在輸入框上面（地上的紙條是折起來的，看不到字），點 ✕ 拿掉那一張。
+//! 寫好的選項排成兩欄列在輸入框上面（地上的紙條是折起來的，看不到字），太長的自己佔一整列；點 ✕ 拿掉那一張。
 //!
 //! 自己畫的分層視窗（跟提醒框同一套長相）。要能打中文：輸入法組字中的字畫在框裡（加底線），
 //! 選字窗由主程式放到 `caret` 的位置。游標只在一行裡左右移，沒有選取 —— 一個選項就幾個字。
@@ -210,10 +210,10 @@ impl NotePainter {
         })
     }
 
-    /// 視窗多大（卡片加上四周的陰影）：最近用過的組數與寫好的張數決定高度。
-    pub fn size(recent: usize, options: usize, s: f32) -> (i32, i32) {
+    /// 視窗多大（卡片加上四周的陰影）：最近用過的組數與寫好的選項排了幾列決定高度。
+    pub fn size(recent: usize, option_rows: usize, s: f32) -> (i32, i32) {
         let margin = theme::SHADOW_POPUP_BLUR * s;
-        let (w, h) = card_size(recent, options);
+        let (w, h) = card_size(recent, option_rows);
         (
             (w * s + 2.0 * margin).ceil() as i32,
             (h * s + 2.0 * margin).ceil() as i32,
@@ -275,10 +275,22 @@ impl NotePainter {
         let s = sc.s;
         let p = sc.palette;
         self.ensure_formats(s)?;
-        let (w, h) = Self::size(sc.recent.len(), sc.options.len(), s);
+        let gap = theme::SPACE_1 * s;
+        let col_w = option_col_width() * s;
+        // 半欄放不下的選項自己佔一整列（量真正的字寬：中文、英數一個字寬度不一樣）。
+        let half_label = col_w - (theme::SPACE_2 + CHIP_DIP) * s;
+        let chip_format = &self.formats.as_ref().expect("formats ready").chip;
+        let wide = sc
+            .options
+            .iter()
+            .map(|o| Ok(text_width(&self.gfx, o, chip_format)? > half_label))
+            .collect::<Result<Vec<bool>>>()?;
+        let cells = option_cells(&wide);
+        let rows = option_rows(&cells);
+        let (w, h) = Self::size(sc.recent.len(), rows, s);
         self.canvas.ensure_size(w, h)?;
         let margin = theme::SHADOW_POPUP_BLUR * s;
-        let (cw, ch) = card_size(sc.recent.len(), sc.options.len());
+        let (cw, ch) = card_size(sc.recent.len(), rows);
         let card = D2D_RECT_F {
             left: margin,
             top: margin,
@@ -398,16 +410,13 @@ impl NotePainter {
             y += rows_height(sc.recent.len()) * s;
 
             // 寫好的選項。
-            let gap = theme::SPACE_1 * s;
-            let col_w = (card.right - card.left - 2.0 * pad - gap * (OPTION_COLS - 1) as f32)
-                / OPTION_COLS as f32;
-            for (i, option) in sc.options.iter().enumerate() {
-                let left = card.left + pad + (i % OPTION_COLS) as f32 * (col_w + gap);
-                let top = y + (i / OPTION_COLS) as f32 * (CHIP_DIP * s + gap);
+            for (i, (option, &(row, col, span))) in sc.options.iter().zip(&cells).enumerate() {
+                let left = card.left + pad + col as f32 * (col_w + gap);
+                let top = y + row as f32 * (CHIP_DIP * s + gap);
                 let tag = D2D_RECT_F {
                     left,
                     top,
-                    right: left + col_w,
+                    right: left + span as f32 * col_w + (span - 1) as f32 * gap,
                     bottom: top + CHIP_DIP * s,
                 };
                 b.SetColor(&p.accent_soft.d2d());
@@ -437,7 +446,7 @@ impl NotePainter {
                 text_trimmed(rt, &self.gfx, option, &f.chip, label, b)?;
                 self.hits.push((NoteHit::Remove(i), remove));
             }
-            y += rows_height(sc.options.len().div_ceil(OPTION_COLS)) * s;
+            y += rows_height(rows) * s;
 
             // 輸入框。
             let input = D2D_RECT_F {
@@ -625,17 +634,57 @@ impl NotePainter {
 }
 
 /// 卡片大小（DIP）。
-fn card_size(recent: usize, options: usize) -> (f32, f32) {
+fn card_size(recent: usize, option_rows: usize) -> (f32, f32) {
     let h = PAD_DIP
         + TITLE_DIP
         + theme::SPACE_2
         + rows_height(recent)
-        + rows_height(options.div_ceil(OPTION_COLS))
+        + rows_height(option_rows)
         + INPUT_DIP
         + theme::SPACE_3
         + BUTTON_DIP
         + PAD_DIP;
     (WIDTH_DIP, h)
+}
+
+/// 選項一欄多寬（DIP）。
+fn option_col_width() -> f32 {
+    (WIDTH_DIP - 2.0 * PAD_DIP - theme::SPACE_1 * (OPTION_COLS - 1) as f32) / OPTION_COLS as f32
+}
+
+/// 每個選項排在（第幾列, 第幾欄, 佔幾欄）：照寫的順序排，`wide` 的自己佔一整列。
+fn option_cells(wide: &[bool]) -> Vec<(usize, usize, usize)> {
+    let mut cells = Vec::with_capacity(wide.len());
+    let (mut row, mut col) = (0, 0);
+    for &w in wide {
+        if w && col > 0 {
+            row += 1;
+            col = 0;
+        }
+        let span = if w { OPTION_COLS } else { 1 };
+        cells.push((row, col, span));
+        col += span;
+        if col >= OPTION_COLS {
+            row += 1;
+            col = 0;
+        }
+    }
+    cells
+}
+
+fn option_rows(cells: &[(usize, usize, usize)]) -> usize {
+    cells.last().map_or(0, |&(row, ..)| row + 1)
+}
+
+fn text_width(gfx: &Gfx, s: &str, format: &IDWriteTextFormat) -> Result<f32> {
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    let mut m = DWRITE_TEXT_METRICS::default();
+    unsafe {
+        gfx.dwrite
+            .CreateTextLayout(&wide, format, f32::MAX / 4.0, f32::MAX / 4.0)?
+            .GetMetrics(&mut m)?;
+    }
+    Ok(m.widthIncludingTrailingWhitespace)
 }
 
 /// 幾列小標籤佔多高（DIP，含底下多空的一點）；沒有就不佔。
@@ -789,6 +838,16 @@ fn text_trimmed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_options_take_a_whole_row_in_order() {
+        let cells = option_cells(&[false, true, false, false, false]);
+        assert_eq!(
+            cells,
+            [(0, 0, 1), (1, 0, 2), (2, 0, 1), (2, 1, 1), (3, 0, 1)]
+        );
+        assert_eq!(option_rows(&cells), 4);
+    }
 
     #[test]
     fn typing_moving_and_deleting_in_one_line() {
