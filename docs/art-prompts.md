@@ -159,8 +159,8 @@ Background: one solid flat magenta color #FF00FF filling the whole image — no 
 雨滴、雪花往下掉、太陽轉動都由程式動。
 
 一張圖 8 格，切圖名稱（左上 → 右上 → 左下 → 右下）：
-`cloud_rain` `cloud_storm` `sun_01` `sun_02` `raindrop` `splash` `snowflake_01` `snowflake_02`。
-太陽兩格輪流播是光芒閃動；雪花兩種形狀混著掉，看起來比較自然。
+`cloud_rain` `cloud_storm` `sun` （第 4 格不用）`raindrop` `splash` `snowflake_01` `snowflake_02`。
+雪花兩種形狀混著掉，看起來比較自然。太陽的第二格 Gemini 畫成跟第一格一模一樣，所以只用一張，閃動由程式縮放。
 
 附上 `art/capybara/reference.png` 與 `art/props/sheets/life.jpg`（只拿來對齊畫風），貼這段：
 
