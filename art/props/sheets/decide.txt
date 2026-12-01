@@ -1,0 +1,10 @@
+Gemini（附上 art/capybara/reference.png、art/props/sheets/umbrella-box.jpg、art/props/sheets/life.jpg 對齊畫風）
+
+Using the same art style as the attached images (thick dark-brown outline, flat two-tone cel shading, no glow), draw two prop sprites of the SAME little paper note for a desktop-pet app, side by side in 2 columns x 1 row, each centered in its own cell with a wide empty gap around it. Do NOT draw any character, hands or animals — only the paper.
+
+1. Folded (left): a small slip of warm cream paper folded twice into a chunky little rectangle, like a fortune-draw slip, seen from the front and slightly above, lying flat. You can see the folded edge on one side, and one corner of the top layer is lifted a tiny bit. About 1.5 times as wide as it is tall.
+2. Opened (right): the same cream paper unfolded flat, seen straight from the front, a wide rectangle about 1.6 times as wide as it is tall, with slightly soft wavy edges and two faint crease lines (one vertical, one horizontal) where it was folded. The middle of the paper is completely EMPTY and clean — no writing, no lines, no doodles — because text will be added later by the program. A tiny folded-over corner at the top right.
+
+Both papers use the same warm cream color with a slightly darker warm beige for the shaded parts, and the same thick dark-brown outline as the character. The opened paper is drawn about three times as wide as the folded one. Keep shapes simple and chunky so they still read when shown about 40 pixels wide (folded) and 140 pixels wide (opened).
+No character, no text, no letters, no labels, no frames or circles behind them, no motion lines, no shadow on the ground, no glow.
+Background: one solid flat magenta color #FF00FF filling the whole image — no gradient, no texture, no shadow, no checkerboard. Do not use magenta or hot pink anywhere inside the paper.
