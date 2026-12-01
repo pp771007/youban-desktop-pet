@@ -1,4 +1,4 @@
-//! 幫我決定的便條紙：一行寫一個選項，按 Enter 就變成一張紙條掉到牠腳邊；空著按 Enter 或按「交給我～」開始抽。
+//! 幫我決定的便條紙：一行寫一個選項，按 Enter 就變成一張紙條掉到牠腳邊；空著按 Enter 或按「我來抽～」開始抽。
 //! 空著按退格收回上一張（字回到便條紙上）。最近用過的幾組列在上面，點一下整組叫回來。
 //!
 //! 自己畫的分層視窗（跟提醒框同一套長相）。要能打中文：輸入法組字中的字畫在框裡（加底線），
@@ -25,13 +25,13 @@ const CHIP_DIP: f32 = 28.0;
 const CHIP_ICON_DIP: f32 = 14.0;
 const INPUT_DIP: f32 = 36.0;
 const BUTTON_DIP: f32 = 36.0;
-/// 寬到放得下「交給我～」加上 Enter 鍵帽（有沒有鍵帽都一樣寬，按鈕才不會一下長一下短）。
+/// 寬到放得下「我來抽～」加上 Enter 鍵帽（有沒有鍵帽都一樣寬，按鈕才不會一下長一下短）。
 const BUTTON_WIDTH_DIP: f32 = 160.0;
 const CARET_WIDTH_DIP: f32 = 1.5;
 /// 最近用過那一列右邊的 ✕。
 const FORGET_GLYPH_DIP: f32 = 12.0;
 /// Enter 鍵帽：標在「現在按 Enter 會做的事」上 —— 輸入框有字時在框的右邊（放進去），
-/// 框空了、地上有紙條時在「交給我～」上（開始抽）。
+/// 框空了、地上有紙條時在「我來抽～」上（開始抽）。
 const KEY_WIDTH_DIP: f32 = 58.0;
 const KEY_HEIGHT_DIP: f32 = 20.0;
 const KEY_PAD_DIP: f32 = 5.0;
@@ -155,7 +155,7 @@ pub enum NoteHit {
 pub struct NoteScene<'a> {
     pub text: &'a NoteText,
     pub recent: &'a [Vec<String>],
-    /// 已經掉下去幾張（0 張時「交給我～」按不了）。
+    /// 已經掉下去幾張（0 張時「我來抽～」按不了）。
     pub slips: usize,
     pub full: bool,
     pub hover: Option<NoteHit>,
@@ -335,7 +335,7 @@ impl NotePainter {
                 bottom: y + TITLE_DIP * s,
             };
             b.SetColor(&p.text.d2d());
-            text(rt, "寫給我～", &f.title, title, b)?;
+            text(rt, "有哪些選項呢～", &f.title, title, b)?;
             let close_state = state(NoteHit::Close);
             if close_state > 0 {
                 b.SetColor(&[p.surface_sunken, p.border, p.border_strong][close_state].d2d());
@@ -484,7 +484,7 @@ impl NotePainter {
             rt.PopAxisAlignedClip();
             y += INPUT_DIP * s + theme::SPACE_3 * s;
 
-            // 交給我～
+            // 我來抽～
             let start = D2D_RECT_F {
                 left: card.right - pad - BUTTON_WIDTH_DIP * s,
                 top: y,
@@ -520,7 +520,7 @@ impl NotePainter {
                 start
             };
             b.SetColor(&ink.d2d());
-            text(rt, "交給我～", &f.button, label, b)?;
+            text(rt, "我來抽～", &f.button, label, b)?;
             if ready {
                 self.hits.push((NoteHit::Start, start));
                 // 按鈕左邊：寫了幾張（打完按 Enter 字就不見了，紙條掉在牠腳邊，看這裡最快）。
