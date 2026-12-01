@@ -546,7 +546,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         let (w, h) = menus.render_close_hover(main.clone(), palette, s)?;
         sheet.push(w, h, menus.canvas.pixels());
     }
-    // 幫我決定：便條紙（空的、有最近用過的、打到一半在組字、滿了），打開的紙條（平常、滑過、問要不要）。
+    // 幫我決定：便條紙（空的、有最近用過的、打到一半在組字、寫了幾個選項、滿了），打開的紙條（平常、滑過、問要不要）。
     let mut note = NotePainter::new(&gfx)?;
     let recent = [
         vec!["拉麵".to_string(), "便當".into(), "滷肉飯".into()],
@@ -556,16 +556,45 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     typing.insert("麥當");
     typing.set_comp("ㄌㄠˊ");
     let empty = NoteText::default();
+    let written: Vec<String> = [
+        "拉麵",
+        "便當",
+        "滷肉飯",
+        "7-11 御飯糰",
+        "巷口那家很好吃的咖哩飯",
+    ]
+    .map(String::from)
+    .into();
+    let eight: Vec<String> = (1..=8).map(|i| format!("選項 {i}")).collect();
     for palette in [&theme::LIGHT, &theme::DARK] {
-        for (text, recent, slips, full, hover) in [
-            (&empty, &[][..], 0, false, None),
-            (&typing, &recent[..], 2, false, Some(NoteHit::Recent(0))),
-            (&empty, &recent[..1], 8, true, Some(NoteHit::Forget(0))),
+        for (text, recent, options, full, hover) in [
+            (&empty, &[][..], &[][..], false, None),
+            (
+                &typing,
+                &recent[..],
+                &written[..2],
+                false,
+                Some(NoteHit::Recent(0)),
+            ),
+            (
+                &empty,
+                &[][..],
+                &written[..],
+                false,
+                Some(NoteHit::Remove(1)),
+            ),
+            (
+                &empty,
+                &recent[..1],
+                &eight[..],
+                true,
+                Some(NoteHit::Forget(0)),
+            ),
         ] {
             note.draw(&NoteScene {
                 text,
                 recent,
-                slips,
+                options,
                 full,
                 hover,
                 pressed: None,

@@ -250,7 +250,7 @@ impl App {
             drawn_down: false,
         };
         let s = self.dpi_scale();
-        let (w, h) = NotePainter::size(history.recent.len(), s);
+        let (w, h) = NotePainter::size(history.recent.len(), 0, s);
         let margin = theme::SHADOW_POPUP_BLUR * s;
         let work = work_area(monitor_at(self.pet.x, self.pet.y - 1.0));
         let card_bottom = self.pet.y - NOTE_ABOVE_HEIGHTS * self.sprites.base_height;
@@ -290,7 +290,7 @@ impl App {
         let scene = NoteScene {
             text: &n.text,
             recent: &slot.history.recent,
-            slips: slot.d.options().len(),
+            options: slot.d.options(),
             full: slot.d.full(),
             hover: n.hover,
             pressed: n.pressed,
@@ -300,7 +300,13 @@ impl App {
             s,
         };
         n.drawn_down = scene.enter_down;
+        let (_, before) = n.painter.canvas.size();
         n.painter.draw(&scene)?;
+        let (_, after) = n.painter.canvas.size();
+        // 長高、變矮（選項多了少了、拿掉一組最近用過的）：底邊留在原地，貼著牠頭上。
+        if before > 0 {
+            n.origin.y += before - after;
+        }
         n.painter.canvas.present(n.hwnd, n.origin, 1.0)?;
         let c = n.painter.caret;
         NOTE_CARET.set((c.left as i32, c.top as i32, c.bottom as i32));
@@ -492,7 +498,6 @@ impl App {
     pub(super) fn note_input(&mut self, input: NoteInput) {
         let now = self.now();
         let env = self.env();
-        let s = self.dpi_scale();
         let Some(slot) = self.decide.as_mut() else {
             return;
         };
@@ -583,17 +588,17 @@ impl App {
                 }
             }
             Some(NoteHit::Forget(i)) if i < slot.history.recent.len() => {
-                let (_, before) = NotePainter::size(slot.history.recent.len(), s);
                 slot.history.recent.remove(i);
-                let (_, after) = NotePainter::size(slot.history.recent.len(), s);
-                // 便條紙變矮：底邊留在原地（貼著牠頭上），往下縮。
-                n.origin.y += before - after;
                 n.hover = None;
                 if let Err(e) = slot.history.save(&paths::decide_file()) {
                     log!("decide: save history failed: {e}");
                 }
             }
             Some(NoteHit::Forget(_)) => {}
+            Some(NoteHit::Remove(i)) => {
+                slot.d.remove(i, now);
+                n.hover = None;
+            }
             Some(NoteHit::Close) => {
                 log!("decide: cancelled");
                 slot.d.cancel(&mut self.pet, now);
@@ -655,6 +660,7 @@ impl App {
                 let hit = match (v["click"].as_str(), v["index"].as_u64()) {
                     (Some("recent"), Some(i)) => Some(NoteHit::Recent(i as usize)),
                     (Some("forget"), Some(i)) => Some(NoteHit::Forget(i as usize)),
+                    (Some("remove"), Some(i)) => Some(NoteHit::Remove(i as usize)),
                     (Some("start"), _) => Some(NoteHit::Start),
                     (Some("close"), _) => Some(NoteHit::Close),
                     _ => None,

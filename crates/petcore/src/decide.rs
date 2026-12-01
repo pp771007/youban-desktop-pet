@@ -1,7 +1,7 @@
 //! 幫我決定：使用者寫幾張紙條，桌寵幫忙抽一張。
 //!
 //! 便條紙（`decide_note`）上一行寫一個選項，每按一次 Enter 就有一張折好的紙條掉到牠腳邊 →
-//! 按「幫我選」→ 隨機挑一種抽法：在地上聞一聞再撲上去，或把紙條丟進紙箱、鑽進去叼一張出來 →
+//! 按「我來抽～」→ 隨機挑一種抽法：在地上聞一聞再撲上去，或把紙條丟進紙箱、鑽進去叼一張出來 →
 //! 舉起打開的紙條給你看（`decide_paper`），可以按「再抽一次」。只寫一張就是問「要不要」，
 //! 牠在「要」「不要」兩張裡抽。
 //!
@@ -432,6 +432,18 @@ impl Decide {
             self.leaving.push(slip);
         }
         Some(text)
+    }
+
+    /// 拿掉第幾張（便條紙上選項的 ✕）：那張淡掉。
+    pub fn remove(&mut self, i: usize, now: f64) -> bool {
+        if !self.writing() || i >= self.options.len() {
+            return false;
+        }
+        self.options.remove(i);
+        let mut slip = self.slips.remove(i);
+        slip.fading = Some(now);
+        self.leaving.push(slip);
+        true
     }
 
     /// 交給牠抽。一張都沒有回傳 `false`。
@@ -946,6 +958,19 @@ mod tests {
         d.add("便當", &pet, &env);
         assert_eq!(d.take_last(0.0).as_deref(), Some("便當"));
         assert_eq!(d.options(), ["拉麵"]);
+    }
+
+    #[test]
+    fn removing_a_middle_option_keeps_the_others() {
+        let env = env();
+        let pet = Pet::new(800.0, env.ground_y, 0.0, 7);
+        let mut d = Decide::new(3);
+        for o in ["拉麵", "便當", "滷肉飯"] {
+            d.add(o, &pet, &env);
+        }
+        assert!(d.remove(1, 0.0));
+        assert_eq!(d.options(), ["拉麵", "滷肉飯"]);
+        assert_eq!(d.slips.len(), 2);
     }
 
     #[test]

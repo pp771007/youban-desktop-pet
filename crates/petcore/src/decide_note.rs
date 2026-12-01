@@ -1,5 +1,6 @@
 //! 幫我決定的便條紙：一行寫一個選項，按 Enter 就變成一張紙條掉到牠腳邊；空著按 Enter 或按「我來抽～」開始抽。
 //! 空著按退格收回上一張（字回到便條紙上）。最近用過的幾組列在上面，點一下整組叫回來。
+//! 寫好的選項排成兩欄列在輸入框上面（地上的紙條是折起來的，看不到字），點 ✕ 拿掉那一張。
 //!
 //! 自己畫的分層視窗（跟提醒框同一套長相）。要能打中文：輸入法組字中的字畫在框裡（加底線），
 //! 選字窗由主程式放到 `caret` 的位置。游標只在一行裡左右移，沒有選取 —— 一個選項就幾個字。
@@ -23,6 +24,8 @@ const CLOSE_DIP: f32 = 24.0;
 const CLOSE_GLYPH_DIP: f32 = 14.0;
 const CHIP_DIP: f32 = 28.0;
 const CHIP_ICON_DIP: f32 = 14.0;
+/// 寫好的選項排幾欄（固定欄數：視窗高度只看張數，不用先量字寬）。
+const OPTION_COLS: usize = 2;
 const INPUT_DIP: f32 = 36.0;
 const BUTTON_DIP: f32 = 36.0;
 /// 寬到放得下「我來抽～」加上 Enter 鍵帽（有沒有鍵帽都一樣寬，按鈕才不會一下長一下短）。
@@ -148,6 +151,8 @@ pub enum NoteHit {
     Recent(usize),
     /// 那一組右邊的 ✕（從紀錄裡拿掉）。
     Forget(usize),
+    /// 寫好的第幾個選項右邊的 ✕（拿掉那一張）。
+    Remove(usize),
     Close,
     Start,
 }
@@ -155,8 +160,8 @@ pub enum NoteHit {
 pub struct NoteScene<'a> {
     pub text: &'a NoteText,
     pub recent: &'a [Vec<String>],
-    /// 已經掉下去幾張（0 張時「我來抽～」按不了）。
-    pub slips: usize,
+    /// 已經寫好、掉下去的選項（一張都沒有時「我來抽～」按不了）。
+    pub options: &'a [String],
     pub full: bool,
     pub hover: Option<NoteHit>,
     pub pressed: Option<NoteHit>,
@@ -205,10 +210,10 @@ impl NotePainter {
         })
     }
 
-    /// 視窗多大（卡片加上四周的陰影）：最近用過的組數決定高度。
-    pub fn size(recent: usize, s: f32) -> (i32, i32) {
+    /// 視窗多大（卡片加上四周的陰影）：最近用過的組數與寫好的張數決定高度。
+    pub fn size(recent: usize, options: usize, s: f32) -> (i32, i32) {
         let margin = theme::SHADOW_POPUP_BLUR * s;
-        let (w, h) = card_size(recent);
+        let (w, h) = card_size(recent, options);
         (
             (w * s + 2.0 * margin).ceil() as i32,
             (h * s + 2.0 * margin).ceil() as i32,
@@ -270,10 +275,10 @@ impl NotePainter {
         let s = sc.s;
         let p = sc.palette;
         self.ensure_formats(s)?;
-        let (w, h) = Self::size(sc.recent.len(), s);
+        let (w, h) = Self::size(sc.recent.len(), sc.options.len(), s);
         self.canvas.ensure_size(w, h)?;
         let margin = theme::SHADOW_POPUP_BLUR * s;
-        let (cw, ch) = card_size(sc.recent.len());
+        let (cw, ch) = card_size(sc.recent.len(), sc.options.len());
         let card = D2D_RECT_F {
             left: margin,
             top: margin,
@@ -353,11 +358,12 @@ impl NotePainter {
 
             // 最近用過的幾組。
             for (i, set) in sc.recent.iter().enumerate() {
+                let top = y + i as f32 * (CHIP_DIP + theme::SPACE_1) * s;
                 let chip = D2D_RECT_F {
                     left: card.left + pad,
-                    top: y,
+                    top,
                     right: card.right - pad,
-                    bottom: y + CHIP_DIP * s,
+                    bottom: top + CHIP_DIP * s,
                 };
                 let st = state(NoteHit::Recent(i));
                 b.SetColor(&[p.surface_sunken, p.border, p.border_strong][st].d2d());
@@ -388,11 +394,50 @@ impl NotePainter {
                 // ✕ 排前面：點的判斷先找到它，才不會被整列吃掉。
                 self.hits.push((NoteHit::Forget(i), forget));
                 self.hits.push((NoteHit::Recent(i), chip));
-                y += CHIP_DIP * s + theme::SPACE_1 * s;
             }
-            if !sc.recent.is_empty() {
-                y += theme::SPACE_1 * s;
+            y += rows_height(sc.recent.len()) * s;
+
+            // 寫好的選項。
+            let gap = theme::SPACE_1 * s;
+            let col_w = (card.right - card.left - 2.0 * pad - gap * (OPTION_COLS - 1) as f32)
+                / OPTION_COLS as f32;
+            for (i, option) in sc.options.iter().enumerate() {
+                let left = card.left + pad + (i % OPTION_COLS) as f32 * (col_w + gap);
+                let top = y + (i / OPTION_COLS) as f32 * (CHIP_DIP * s + gap);
+                let tag = D2D_RECT_F {
+                    left,
+                    top,
+                    right: left + col_w,
+                    bottom: top + CHIP_DIP * s,
+                };
+                b.SetColor(&p.accent_soft.d2d());
+                rt.FillRoundedRectangle(&round(tag, theme::RADIUS_SM * s), b);
+                let remove = D2D_RECT_F {
+                    left: tag.right - CHIP_DIP * s,
+                    ..tag
+                };
+                let st = state(NoteHit::Remove(i));
+                if st > 0 {
+                    b.SetColor(&[p.border, p.border, p.border_strong][st].d2d());
+                    rt.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: center(remove),
+                            radiusX: CHIP_DIP * s * 0.38,
+                            radiusY: CHIP_DIP * s * 0.38,
+                        },
+                        b,
+                    );
+                }
+                let label = D2D_RECT_F {
+                    left: tag.left + theme::SPACE_2 * s,
+                    right: remove.left,
+                    ..tag
+                };
+                b.SetColor(&p.text.d2d());
+                text_trimmed(rt, &self.gfx, option, &f.chip, label, b)?;
+                self.hits.push((NoteHit::Remove(i), remove));
             }
+            y += rows_height(sc.options.len().div_ceil(OPTION_COLS)) * s;
 
             // 輸入框。
             let input = D2D_RECT_F {
@@ -491,7 +536,7 @@ impl NotePainter {
                 right: card.right - pad,
                 bottom: y + BUTTON_DIP * s,
             };
-            let ready = sc.slips > 0;
+            let ready = !sc.options.is_empty();
             let (fill, ink) = if ready {
                 (
                     [p.accent, p.accent_hover, p.accent_pressed][state(NoteHit::Start)],
@@ -532,7 +577,7 @@ impl NotePainter {
                 b.SetColor(&p.text_muted.d2d());
                 text(
                     rt,
-                    &format!("{} / {MAX_SLIPS} 張", sc.slips),
+                    &format!("{} / {MAX_SLIPS} 張", sc.options.len()),
                     &f.body,
                     count,
                     b,
@@ -558,7 +603,7 @@ impl NotePainter {
                             ),
                         );
                     }
-                    (NoteHit::Forget(_), _, Some(doc)) => {
+                    (NoteHit::Forget(_) | NoteHit::Remove(_), _, Some(doc)) => {
                         let g = FORGET_GLYPH_DIP * s;
                         let c = center(*rect);
                         self.icons
@@ -580,21 +625,26 @@ impl NotePainter {
 }
 
 /// 卡片大小（DIP）。
-fn card_size(recent: usize) -> (f32, f32) {
-    let chips = if recent == 0 {
-        0.0
-    } else {
-        recent as f32 * (CHIP_DIP + theme::SPACE_1) + theme::SPACE_1
-    };
+fn card_size(recent: usize, options: usize) -> (f32, f32) {
     let h = PAD_DIP
         + TITLE_DIP
         + theme::SPACE_2
-        + chips
+        + rows_height(recent)
+        + rows_height(options.div_ceil(OPTION_COLS))
         + INPUT_DIP
         + theme::SPACE_3
         + BUTTON_DIP
         + PAD_DIP;
     (WIDTH_DIP, h)
+}
+
+/// 幾列小標籤佔多高（DIP，含底下多空的一點）；沒有就不佔。
+fn rows_height(rows: usize) -> f32 {
+    if rows == 0 {
+        0.0
+    } else {
+        rows as f32 * (CHIP_DIP + theme::SPACE_1) + theme::SPACE_1
+    }
 }
 
 /// Enter 鍵帽的位置：右邊貼著 `right`，上下以 `mid_y` 置中。

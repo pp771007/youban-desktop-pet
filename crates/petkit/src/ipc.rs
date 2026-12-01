@@ -96,7 +96,8 @@ pub const CMD_CLONES: &str = "clones";
 /// 打開幫我決定的便條紙（跟右鍵選單一樣）。
 pub const CMD_DECIDE: &str = "decide";
 /// 測試用：在便條紙上打字 `{"text"}`、按鍵 `{"key": "enter" | "back" | "escape"}`、
-/// 點按鈕 `{"click": "recent" | "forget" | "start" | "close", "index"}`（最近用過的第幾組）。
+/// 點按鈕 `{"click": "recent" | "forget" | "remove" | "start" | "close", "index"}`
+/// （`recent`／`forget` 是最近用過的第幾組，`remove` 是寫好的第幾個選項）。
 pub const CMD_DECIDE_INPUT: &str = "decideInput";
 /// 測試用：固定下一次的抽法與抽到第幾張 `{"style": "pounce" | "box", "winner"}`。
 pub const CMD_DECIDE_FORCE: &str = "decideForce";
