@@ -252,6 +252,18 @@ enum Event {
     Paper(PaperInput),
 }
 
+/// 頭上那塊給誰（`App::overhead`），排前面的先。輸了的：框留在佇列裡等（計時也停）、
+/// 閒聊直接不講（排到後來才講已經不合時宜）、專注倒數先藏起來。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Overhead {
+    /// 便條紙開著、或抽到的紙條打開著：使用者正在用，最優先。打開的紙條最多 20 秒就自己收。
+    Decide,
+    Cards,
+    Speech,
+    /// 空著：專注倒數這時才出來。
+    Free,
+}
+
 /// 桌面上的點心或球，與它自己的視窗。
 struct ToySlot {
     toy: Toy,
@@ -1804,6 +1816,7 @@ impl App {
             "topCard": self.cards.top().zip(self.cards.top_card()).map(|(q, card)| format!("{}:{}:{:?}", q.owner, q.key, card)),
             "behind": self.cards.behind().len(),
             "speech": self.speech.as_ref().map(|s| s.text.clone()),
+            "overhead": format!("{:?}", self.overhead()),
             "days": self.companions.days(&self.pack.id),
             "decide": self.decide.as_ref().map(DecideSlot::status),
             "toy": self.toy.as_ref().map(|t| serde_json::json!({ "kind": format!("{:?}", t.toy.kind), "x": t.toy.x, "y": t.toy.y, "resting": t.toy.resting, "kicks": t.toy.kicks })),
@@ -2364,7 +2377,7 @@ impl App {
                 && cy <= self.pet.y
                 && cy >= self.pet.y - h
         };
-        let free_above = self.speech.is_none() && self.cards.is_empty() && self.menu.is_none();
+        let free_above = self.overhead() == Overhead::Free && self.menu.is_none();
         let wanted = self.config.focus_countdown == CountdownMode::Always || hovering;
         let shown = self
             .modules
@@ -2619,6 +2632,20 @@ impl App {
         let ctx = self.talk_ctx(now);
         if let Some(say) = self.chatter.bento_start(&ctx) {
             self.say(say, now);
+        }
+    }
+
+    /// 頭上那塊現在給誰（一次只給一個）。框、講話泡泡、專注倒數、便條紙與打開的紙條都長在頭上，
+    /// 誰能出來只在這裡決定，新加一種長在頭上的東西就加進這裡，不要在各處另外判斷。
+    fn overhead(&self) -> Overhead {
+        if self.decide.as_ref().is_some_and(DecideSlot::overhead) {
+            Overhead::Decide
+        } else if !self.cards.is_empty() {
+            Overhead::Cards
+        } else if self.speech.is_some() {
+            Overhead::Speech
+        } else {
+            Overhead::Free
         }
     }
 
@@ -3189,7 +3216,7 @@ impl App {
             workday: self.day_info(clock.date()).workday,
             festival: self.day_info(clock.date()).festival.clone(),
             can_speak: !self.hidden
-                && self.cards.is_empty()
+                && matches!(self.overhead(), Overhead::Speech | Overhead::Free)
                 && self.transition.is_none()
                 && self.soak.is_none(),
             asleep: self.pet.state() == states::SLEEP,
@@ -3253,8 +3280,7 @@ impl App {
             }
         }
         // 專注中先留著，專注完再慶祝（不然 `say` 會把它擋掉，那一天的紀念就沒了）。
-        let free = self.speech.is_none()
-            && self.cards.is_empty()
+        let free = self.overhead() == Overhead::Free
             && !self.hidden
             && self.transition.is_none()
             && now >= MILESTONE_AFTER_SECS
@@ -3301,14 +3327,23 @@ impl App {
     }
 
     fn update_cards(&mut self, now: f64) -> Result<()> {
-        // 提醒卡優先：卡片一來，講到一半的話直接收掉；講完了也收掉。
+        // 頭上被比講話優先的佔了（框來了、打開便條紙），講到一半的話直接收掉；講完了也收掉。
+        let above_speech = matches!(self.overhead(), Overhead::Decide | Overhead::Cards);
         if self
             .speech
             .as_ref()
-            .is_some_and(|s| !self.cards.is_empty() || now >= s.until)
+            .is_some_and(|s| above_speech || now >= s.until)
         {
             self.speech = None;
             self.pet.stop_talking(now);
+        }
+        if self.overhead() == Overhead::Decide {
+            // 框留在佇列裡等，倒數也停（不算這段時間），便條紙、紙條收掉就照常跳。
+            self.bubble.hide();
+            OVER_BUTTON.set(false);
+            self.last_cards_tick = now;
+            self.pet.set_attention(false, now);
+            return Ok(());
         }
         let dt = (now - self.last_cards_tick).clamp(0.0, MAX_CARD_DT);
         self.last_cards_tick = now;

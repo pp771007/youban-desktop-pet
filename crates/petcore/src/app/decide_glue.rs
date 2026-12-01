@@ -112,6 +112,12 @@ impl Drop for DecideSlot {
 }
 
 impl DecideSlot {
+    /// 佔著頭上那塊（`App::overhead`）：便條紙開著，或抽到的紙條打開著（開始收的那一刻就讓出來，
+    /// 重抽、就這個的那句話才講得出來）。
+    pub(super) fn overhead(&self) -> bool {
+        self.note.is_some() || self.d.reveal().is_some_and(|r| r.closing.is_none())
+    }
+
     /// 視窗上下順序：(墊在桌寵下面的, 蓋在桌寵上面的, 最上層的)。
     pub(super) fn layers(&self) -> (Vec<HWND>, Vec<HWND>, Vec<HWND>) {
         (
