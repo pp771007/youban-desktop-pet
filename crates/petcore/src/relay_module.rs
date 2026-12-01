@@ -3,7 +3,8 @@
 //! 好幾個來源可能同時送、也可能一直送：
 //! - 確認框每則一個，疊在頭上的下面那區（排在使用者自己的提醒後面，見 `card_stack`）。
 //!   一次最多放 `MAX_SHOWN` 個上去，其餘在這裡排隊，按掉一個補一個；排隊的則數算進頭上的「+N」。
-//! - 提示框只佔一格：還沒收掉之前來的都併進去，兩則以上就變成提示清單，照來源排在一起。
+//! - 提示框每則一個；同時有好幾則時，核心把它們（連同別的功能的提示框）併成一個提示清單（`card_stack`）。
+//!   頭上同時最多 `MAX_SHOWN` 個，再來的擠掉最舊的，不會把核心的框佇列塞滿。
 //!
 //! 確認框（排隊中、跳著的、按了稍後的）存在 `relay-state.json`，重開柚伴還會再跳；提示框不存，重開就算了。
 //! 每一則另外記進傳話紀錄（`petkit::relay_log`），這個模組是唯一寫它的地方；頭上看不到的，紀錄裡都還在。
@@ -19,16 +20,14 @@ use petkit::relay_log::{LogEntry, RelayLog};
 use petkit::reminders::Style;
 use serde::{Deserialize, Serialize};
 
-use crate::bubble::{Card, CardAction, LIST_MAX_ROWS, card_time};
+use crate::bubble::{Card, CardAction, card_time};
 use crate::icons::Icon;
 use crate::log;
 use crate::modules::{Ctx, Module, ModuleEvent, Request};
 
 pub const ID: &str = "relay";
-/// 確認框一次最多幾個放上頭頂：一直送的程式不會把核心的框佇列塞滿（也就擠不掉使用者自己的提醒）。
+/// 確認框、提示框各自一次最多幾個放上頭頂：一直送的程式不會把核心的框佇列塞滿（也就擠不掉使用者自己的提醒）。
 pub const MAX_SHOWN: usize = 8;
-/// 提示框在核心佇列裡那一格的卡片代號（確認框用每則自己的代號，按鈕才知道按的是哪一則）。
-const NOTICE_KEY: &str = "notice";
 /// 沒帶 `id` 的傳話，卡片代號是這個前綴 + 流水號（帶 `id` 的是 JSON 陣列，不會撞到）。
 const SEQ_KEY_PREFIX: &str = "#";
 const ICON: Icon = Icon::MessageDots;
@@ -61,32 +60,12 @@ impl Message {
             icon: ICON,
         }
     }
-}
 
-/// 提示框那一格：一則是提示框，兩則以上是提示清單（同一個來源的排在一起，來源照第一則進來的先後）。
-fn notice_slot_card(slot: &[Message], now: NaiveDateTime) -> Option<Card> {
-    match slot {
-        [] => None,
-        [m] => Some(Card::Notice {
-            title: m.title.clone(),
-            time: m.time_line(now),
+    fn notice_card(&self, now: NaiveDateTime) -> Card {
+        Card::Notice {
+            title: self.title.clone(),
+            time: self.time_line(now),
             icon: ICON,
-        }),
-        _ => {
-            let mut sources: Vec<&Option<String>> = Vec::new();
-            for m in slot {
-                if !sources.contains(&&m.from) {
-                    sources.push(&m.from);
-                }
-            }
-            let mut rows: Vec<(String, String)> = sources
-                .into_iter()
-                .flat_map(|from| slot.iter().filter(move |m| &m.from == from))
-                .map(|m| (m.title.clone(), m.time_line(now)))
-                .collect();
-            let more = rows.len().saturating_sub(LIST_MAX_ROWS);
-            rows.truncate(LIST_MAX_ROWS);
-            Some(Card::NoticeList { rows, more })
         }
     }
 }
@@ -108,8 +87,8 @@ pub struct RelayModule {
     /// 放上頭頂的確認框（最多 `MAX_SHOWN` 個），照進來的先後。
     shown: Vec<Message>,
     snoozed: Vec<(Message, NaiveDateTime)>,
-    /// 提示框那一格裡的全部（核心佇列裡有這一格 ⇔ 不是空的）。
-    notice_slot: Vec<Message>,
+    /// 放上頭頂、還沒收掉的提示框（最多 `MAX_SHOWN` 個），照進來的先後。
+    notices: Vec<Message>,
     next_seq: u64,
 }
 
@@ -130,7 +109,7 @@ impl RelayModule {
             waiting: state.waiting,
             shown: Vec::new(),
             snoozed: state.snoozed,
-            notice_slot: Vec::new(),
+            notices: Vec::new(),
             next_seq: state.next_seq,
         }
     }
@@ -166,12 +145,14 @@ impl RelayModule {
         self.waiting.retain(|m| m.key != msg.key);
         self.snoozed.retain(|(m, _)| m.key != msg.key);
         let shown_at = self.shown.iter().position(|m| m.key == msg.key);
-        let in_slot = self.notice_slot.iter().position(|m| m.key == msg.key);
+        let noticed_at = self.notices.iter().position(|m| m.key == msg.key);
         match relay.style {
             Style::Confirm => {
-                if let Some(i) = in_slot {
-                    self.notice_slot.remove(i);
-                    self.refresh_notice_slot(ctx);
+                if let Some(i) = noticed_at {
+                    self.notices.remove(i);
+                    ctx.out.push(Request::Withdraw {
+                        key: msg.key.clone(),
+                    });
                 }
                 match shown_at {
                     Some(i) => {
@@ -188,11 +169,15 @@ impl RelayModule {
                         key: msg.key.clone(),
                     });
                 }
-                match in_slot {
-                    Some(i) => self.notice_slot[i] = msg,
-                    None => self.notice_slot.push(msg),
+                ctx.card(msg.key.clone(), msg.notice_card(ctx.now));
+                match noticed_at {
+                    Some(i) => self.notices[i] = msg,
+                    None => self.notices.push(msg),
                 }
-                self.refresh_notice_slot(ctx);
+                if self.notices.len() > MAX_SHOWN {
+                    let oldest = self.notices.remove(0);
+                    ctx.out.push(Request::Withdraw { key: oldest.key });
+                }
             }
         }
         self.pump(ctx);
@@ -208,25 +193,15 @@ impl RelayModule {
         }
     }
 
-    /// 提示框那一格的內容變了：重送（核心原地換掉，等於重新跳一次），空了就收掉。
-    fn refresh_notice_slot(&self, ctx: &mut Ctx) {
-        match notice_slot_card(&self.notice_slot, ctx.now) {
-            Some(card) => ctx.card(NOTICE_KEY, card),
-            None => ctx.out.push(Request::Withdraw {
-                key: NOTICE_KEY.into(),
-            }),
-        }
-    }
-
     /// 傳話紀錄上按了「完成」、或送的那一方 `--done`：跳著的就收掉（提示框也是），還在排隊或稍後的就不用再跳了。
     fn done(&mut self, key: &str, ctx: &mut Ctx) {
         if let Some(i) = self.shown.iter().position(|m| m.key == key) {
             self.shown.remove(i);
             ctx.out.push(Request::Withdraw { key: key.into() });
         }
-        if let Some(i) = self.notice_slot.iter().position(|m| m.key == key) {
-            self.notice_slot.remove(i);
-            self.refresh_notice_slot(ctx);
+        if let Some(i) = self.notices.iter().position(|m| m.key == key) {
+            self.notices.remove(i);
+            ctx.out.push(Request::Withdraw { key: key.into() });
         }
         self.waiting.retain(|m| m.key != key);
         self.snoozed.retain(|(m, _)| m.key != key);
@@ -314,8 +289,8 @@ impl Module for RelayModule {
                 _ => {}
             },
             ModuleEvent::Card { key, action } => {
-                if *key == NOTICE_KEY {
-                    self.notice_slot.clear();
+                if let Some(i) = self.notices.iter().position(|m| m.key == *key) {
+                    self.notices.remove(i);
                 } else if let Some(i) = self.shown.iter().position(|m| m.key == *key) {
                     match action {
                         CardAction::OpenSnooze => return,
@@ -501,7 +476,7 @@ mod tests {
             m.on_event(&ModuleEvent::Command(&v), ctx)
         });
         assert!(out.contains(&Request::Withdraw {
-            key: NOTICE_KEY.into()
+            key: relay_key(Some("Claude"), "ask")
         }));
     }
 
@@ -531,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn a_flood_shows_up_to_max_confirms_and_one_notice_slot() {
+    fn a_flood_shows_up_to_max_confirms_and_max_notices() {
         let mut m = open(&state_path());
         let mut shown = Vec::new();
         let senders = 50;
@@ -554,17 +529,20 @@ mod tests {
                 None,
             ));
         }
-        let mut keys: Vec<String> = cards(&shown).into_iter().map(|(k, _)| k).collect();
-        keys.sort();
-        keys.dedup();
-        // 確認框各自一個（最多 MAX_SHOWN 個），提示框只佔一格；其餘在排隊，算進頭上的「+N」。
-        assert_eq!(keys.len(), MAX_SHOWN + 1);
+        // 確認框最多 MAX_SHOWN 個在頭上，其餘在排隊（算進頭上的「+N」）。
+        let confirms = cards(&shown)
+            .iter()
+            .filter(|(_, c)| matches!(c, Card::Confirm { .. }))
+            .count();
+        assert_eq!(confirms, MAX_SHOWN);
         assert_eq!(m.waiting(), senders - MAX_SHOWN);
-        // 提示框那一格一直原地更新成提示清單：列 4 則，其餘「還有 N 則」。
-        let Some((_, Card::NoticeList { rows, more })) = cards(&shown).pop() else {
-            panic!("expected a notice list");
-        };
-        assert_eq!((rows.len(), more), (LIST_MAX_ROWS, senders - LIST_MAX_ROWS));
+        // 提示框每則都跳，但頭上最多 MAX_SHOWN 個：再來的擠掉最舊的。
+        let withdrawn = shown
+            .iter()
+            .filter(|r| matches!(r, Request::Withdraw { .. }))
+            .count();
+        assert_eq!(withdrawn, senders - MAX_SHOWN);
+        assert_eq!(m.notices.len(), MAX_SHOWN);
         // 確認框按掉一個補一個。
         let next = press(&mut m, dt(24, 9, 1), "#1", CardAction::Done);
         assert_eq!(
@@ -576,52 +554,11 @@ mod tests {
                 icon: ICON,
             }
         );
-        // 提示清單收掉就全部看過了，不會再跳。
-        let next = press(&mut m, dt(24, 9, 1), NOTICE_KEY, CardAction::Dismiss);
+        // 提示框收掉就看過了，不會再跳。
+        let last = m.notices.last().unwrap().key.clone();
+        let next = press(&mut m, dt(24, 9, 1), &last, CardAction::Dismiss);
         assert!(cards(&next).is_empty());
-    }
-
-    #[test]
-    fn notices_from_the_same_sender_are_listed_together() {
-        let mut m = open(&state_path());
-        send(
-            &mut m,
-            dt(24, 9, 0),
-            Style::Notice,
-            "建置完成",
-            Some("Claude"),
-            None,
-        );
-        send(
-            &mut m,
-            dt(24, 9, 1),
-            Style::Notice,
-            "部署好了",
-            Some("Codex"),
-            None,
-        );
-        let out = send(
-            &mut m,
-            dt(24, 9, 2),
-            Style::Notice,
-            "測試通過",
-            Some("Claude"),
-            None,
-        );
-        assert_eq!(
-            cards(&out),
-            vec![(
-                NOTICE_KEY.into(),
-                Card::NoticeList {
-                    rows: vec![
-                        ("建置完成".into(), "Claude · 09:00".into()),
-                        ("測試通過".into(), "Claude · 09:02".into()),
-                        ("部署好了".into(), "Codex · 09:01".into()),
-                    ],
-                    more: 0,
-                }
-            )]
-        );
+        assert!(m.notices.iter().all(|n| n.key != last));
     }
 
     #[test]
@@ -677,7 +614,7 @@ mod tests {
             Some("Claude"),
             Some("build"),
         );
-        assert_eq!(cards(&out)[0].0, NOTICE_KEY);
+        assert_eq!(cards(&out)[0].0, relay_key(Some("Claude"), "build"));
         assert_eq!(titles(&out), ["建置完成"]);
         // 從提示框改成確認框：提示框收掉，改跳確認框。
         let out = send(
@@ -689,7 +626,7 @@ mod tests {
             Some("build"),
         );
         assert!(out.contains(&Request::Withdraw {
-            key: NOTICE_KEY.into()
+            key: relay_key(Some("Claude"), "build")
         }));
         assert_eq!(titles(&out), ["建置失敗"]);
     }

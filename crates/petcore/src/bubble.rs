@@ -100,10 +100,13 @@ pub enum Card {
         rows: Vec<(String, String)>,
         more: usize,
     },
-    /// 提示清單：好幾則提示框合成一個，版面同錯過的提醒但沒有按鈕，跟提示框一樣自己消失。
+    /// 提示清單：同時有好幾則提示框就合成一個（`card_stack::CardStack::top_card` 合的），版面同錯過的提醒
+    /// 但沒有按鈕，跟提示框一樣自己消失。`relay_log` = 全部都是傳話：「還有 N 則」點了打開傳話紀錄。
     NoticeList {
         rows: Vec<(String, String)>,
         more: usize,
+        #[serde(default)]
+        relay_log: bool,
     },
     Info {
         title: String,
@@ -653,16 +656,20 @@ impl CardPainter {
                 }
             };
 
-        // 清單型的卡：一列一則，左邊名稱、右邊時間，超過的收成「還有 N 則」（點了打開設定看全部）；回傳排到哪裡。
+        // 清單型的卡：一列一則，左邊名稱、右邊時間，超過的收成「還有 N 則」（`link` 有給才能點，點了打開設定看全部）；
+        // 回傳排到哪裡。
         let list_rows = |rows: &[(String, String)],
                          more: usize,
-                         link: More,
+                         link: Option<More>,
                          mut y: f32,
                          texts: &mut Vec<(IDWriteTextLayout, Vector2, Ink)>,
                          buttons: &mut Vec<Button>|
          -> Result<f32> {
             for (name, when) in rows {
-                let (w_layout, w_w, w_h) = self.text(when, &caption, inner_w / 2.0, Some(1.0))?;
+                // 右欄（時間、來源）至少半寬；左邊名稱短的話，把用不到的寬度讓給右欄（天氣的「降雨 0%」才不會被截掉）。
+                let (_, name_w, _) = self.text(name, &body, inner_w, Some(1.0))?;
+                let when_max = (inner_w - name_w - theme::SPACE_3 * s).max(inner_w / 2.0);
+                let (w_layout, w_w, w_h) = self.text(when, &caption, when_max, Some(1.0))?;
                 let (n_layout, _, n_h) =
                     self.text(name, &body, inner_w - w_w - theme::SPACE_3 * s, Some(1.0))?;
                 let row_h = n_h.max(w_h);
@@ -679,18 +686,21 @@ impl CardPainter {
             }
             if more > 0 {
                 let label = format!("還有 {more} 則");
-                let (_, w, h) = self.text(&label, &caption, inner_w, Some(1.0))?;
-                buttons.push(Button {
-                    rect: D2D_RECT_F {
-                        left,
-                        top: y,
-                        right: left + w,
-                        bottom: y + h,
-                    },
-                    label,
-                    press: Press::More(link),
-                    look: Look::Link,
-                });
+                let (layout, w, h) = self.text(&label, &caption, inner_w, Some(1.0))?;
+                match link {
+                    Some(link) => buttons.push(Button {
+                        rect: D2D_RECT_F {
+                            left,
+                            top: y,
+                            right: left + w,
+                            bottom: y + h,
+                        },
+                        label,
+                        press: Press::More(link),
+                        look: Look::Link,
+                    }),
+                    None => texts.push((layout, Vector2 { X: left, Y: y }, Ink::Muted)),
+                }
                 y += h;
             }
             Ok(y)
@@ -744,7 +754,7 @@ impl CardPainter {
                     Ink::Text,
                 ));
                 y = tile_rect.bottom + theme::SPACE_3 * s;
-                y = list_rows(rows, *more, More::Reminders, y, &mut texts, buttons)?;
+                y = list_rows(rows, *more, Some(More::Reminders), y, &mut texts, buttons)?;
                 y += theme::SPACE_3 * s;
                 button_row(
                     y,
@@ -754,7 +764,11 @@ impl CardPainter {
                 y += BUTTON_HEIGHT_DIP * s;
                 (Icon::History, Tint::Accent)
             }
-            Card::NoticeList { rows, more } => {
+            Card::NoticeList {
+                rows,
+                more,
+                relay_log,
+            } => {
                 let count = rows.len() + more;
                 let (t, _, h) = self.text(
                     &format!("有 {count} 件事要跟你說喔～"),
@@ -771,7 +785,8 @@ impl CardPainter {
                     Ink::Text,
                 ));
                 y = tile_rect.bottom + theme::SPACE_3 * s;
-                y = list_rows(rows, *more, More::RelayLog, y, &mut texts, buttons)?;
+                let link = relay_log.then_some(More::RelayLog);
+                y = list_rows(rows, *more, link, y, &mut texts, buttons)?;
                 (Icon::MessageDots, Tint::Accent)
             }
             Card::Speech { .. } => unreachable!("laid out by layout_speech"),
@@ -1388,7 +1403,7 @@ fn row_parts(card: &Card) -> (Icon, String, String, bool) {
             false,
         ),
         Card::Notice { title, time, icon } => (*icon, title.clone(), time.clone(), false),
-        Card::NoticeList { rows, more } => (
+        Card::NoticeList { rows, more, .. } => (
             Icon::MessageDots,
             format!("有 {} 件事要跟你說喔～", rows.len() + more),
             String::new(),

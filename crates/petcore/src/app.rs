@@ -638,7 +638,10 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         app.enqueue(
             "core",
             "info".into(),
-            Card::success(format!("我換成新版 {} 囉～", env!("CARGO_PKG_VERSION")), None),
+            Card::success(
+                format!("我換成新版 {} 囉～", env!("CARGO_PKG_VERSION")),
+                None,
+            ),
         );
     }
     app.tick()?;
@@ -1485,8 +1488,10 @@ impl App {
                 let seq = front.seq;
                 self.finish_card(seq, action);
             }
+            // 上面那區的 ✕：併成清單的那幾則一起收掉。
             Press::Top(action) => {
-                if let Some(seq) = self.cards.top().map(|q| q.seq) {
+                let seqs: Vec<u64> = self.cards.top_items().iter().map(|q| q.seq).collect();
+                for seq in seqs {
                     self.finish_card(seq, action);
                 }
             }
@@ -1504,16 +1509,26 @@ impl App {
             Press::More(More::RelayLog) => self.open_settings(Some(SETTINGS_PAGE_RELAY)),
             Press::More(More::Reminders) => self.open_settings(Some(SETTINGS_PAGE_REMINDERS)),
             Press::Open { top } => {
-                let item = if top {
-                    self.cards.top()
+                let page = if top {
+                    self.top_page()
                 } else {
-                    self.cards.front()
+                    self.cards.front().and_then(|q| card_page(q.owner))
                 };
-                if let Some(page) = item.and_then(|q| card_page(q.owner)) {
+                if let Some(page) = page {
                     self.open_settings(Some(page));
                 }
             }
         }
+    }
+
+    /// 上面那區點了打開哪一頁：顯示的每一則都是同一頁的才算（混了別的功能的清單不知道該開哪頁）。
+    fn top_page(&self) -> Option<&'static str> {
+        let items = self.cards.top_items();
+        let page = card_page(items.first()?.owner)?;
+        items
+            .iter()
+            .all(|q| card_page(q.owner) == Some(page))
+            .then_some(page)
     }
 
     /// 某一則按掉了：核心自己的在這裡處理，其他的告訴丟出它的模組。
@@ -3192,8 +3207,11 @@ impl App {
         self.cards_hovered = hovered;
         self.cards.refresh(hovered);
         let away = idle_input_secs() >= AWAY_SECS;
-        if let Some(q) = self.cards.tick(dt, hovered || away) {
-            self.card_closed(&q, CardAction::Dismiss);
+        let expired = self.cards.tick(dt, hovered || away);
+        if !expired.is_empty() {
+            for q in &expired {
+                self.card_closed(q, CardAction::Dismiss);
+            }
             self.cards.refresh(hovered);
         }
         if std::mem::take(&mut self.chime_due)
@@ -3208,7 +3226,12 @@ impl App {
             card: q.card.clone(),
             opens: card_page(q.owner).is_some(),
         };
-        let top = self.cards.top().map(shown);
+        // 上面那區可能是好幾則併成的提示清單：全部都打得開同一頁（都是傳話）才能點。
+        let top = self.cards.top_card().map(|card| Shown {
+            id: self.cards.top().map_or(0, |q| q.seq),
+            card,
+            opens: self.top_page().is_some(),
+        });
         let front = self.cards.front().map(shown);
         if top.is_some() || front.is_some() {
             let scene = CardScene {

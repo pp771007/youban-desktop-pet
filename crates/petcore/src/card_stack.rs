@@ -1,13 +1,14 @@
 //! 頭上的框排在哪裡（用詞見 `CONTEXT.md`）。分兩區，從桌寵頭頂往上長：
 //!
-//! - **下面那區（貼著桌寵）**：要按的框（確認框、錯過的提醒、新版本）。最前面那個完整顯示，其他的疊在後面。
+//! - **下面那區（貼著桌寵）**：要按的框（確認框、錯過的提醒）。最前面那個完整顯示，其他的疊在後面。
 //!   使用者自己設的提醒排在傳話前面，同一層裡舊的在前面；只有使用者按了才會換下一個。
-//! - **上面那區**：會自己消失的框（提示框、一般通知）。一次一個，照來的順序；不用等下面那區按掉。
+//! - **上面那區**：會自己消失的框（提示框、一般通知）。不用等下面那區按掉。同時有好幾個提示框就併成
+//!   一個提示清單一起顯示（`top_items`），一般通知照來的順序一次一個。
 //!
 //! 新東西都長在上面，下面那個框的位置不會動，使用者正要按的按鈕就不會跑掉。
 //! 只管排序與倒數，不管畫（畫在 `bubble`）；拆出來是為了不開視窗也能測。
 
-use crate::bubble::Card;
+use crate::bubble::{Card, LIST_MAX_ROWS};
 use crate::relay_module;
 
 /// 排隊中的框上限（`docs/PLAN.md`：沒有無上限的集合）。滿了先丟最舊的會自己消失的框。
@@ -17,6 +18,11 @@ const MAX_CARDS: usize = 32;
 const INFO_SECS: f64 = 5.0;
 /// 提示框留多久：比一般通知久，人轉頭過來還看得到。只算人在、滑鼠沒停在框上的時間。
 pub const NOTICE_SECS: f64 = 15.0;
+
+/// 可以跟別的一起併成提示清單的框：提示框。一般通知（存好了、出錯了）各有自己的樣子，照樣一則一則來。
+fn mergeable(card: &Card) -> bool {
+    matches!(card, Card::Notice { .. })
+}
 
 /// 會自己消失的框留幾秒；`None` = 要使用者按掉。
 pub fn linger_secs(card: &Card) -> Option<f64> {
@@ -59,17 +65,21 @@ pub struct CardStack {
 impl CardStack {
     /// 放進一個框；同一個功能的同一個 `key` 原地換掉。回傳 `true` = 有新消息（新的一則、或內容變了），要響。
     pub fn push(&mut self, owner: &'static str, key: String, card: Card) -> bool {
+        // 上面那區正在顯示的框多了一則或內容變了：新的那則也要有完整的時間被看到。
+        let joins_top = self.top().is_some_and(|q| mergeable(&q.card)) && mergeable(&card);
         if let Some(i) = self.position(owner, &key) {
             let item = &mut self.items[i];
             if item.card == card {
                 return false;
             }
-            // 上面那區的框內容變了（提示清單多一則）：新的那則也要有完整的時間被看到。
-            if self.top == Some(item.seq) {
+            if self.top == Some(item.seq) || joins_top {
                 self.top_elapsed = 0.0;
             }
             item.card = card;
             return true;
+        }
+        if joins_top {
+            self.top_elapsed = 0.0;
         }
         if self.items.len() >= MAX_CARDS {
             let drop_at = self
@@ -139,22 +149,66 @@ impl CardStack {
         }
     }
 
-    /// 上面那區的倒數往前走 `dt` 秒（`frozen` = 滑鼠在框上或人不在，停住）。時間到就拿出來交給呼叫端收掉。
-    pub fn tick(&mut self, dt: f64, frozen: bool) -> Option<Item> {
-        let item = self.top()?;
-        let (seq, linger) = (item.seq, linger_secs(&item.card)?);
+    /// 上面那區的倒數往前走 `dt` 秒（`frozen` = 滑鼠在框上或人不在，停住）。時間到就把那一區顯示的全部拿出來交給呼叫端收掉。
+    pub fn tick(&mut self, dt: f64, frozen: bool) -> Vec<Item> {
+        let Some(linger) = self.top().and_then(|q| linger_secs(&q.card)) else {
+            return Vec::new();
+        };
         if !frozen {
             self.top_elapsed += dt;
         }
         if self.top_elapsed < linger {
-            return None;
+            return Vec::new();
         }
-        self.top = None;
-        self.take(seq)
+        self.take_top()
     }
 
+    /// 上面那區顯示的全部拿出來（時間到，或按了 ✕）。
+    pub fn take_top(&mut self) -> Vec<Item> {
+        let seqs: Vec<u64> = self.top_items().iter().map(|q| q.seq).collect();
+        self.top = None;
+        seqs.into_iter().filter_map(|seq| self.take(seq)).collect()
+    }
+
+    /// 上面那區最早進來的那則（決定這一區現在是提示框還是一般通知）。
     pub fn top(&self) -> Option<&Item> {
         self.top.and_then(|seq| self.find(seq))
+    }
+
+    /// 上面那區現在顯示的：提示框同時有好幾則就全部一起（併成提示清單），一般通知一次一則。
+    /// 誰丟的都一樣：哪個功能同時跳好幾個提示框，都不會有在後面排隊、看不到的。
+    pub fn top_items(&self) -> Vec<&Item> {
+        let Some(first) = self.top() else {
+            return Vec::new();
+        };
+        if !mergeable(&first.card) {
+            return vec![first];
+        }
+        self.items.iter().filter(|q| mergeable(&q.card)).collect()
+    }
+
+    /// 上面那區要畫的框：一則照原樣，兩則以上併成提示清單（照進來的先後）。
+    pub fn top_card(&self) -> Option<Card> {
+        match self.top_items().as_slice() {
+            [] => None,
+            [one] => Some(one.card.clone()),
+            many => {
+                let mut rows: Vec<(String, String)> = many
+                    .iter()
+                    .filter_map(|q| match &q.card {
+                        Card::Notice { title, time, .. } => Some((title.clone(), time.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                let more = rows.len().saturating_sub(LIST_MAX_ROWS);
+                rows.truncate(LIST_MAX_ROWS);
+                Some(Card::NoticeList {
+                    rows,
+                    more,
+                    relay_log: many.iter().all(|q| q.owner == relay_module::ID),
+                })
+            }
+        }
     }
 
     /// 上面那區倒數到哪裡（0 = 剛出現，1 = 要收了）。
@@ -262,12 +316,49 @@ mod tests {
         let mut s = CardStack::default();
         s.push(relay_module::ID, "n".into(), notice("建置好了"));
         s.refresh(false);
-        assert!(s.tick(NOTICE_SECS - 1.0, false).is_none());
+        assert!(s.tick(NOTICE_SECS - 1.0, false).is_empty());
         // 停住的時候再久都不會收掉。
-        assert!(s.tick(1000.0, true).is_none());
-        assert!(s.tick(0.5, false).is_none());
-        assert_eq!(title(s.tick(0.5, false).as_ref()), Some("建置好了"));
+        assert!(s.tick(1000.0, true).is_empty());
+        assert!(s.tick(0.5, false).is_empty());
+        assert_eq!(title(s.tick(0.5, false).first()), Some("建置好了"));
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn notices_from_any_feature_show_together_as_one_list() {
+        let mut s = CardStack::default();
+        s.push("weather", "today".into(), notice("今天多雲耶～"));
+        s.refresh(false);
+        s.tick(NOTICE_SECS - 1.0, false);
+        // 後來的併進同一個清單，而且整個清單重新倒數，新的那則也看得完整。
+        s.push("weather", "tomorrow".into(), notice("明天是大晴天耶～"));
+        s.push(reminder_module::ID, "drink".into(), notice("喝水"));
+        s.refresh(false);
+        let Some(Card::NoticeList {
+            rows, relay_log, ..
+        }) = s.top_card()
+        else {
+            panic!("expected a notice list, got {:?}", s.top_card());
+        };
+        let titles: Vec<&str> = rows.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(titles, ["今天多雲耶～", "明天是大晴天耶～", "喝水"]);
+        assert!(
+            !relay_log,
+            "not all relayed: the overflow line opens nothing"
+        );
+        assert!(s.tick(NOTICE_SECS - 1.0, false).is_empty());
+        assert_eq!(s.tick(1.0, false).len(), 3);
+        assert!(s.is_empty());
+    }
+
+    #[test]
+    fn a_plain_info_still_comes_on_its_own() {
+        let mut s = CardStack::default();
+        s.push("core", "info".into(), Card::success("存好了", None));
+        s.push("weather", "today".into(), notice("今天多雲耶～"));
+        s.refresh(false);
+        assert_eq!(s.top_items().len(), 1);
+        assert!(matches!(s.top_card(), Some(Card::Info { .. })));
     }
 
     #[test]

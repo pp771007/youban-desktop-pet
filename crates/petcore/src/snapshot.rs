@@ -260,6 +260,20 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                     ("磁碟剩不到 10%".into(), "備份腳本 · 14:06".into()),
                 ],
                 more: 3,
+                relay_log: true,
+            },
+            None,
+        ),
+        // 不同功能的提示框同時跳：併成一個清單（「還有 N 則」不能點，因為不全是傳話）。
+        (
+            Card::NoticeList {
+                rows: vec![
+                    ("今天多雲耶～".into(), "北區 · 20～27 度 · 降雨 0%".into()),
+                    ("明天是大晴天耶～".into(), "北區 · 17～29 度 · 降雨 0%".into()),
+                    ("看看遠方，讓眼睛休息".into(), "14:30".into()),
+                ],
+                more: 0,
+                relay_log: false,
             },
             None,
         ),
