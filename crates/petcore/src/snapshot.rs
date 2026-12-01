@@ -355,6 +355,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let stacked = CardScene {
         top: Some(notice),
         progress: 0.6,
+        top_waiting: 0,
         front: Some(Shown {
             id: 1,
             card: reminder,
@@ -373,6 +374,21 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         },
         Some(3),
     ));
+    // 上面那區後面還有在排隊的：露出邊、騎一個「+N」（只給看）。
+    for top_waiting in [1, 3] {
+        scenes.push((
+            CardScene {
+                top: Some(Shown {
+                    id: 3,
+                    card: Card::success("幫你記住 5 個視窗囉～", None),
+                    opens: false,
+                }),
+                top_waiting,
+                ..CardScene::default()
+            },
+            None,
+        ));
+    }
     let mut sheet = Sheet { tiles: Vec::new() };
     for palette in [&theme::LIGHT, &theme::DARK] {
         for (scene, hover) in &scenes {

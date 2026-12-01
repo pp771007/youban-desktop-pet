@@ -200,6 +200,8 @@ pub struct Scene {
     pub top: Option<Shown>,
     /// 上面那區倒數到哪裡（0～1）。
     pub progress: f32,
+    /// 上面那區排在現在這則後面的則數（畫成疊起來的框加「+N」，只給看、點不了）。
+    pub top_waiting: usize,
     /// 下面那區最前面那則（沒有框時放講話泡泡）。
     pub front: Option<Shown>,
     /// 疊在最前面那則後面的，照先後；攤開時列出來的就是這些。
@@ -354,8 +356,10 @@ struct Layout {
     height: i32,
     /// 由上往下；最後一塊帶尾巴。
     blocks: Vec<Block>,
-    /// 疊在下面那區後面露出來的邊（遠的先畫）。
-    edges: Vec<D2D_RECT_F>,
+    /// 疊在框後面露出來的邊（遠的先畫），與它屬於哪一區。
+    edges: Vec<(Zone, D2D_RECT_F)>,
+    /// 上面那區的「+N」：只給看，不是按鈕。
+    counts: Vec<(D2D_RECT_F, String)>,
     tail_x: f32,
     /// 卡片寬度（講話泡泡跟著字數變，其他固定）。
     card_w: f32,
@@ -494,6 +498,7 @@ impl CardPainter {
         let mut blocks = Vec::new();
         let mut buttons = Vec::new();
         let mut edges = Vec::new();
+        let mut counts = Vec::new();
         let mut y = margin;
 
         if let Some(top) = &scene.top {
@@ -501,8 +506,30 @@ impl CardPainter {
             let close = CLOSE_DIP * s;
             // 標題右邊讓出 ✕ 的位置（框內留白之外還要再讓多少）。
             let reserve = (close + inset - theme::SPACE_4 * s + theme::SPACE_1 * s).max(0.0);
+            // 後面還有在排隊的：跟下面那區一樣露出一兩層邊，上緣騎一個「+N」。
+            let edge_count = scene.top_waiting.min(EDGES_MAX);
+            if scene.top_waiting > 0 {
+                y += (edge_count as f32 * EDGE_STEP_DIP * s).max(BADGE_HEIGHT_DIP * s / 2.0);
+            }
             let mut own = Vec::new();
             let block = self.card_block(&top.card, s, margin, y, Zone::Top, reserve, &mut own)?;
+            for k in (1..=edge_count).rev() {
+                let (dy, dx) = (k as f32 * EDGE_STEP_DIP * s, k as f32 * EDGE_INSET_DIP * s);
+                edges.push((
+                    Zone::Top,
+                    D2D_RECT_F {
+                        left: block.rect.left + dx,
+                        top: block.rect.top - dy,
+                        right: block.rect.right - dx,
+                        bottom: block.rect.bottom - dy,
+                    },
+                ));
+            }
+            if scene.top_waiting > 0 {
+                let label = format!("+{}", scene.top_waiting);
+                let rect = self.badge_rect(&label, block.rect, s)?;
+                counts.push((rect, label));
+            }
             buttons.push(Button {
                 rect: D2D_RECT_F {
                     left: block.rect.right - inset - close,
@@ -541,27 +568,20 @@ impl CardPainter {
             let block = self.card_block(&front.card, s, margin, y, Zone::Front, 0.0, &mut own)?;
             for k in (1..=edge_count).rev() {
                 let (dy, dx) = (k as f32 * EDGE_STEP_DIP * s, k as f32 * EDGE_INSET_DIP * s);
-                edges.push(D2D_RECT_F {
-                    left: block.rect.left + dx,
-                    top: block.rect.top - dy,
-                    right: block.rect.right - dx,
-                    bottom: block.rect.bottom - dy,
-                });
+                edges.push((
+                    Zone::Front,
+                    D2D_RECT_F {
+                        left: block.rect.left + dx,
+                        top: block.rect.top - dy,
+                        right: block.rect.right - dx,
+                        bottom: block.rect.bottom - dy,
+                    },
+                ));
             }
             if stack {
                 let label = format!("+{}", scene.more());
-                let badge_font = self.formats.as_ref().expect("formats ready").badge.clone();
-                let (_, text_w, _) = self.text(&label, &badge_font, card_w, Some(1.0))?;
-                let h = BADGE_HEIGHT_DIP * s;
-                let w = (text_w + 2.0 * theme::SPACE_2 * s).max(h * 1.5);
-                let right = block.rect.right - theme::SPACE_4 * s;
                 buttons.push(Button {
-                    rect: D2D_RECT_F {
-                        left: right - w,
-                        top: block.rect.top - h / 2.0,
-                        right,
-                        bottom: block.rect.top + h / 2.0,
-                    },
+                    rect: self.badge_rect(&label, block.rect, s)?,
                     label,
                     press: Press::Toggle,
                     look: Look::Badge,
@@ -582,11 +602,27 @@ impl CardPainter {
             height: (bottom + TAIL_HEIGHT_DIP * s + margin).ceil() as i32,
             blocks,
             edges,
+            counts,
             tail_x,
             card_w,
             buttons,
         });
         Ok(())
+    }
+
+    /// 「+N」的位置：騎在框的上緣、靠右。
+    fn badge_rect(&mut self, label: &str, card: D2D_RECT_F, s: f32) -> Result<D2D_RECT_F> {
+        let badge_font = self.formats.as_ref().expect("formats ready").badge.clone();
+        let (_, text_w, _) = self.text(label, &badge_font, CARD_WIDTH_DIP * s, Some(1.0))?;
+        let h = BADGE_HEIGHT_DIP * s;
+        let w = (text_w + 2.0 * theme::SPACE_2 * s).max(h * 1.5);
+        let right = card.right - theme::SPACE_4 * s;
+        Ok(D2D_RECT_F {
+            left: right - w,
+            top: card.top - h / 2.0,
+            right,
+            bottom: card.top + h / 2.0,
+        })
     }
 
     /// 一個框；左上角在 (`x0`, `y0`)。版型：左上角一個圓形圖示，文字排在它右邊，按鈕橫跨整個框的寬度。
@@ -1019,6 +1055,7 @@ impl CardPainter {
                 glyphs: Vec::new(),
             }],
             edges: Vec::new(),
+            counts: Vec::new(),
             tail_x,
             card_w,
             buttons: Vec::new(),
@@ -1106,8 +1143,8 @@ impl CardPainter {
             for (bi, block) in l.blocks.iter().enumerate() {
                 let transform = transform_of(block.zone);
                 rt.SetTransform(&transform);
-                if block.zone == Zone::Front {
-                    for edge in &l.edges {
+                for (zone, edge) in &l.edges {
+                    if *zone == block.zone {
                         popup_shadow(rt, brush, *edge, radius, s, palette);
                         let r = D2D1_ROUNDED_RECT {
                             rect: *edge,
@@ -1265,37 +1302,7 @@ impl CardPainter {
                             (false, true) => palette.accent_hover,
                             _ => palette.accent,
                         };
-                        let h = b.rect.bottom - b.rect.top;
-                        brush.SetColor(&fill.d2d());
-                        rt.FillRoundedRectangle(
-                            &D2D1_ROUNDED_RECT {
-                                rect: b.rect,
-                                radiusX: h / 2.0,
-                                radiusY: h / 2.0,
-                            },
-                            &*brush,
-                        );
-                        // 框的底色描一圈，跟後面露出的邊分開。
-                        brush.SetColor(&palette.surface_raised.d2d());
-                        rt.DrawRoundedRectangle(
-                            &D2D1_ROUNDED_RECT {
-                                rect: b.rect,
-                                radiusX: h / 2.0,
-                                radiusY: h / 2.0,
-                            },
-                            &*brush,
-                            s * 1.5,
-                            None,
-                        );
-                        brush.SetColor(&palette.on_accent.d2d());
-                        rt.DrawText(
-                            &label,
-                            &badge_font,
-                            &b.rect,
-                            &*brush,
-                            D2D1_DRAW_TEXT_OPTIONS_NONE,
-                            DWRITE_MEASURING_MODE_NATURAL,
-                        );
+                        draw_badge(rt, brush, b.rect, &label, &badge_font, fill, palette, s);
                     }
                     Look::Link => {
                         brush.SetColor(
@@ -1370,6 +1377,20 @@ impl CardPainter {
                     Look::Row | Look::Card => {}
                 }
             }
+            rt.SetTransform(&transform_of(Zone::Top));
+            for (rect, text) in &l.counts {
+                let label: Vec<u16> = text.encode_utf16().collect();
+                draw_badge(
+                    rt,
+                    brush,
+                    *rect,
+                    &label,
+                    &badge_font,
+                    palette.accent,
+                    palette,
+                    s,
+                );
+            }
             rt.SetTransform(&Matrix3x2::identity());
             rt.EndDraw(None, None)
         }
@@ -1387,6 +1408,41 @@ impl CardPainter {
         self.layout_scene(scene, s, 0.5)?;
         self.paint(palette, s, hover, pressed, [1.0; ZONES], scene.progress)?;
         Ok(self.canvas.size())
+    }
+}
+
+/// 「+N」小膠囊：底色 `fill`，外面用框的底色描一圈，跟後面露出的邊分開。
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_badge(
+    rt: &ID2D1DCRenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    rect: D2D_RECT_F,
+    label: &[u16],
+    font: &IDWriteTextFormat,
+    fill: Rgba,
+    palette: &Palette,
+    s: f32,
+) {
+    let h = rect.bottom - rect.top;
+    let pill = D2D1_ROUNDED_RECT {
+        rect,
+        radiusX: h / 2.0,
+        radiusY: h / 2.0,
+    };
+    unsafe {
+        brush.SetColor(&fill.d2d());
+        rt.FillRoundedRectangle(&pill, brush);
+        brush.SetColor(&palette.surface_raised.d2d());
+        rt.DrawRoundedRectangle(&pill, brush, s * 1.5, None);
+        brush.SetColor(&palette.on_accent.d2d());
+        rt.DrawText(
+            label,
+            font,
+            &rect,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
     }
 }
 

@@ -187,6 +187,16 @@ impl CardStack {
         self.items.iter().filter(|q| mergeable(&q.card)).collect()
     }
 
+    /// 上面那區還在排隊、要等現在這則收掉才輪到的則數（頭上畫成疊起來的框加「+N」）。
+    pub fn top_waiting(&self) -> usize {
+        let shown = self.top_items().len();
+        self.items
+            .iter()
+            .filter(|q| linger_secs(&q.card).is_some())
+            .count()
+            .saturating_sub(shown)
+    }
+
     /// 上面那區要畫的框：一則照原樣，兩則以上併成提示清單（照進來的先後）。
     pub fn top_card(&self) -> Option<Card> {
         match self.top_items().as_slice() {
@@ -309,6 +319,34 @@ mod tests {
         s.refresh(false);
         assert_eq!(title(s.front()), Some("審 PR"));
         assert_eq!(title(s.top()), Some("建置好了"));
+    }
+
+    #[test]
+    fn cards_waiting_behind_the_top_one_are_counted() {
+        let mut s = CardStack::default();
+        s.push(
+            "windowRestore",
+            "info".into(),
+            Card::success("幫你記住 5 個視窗囉～", None),
+        );
+        s.push("weather", "today".into(), notice("今天多雲耶～"));
+        s.push("reminders", "r".into(), notice("喝水"));
+        s.push(relay_module::ID, "a".into(), confirm("審 PR"));
+        s.refresh(false);
+        assert!(matches!(s.top().map(|q| &q.card), Some(Card::Info { .. })));
+        assert_eq!(
+            s.top_waiting(),
+            2,
+            "two notices wait; the confirm is not in the top area"
+        );
+        s.take_top();
+        s.refresh(false);
+        assert_eq!(
+            s.top_items().len(),
+            2,
+            "the two notices show together as one list"
+        );
+        assert_eq!(s.top_waiting(), 0);
     }
 
     #[test]

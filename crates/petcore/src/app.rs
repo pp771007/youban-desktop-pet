@@ -3390,6 +3390,7 @@ impl App {
             let scene = CardScene {
                 top,
                 progress: self.cards.top_progress(),
+                top_waiting: self.cards.top_waiting(),
                 front,
                 behind: self.cards.behind().iter().map(|q| q.card.clone()).collect(),
                 waiting: self.modules.waiting(),
