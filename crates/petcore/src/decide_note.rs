@@ -11,7 +11,7 @@ use windows::core::{HSTRING, Result};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::bubble::popup_shadow;
-use crate::decide::MAX_CHARS;
+use crate::decide::{MAX_CHARS, MAX_SLIPS};
 use crate::icons::{Icon, Icons};
 use crate::render::{Canvas, Gfx, TRANSPARENT};
 use crate::theme::{self, Palette, Rgba};
@@ -523,6 +523,20 @@ impl NotePainter {
             text(rt, "交給我～", &f.button, label, b)?;
             if ready {
                 self.hits.push((NoteHit::Start, start));
+                // 按鈕左邊：寫了幾張（打完按 Enter 字就不見了，紙條掉在牠腳邊，看這裡最快）。
+                let count = D2D_RECT_F {
+                    left: card.left + pad,
+                    right: start.left - theme::SPACE_2 * s,
+                    ..start
+                };
+                b.SetColor(&p.text_muted.d2d());
+                text(
+                    rt,
+                    &format!("{} / {MAX_SLIPS} 張", sc.slips),
+                    &f.body,
+                    count,
+                    b,
+                )?;
             }
 
             // 圖示最後畫（會改掉畫布的 transform）。
