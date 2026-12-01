@@ -202,6 +202,8 @@ const MENU_HIDE_PET: u32 = 17;
 const MENU_SHOW_PET: u32 = 18;
 /// 桌寵清單最底下：開設定的桌寵頁（下載、新增桌寵）。
 const MENU_PET_SETTINGS: u32 = 19;
+/// 打開點心、球那一層（本身不會被選到）。
+const MENU_PLAY: u32 = 20;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 const SETTINGS_PAGE_PETS: &str = "pets";
@@ -1849,8 +1851,17 @@ impl App {
             },
         );
         if !self.user_hidden {
-            entries.push(Item::entry(MENU_FEED, "餵點心", Icon::Cookie));
-            entries.push(Item::entry(MENU_BALL, "丟球", Icon::Ball));
+            entries.push(Entry::Item(Item {
+                id: MENU_PLAY,
+                label: "互動".into(),
+                icon: Some(Icon::Cookie),
+                picture: None,
+                checked: false,
+                children: vec![
+                    Item::entry(MENU_FEED, "餵點心", Icon::Cookie),
+                    Item::entry(MENU_BALL, "丟球", Icon::Ball),
+                ],
+            }));
         }
         for group in self.modules.menu(local_now(), &self.config) {
             let mut items: Vec<Entry> = group

@@ -435,13 +435,23 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         checked: false,
         children: children.clone(),
     };
+    let play = vec![
+        Item::entry(31, "餵點心", Icon::Cookie),
+        Item::entry(32, "丟球", Icon::Ball),
+    ];
     let main = vec![
         Entry::Header("桌寵".into()),
         Item::entry(20, "隱藏桌寵", Icon::EyeOff),
         Item::entry(1, "陪你第 12 天", Icon::Heart),
         Entry::Item(switch.clone()),
-        Item::entry(3, "餵點心", Icon::Cookie),
-        Item::entry(4, "丟球", Icon::Ball),
+        Entry::Item(Item {
+            id: 3,
+            label: "互動".into(),
+            icon: Some(Icon::Cookie),
+            picture: None,
+            checked: false,
+            children: play.clone(),
+        }),
         Entry::Header("提醒".into()),
         Item::entry(5, "新增提醒…", Icon::Bell),
         Entry::Header("視窗歸位".into()),
@@ -480,6 +490,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         for (entries, hover) in [
             (main.clone(), Some(3)),
             (children.clone(), Some(3)),
+            (play.clone(), Some(1)),
             (hidden.clone(), Some(1)),
         ] {
             let (w, h) = menus.render(entries, palette, s, hover)?;
