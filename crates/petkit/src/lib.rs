@@ -18,6 +18,8 @@ pub mod paths;
 pub mod pet_download;
 pub mod relay_log;
 pub mod reminders;
+pub mod secrets;
 pub mod sheet;
 pub mod states;
 pub mod update_status;
+pub mod weather;
