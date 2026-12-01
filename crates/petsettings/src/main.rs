@@ -32,8 +32,6 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::watch::DataWatch;
 
-/// 也用來找已經開著的設定視窗（只開一個）；跟 `tauri.conf.json` 的視窗 title、`ui/index.html` 的 `<title>` 一致。
-const WINDOW_TITLE: &str = "柚伴設定";
 const PAGE_FLAG: &str = "--page";
 const PREVIEW_COUNT: usize = 5;
 const AUTOSTART_FLAG: &str = "--autostart";
@@ -755,7 +753,7 @@ fn focus_existing() -> bool {
             std::mem::forget(_guard);
             return false;
         }
-        if let Ok(hwnd) = FindWindowW(PCWSTR::null(), &HSTRING::from(WINDOW_TITLE)) {
+        if let Ok(hwnd) = FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::SETTINGS_WINDOW_TITLE)) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
             let _ = SetForegroundWindow(hwnd);
         }

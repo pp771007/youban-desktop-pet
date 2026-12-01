@@ -751,6 +751,26 @@ fn area_rect(a: Area) -> Rect {
     }
 }
 
+/// 設定程式開著就叫它關（跟按它右上角的 ✕ 一樣）。先確認那個視窗真的是設定程式開的：只看標題的話，
+/// 剛好同名的別的視窗也會被關掉。
+fn close_settings() {
+    let Ok(hwnd) =
+        (unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::SETTINGS_WINDOW_TITLE)) })
+    else {
+        return;
+    };
+    let ours = window_restore::window_exe(hwnd).is_some_and(|exe| {
+        Path::new(&exe)
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(paths::SETTINGS_EXE))
+    });
+    if ours {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 /// 現在的天氣要不要在頭上演：下雨、打雷、下雪，或白天很熱；其他（多雲、晴天不熱）不演。
 fn weather_fx(now: &petkit::weather::Hour, clock: chrono::NaiveDateTime) -> Option<WeatherFx> {
     use chrono::Timelike;
@@ -1677,7 +1697,7 @@ impl App {
                 };
                 self.show_weather_fx(fx, self.now());
             }
-            ipc::CMD_QUIT => self.quit(),
+            ipc::CMD_QUIT => self.exit(),
             ipc::CMD_CHECK_UPDATE => self.check_update_now(),
             ipc::CMD_APPLY_UPDATE => self.update_now(),
             _ => self.broadcast(&ModuleEvent::Command(&v)),
@@ -1863,7 +1883,7 @@ impl App {
         let pets = std::mem::take(&mut self.menu_pets);
         log!("menu pick {id}");
         match id {
-            MENU_EXIT => self.quit(),
+            MENU_EXIT => self.exit(),
             MENU_ADD_REMINDER => self.open_settings(Some(SETTINGS_PAGE_REMINDERS)),
             MENU_RELAY_LOG => self.open_settings(Some(SETTINGS_PAGE_RELAY)),
             MENU_SETTINGS => self.open_settings(None),
@@ -1912,6 +1932,13 @@ impl App {
         unsafe {
             let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
+    }
+
+    /// 使用者（或解除安裝程式）要柚伴結束：開著的設定程式一起關。
+    /// 自動更新重開核心走 `quit`，不關設定程式：更新只要一下子，設定畫面不該跟著消失。
+    fn exit(&self) {
+        close_settings();
+        self.quit();
     }
 
     fn open_settings(&mut self, page: Option<&str>) {

@@ -55,6 +55,10 @@ fn ask(hwnd: HWND, msg: u32, lparam: LPARAM) -> u64 {
     unsafe { SendMessageW(hwnd, msg, Some(WPARAM(0)), Some(lparam)) }.0 as u64
 }
 
+/// 設定程式的視窗標題（`tauri.conf.json` 的 `title`、`ui/index.html` 的 `<title>` 要一樣）：設定程式用它找已經開著的自己，
+/// 核心結束時用它把設定程式一起關掉。
+pub const SETTINGS_WINDOW_TITLE: &str = "柚伴設定";
+
 pub const CMD_SAVE_LAYOUT: &str = "saveLayout";
 pub const CMD_RESTORE_LAYOUT: &str = "restoreLayout";
 /// 改一個視窗記下的位置並馬上搬過去 `{"id", "left", "top", "width", "height"}`（`id` 是視窗代碼）。

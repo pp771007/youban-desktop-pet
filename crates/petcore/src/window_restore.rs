@@ -419,7 +419,8 @@ fn monitor_geometry() -> Vec<[i32; 4]> {
     out
 }
 
-fn window_exe(hwnd: HWND) -> Option<String> {
+/// 視窗是哪支程式開的（完整路徑）。
+pub fn window_exe(hwnd: HWND) -> Option<String> {
     unsafe {
         if !IsWindow(Some(hwnd)).as_bool() {
             return None;
