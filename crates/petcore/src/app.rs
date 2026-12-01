@@ -1854,7 +1854,7 @@ impl App {
             entries.push(Entry::Item(Item {
                 id: MENU_PLAY,
                 label: "互動".into(),
-                icon: Some(Icon::Cookie),
+                icon: Some(Icon::Yarn),
                 picture: None,
                 checked: false,
                 children: vec![

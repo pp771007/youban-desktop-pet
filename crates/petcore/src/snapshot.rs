@@ -447,7 +447,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Entry::Item(Item {
             id: 3,
             label: "互動".into(),
-            icon: Some(Icon::Cookie),
+            icon: Some(Icon::Yarn),
             picture: None,
             checked: false,
             children: play.clone(),
