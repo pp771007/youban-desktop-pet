@@ -25,8 +25,9 @@ pub const MAX_CHARS: usize = 16;
 const HISTORY_MAX: usize = 3;
 const YES: &str = "要";
 const NO: &str = "不要";
-/// 貼上一段文字時，這些符號都當成分隔（一行一個之外，常見的「拉麵、便當、滷肉飯」也拆得開）。
-const SEPARATORS: [char; 7] = ['\n', '\r', '\t', '、', ',', '，', ';'];
+/// 貼上或按 Enter 時，這些符號都當成分隔（一行一個之外，常見的「拉麵、便當、滷肉飯」也拆得開）。
+/// 空白不算：「7-11 御飯糰」這種一個選項裡本來就有空白。
+const SEPARATORS: [char; 8] = ['\n', '\r', '\t', '、', ',', '，', ';', '；'];
 
 /// 紙條多寬（以桌寵身高計）。
 pub const SLIP_PER_HEIGHT: f32 = 0.34;
@@ -73,7 +74,7 @@ const REFILL_GAP_SECS: f64 = 0.1;
 /// 紙條跟牠的腳底差這麼多個身高以內算同一層（地面或同一個視窗頂）。
 const SAME_LEVEL_HEIGHTS: f32 = 0.3;
 
-/// 把一段文字拆成選項（貼上時用）：去掉空白、太長的截掉、空的不要。
+/// 把一段文字拆成選項（貼上、按 Enter 時用）：去掉空白、太長的截掉、空的不要。
 pub fn split_options(text: &str) -> Vec<String> {
     text.split(SEPARATORS)
         .map(clip)
@@ -950,8 +951,8 @@ mod tests {
     #[test]
     fn pasted_text_splits_into_options() {
         assert_eq!(
-            split_options("拉麵、便當, 滷肉飯\n\n 麥當勞 "),
-            ["拉麵", "便當", "滷肉飯", "麥當勞"]
+            split_options("拉麵、便當, 滷肉飯\n\n 麥當勞 ；7-11 御飯糰"),
+            ["拉麵", "便當", "滷肉飯", "麥當勞", "7-11 御飯糰"]
         );
         assert_eq!(clip(&"字".repeat(30)).chars().count(), MAX_CHARS);
     }

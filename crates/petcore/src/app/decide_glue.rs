@@ -529,9 +529,11 @@ impl App {
             }
             NoteInput::Key(vk, ctrl) => match VIRTUAL_KEY(vk) {
                 VK_RETURN if n.text.is_empty() => act = Some(NoteHit::Start),
+                // 一行打了「拉麵、便當」也照貼上的規則拆成好幾張，不然會變成一張、被當成問要不要。
                 VK_RETURN => {
-                    let t = n.text.take();
-                    slot.d.add(&t, &self.pet, &env);
+                    for p in decide::split_options(&n.text.take()) {
+                        slot.d.add(&p, &self.pet, &env);
+                    }
                 }
                 VK_BACK => {
                     if !n.text.backspace()
