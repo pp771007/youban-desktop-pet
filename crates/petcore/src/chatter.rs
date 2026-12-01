@@ -323,7 +323,6 @@ const IDLE_CHAT: &[&str] = &[
     "謝謝你每天陪我",
     "不管多忙，我都在這裡",
     "今天有什麼開心的事嗎？",
-    "外面天氣好嗎？",
     "我會乖乖待著不吵你",
     "要不要一起發呆？",
     "加油加油～我幫你打氣",
@@ -415,6 +414,45 @@ const USER_IDLE_CHAT: &[&str] = &[
     "{user}，喝口水吧～",
     "{user}今天也要開心喔～",
 ];
+/// 不知道外面天氣時才問（天氣功能開著、抓得到天氣就改講下面那幾組）。
+const ASK_WEATHER_CHAT: &[&str] = &["外面天氣好嗎？"];
+/// 天氣功能抓到的「現在」的天氣：有這個就不講季節話（季節話會跟實際天氣打架：十月也可能很熱）。
+const RAIN_CHAT: &[&str] = &[
+    "外面在下雨耶，好想窩著～",
+    "下雨了，出門記得帶傘喔",
+    "聽雨聲好好睡喔～",
+    "雨滴滴答答的，好有氣氛～",
+];
+const THUNDER_CHAT: &[&str] = &[
+    "打雷了！我有點怕怕…",
+    "外面在打雷耶，有你在旁邊就不怕了",
+    "轟隆隆～雷好大聲喔",
+];
+const SNOW_CHAT: &[&str] = &["外面在下雪耶！好想去玩～", "下雪了！好冷好冷～"];
+const FOG_CHAT: &[&str] = &["外面霧霧的耶～", "起霧了，出門要小心喔"];
+const SUNNY_CHAT: &[&str] = &[
+    "外面太陽好大耶～",
+    "天氣好好，好想出去曬太陽",
+    "今天的陽光好舒服喔～",
+];
+const HOT_CHAT: &[&str] = &[
+    "好熱喔～我快融化了",
+    "今天好熱，多喝水喔",
+    "好想吃冰喔～",
+    "熱到不想動了…",
+];
+const COLD_CHAT: &[&str] = &[
+    "好冷喔，你有穿暖嗎？",
+    "手冷冷的，喝杯熱的吧",
+    "冷到我縮成一團了",
+    "好想吃火鍋喔～",
+];
+/// 現在的氣溫到這裡以上算很熱、以下算很冷（中央氣象署的大陸冷氣團是臺北低溫 14 度以下）。
+const HOT_FROM: f32 = 32.0;
+const COLD_UNTIL: f32 = 14.0;
+/// 白天才講太陽（晴天的晚上講「太陽好大」很怪）。
+const SUNNY_HOURS: std::ops::Range<u32> = 8..17;
+
 /// 閒聊時混進去的季節話（月份照臺灣的天氣分）。
 const SPRING_CHAT: &[&str] = &[
     "春天到了，花開了嗎？",
@@ -686,6 +724,8 @@ pub struct Ctx {
     pub name: Option<String>,
     /// 牠怎麼叫使用者（沒設是 `None`）。
     pub user_name: Option<String>,
+    /// 現在的天氣（天氣功能關著、或還沒抓到是 `None`）。
+    pub weather: Option<petkit::weather::Hour>,
 }
 
 /// 打招呼、歡迎回來時叫使用者的名字：「小明，早安！」。
@@ -896,7 +936,7 @@ impl Chatter {
                     });
                 }
                 let pet_chat = self.pet_chat.clone();
-                let mut pool = idle_lines(ctx.clock, ctx.workday);
+                let mut pool = idle_lines(ctx.clock, ctx.workday, ctx.weather.as_ref());
                 pool.extend(pet_chat.iter().map(String::as_str));
                 return Some(self.say(&pool, None, now));
             }
@@ -1105,15 +1145,44 @@ fn season_lines(clock: NaiveDateTime) -> &'static [&'static str] {
     }
 }
 
-/// 這個時候可以講的閒聊：共用的＋季節＋時段＋上班日或放假。
-fn idle_lines(clock: NaiveDateTime, workday: bool) -> Vec<&'static str> {
+/// 照現在的天氣講的話（可能好幾組：又下雨又冷）。沒什麼特別的（多雲、二十幾度）就沒有。
+fn weather_lines(now: &petkit::weather::Hour, clock: NaiveDateTime) -> Vec<&'static str> {
+    use petkit::weather::Sky;
+    let sky: &[&str] = match now.sky {
+        Sky::Rain => RAIN_CHAT,
+        Sky::Thunder => THUNDER_CHAT,
+        Sky::Snow => SNOW_CHAT,
+        Sky::Fog => FOG_CHAT,
+        Sky::Clear if SUNNY_HOURS.contains(&clock.hour()) => SUNNY_CHAT,
+        _ => &[],
+    };
+    let temp: &[&str] = if now.temp >= HOT_FROM {
+        HOT_CHAT
+    } else if now.temp <= COLD_UNTIL {
+        COLD_CHAT
+    } else {
+        &[]
+    };
+    [sky, temp].concat()
+}
+
+/// 這個時候可以講的閒聊：共用的＋天氣（不知道天氣就講季節話、問天氣好不好）＋時段＋上班日或放假。
+fn idle_lines(
+    clock: NaiveDateTime,
+    workday: bool,
+    weather: Option<&petkit::weather::Hour>,
+) -> Vec<&'static str> {
     let part = match part_of_day(clock) {
         PartOfDay::Morning | PartOfDay::Noon | PartOfDay::Afternoon => DAYTIME_CHAT,
         PartOfDay::Evening => EVENING_CHAT,
         PartOfDay::Late => LATE_CHAT,
     };
     let day = if workday { WORKDAY_CHAT } else { DAY_OFF_CHAT };
-    [IDLE_CHAT, season_lines(clock), part, day].concat()
+    let outside = match weather {
+        Some(now) => weather_lines(now, clock),
+        None => [season_lines(clock), ASK_WEATHER_CHAT].concat(),
+    };
+    [IDLE_CHAT, &outside, part, day].concat()
 }
 
 /// `official` = 辦公日曆上今天的國定假日名稱。
@@ -1169,7 +1238,31 @@ mod tests {
             asleep: false,
             name: None,
             user_name: None,
+            weather: None,
         }
+    }
+
+    #[test]
+    fn idle_chat_follows_the_real_weather_instead_of_the_season() {
+        use petkit::weather::{Hour, Sky};
+        let clock = at(2026, 7, 15, 10, 0);
+        let rainy_cold = Hour {
+            at: clock,
+            temp: 13.0,
+            rain_chance: 80,
+            sky: Sky::Rain,
+        };
+        let lines = idle_lines(clock, true, Some(&rainy_cold));
+        assert!(RAIN_CHAT.iter().chain(COLD_CHAT).all(|s| lines.contains(s)));
+        assert!(
+            !lines
+                .iter()
+                .any(|s| SUMMER_CHAT.contains(s) && !COLD_CHAT.contains(s))
+        );
+        assert!(!lines.contains(&ASK_WEATHER_CHAT[0]));
+        let unknown = idle_lines(clock, true, None);
+        assert!(SUMMER_CHAT.iter().all(|s| unknown.contains(s)));
+        assert!(unknown.contains(&ASK_WEATHER_CHAT[0]));
     }
 
     /// 從 `now` 開始每秒 tick 一次，跑 `secs` 秒（時鐘跟著走），收集講過的話。
@@ -1456,7 +1549,7 @@ mod tests {
         assert!(
             unnamed
                 .iter()
-                .all(|s| idle_lines(at(2026, 11, 23, 20, 0), true).contains(&s.as_str())),
+                .all(|s| idle_lines(at(2026, 11, 23, 20, 0), true, None).contains(&s.as_str())),
             "{unnamed:?}"
         );
         assert_eq!(

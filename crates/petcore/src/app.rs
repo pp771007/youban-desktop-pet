@@ -133,6 +133,8 @@ const CHIME_GAP_SECS: f64 = 3.0;
 /// 多久看一次要不要下載新的辦公日曆（真的下載還要看上次是何時）。
 const HOLIDAY_CHECK_SECS: f64 = 3600.0;
 const UPDATE_CHECK_SECS: f64 = 3600.0;
+/// 天氣快取超過幾次更新間隔還沒換新（一直抓不到），閒聊與特效就當作不知道現在的天氣。
+const WEATHER_STALE_AFTER_REFRESHES: i32 = 2;
 const UPDATE_CARD_KEY: &str = "update";
 /// 休息提醒的卡（核心自己的，按「稍後」時核心自己處理）。
 const REST_CARD_KEY: &str = "rest";
@@ -3001,7 +3003,24 @@ impl App {
             asleep: self.pet.state() == states::SLEEP,
             name: self.config.given_name(&self.pack.id).map(str::to_owned),
             user_name: self.config.user_name().map(str::to_owned),
+            weather: self.weather_now(clock),
         }
+    }
+
+    /// 現在的天氣：天氣功能開著、快取是現在這個鄉鎮與來源的、而且不太舊才算數
+    /// （天氣模組平常每 `REFRESH` 更新一次，抓不到時舊的資料留著，太舊就當不知道）。
+    fn weather_now(&self, clock: chrono::NaiveDateTime) -> Option<petkit::weather::Hour> {
+        if !self.config.features.weather {
+            return None;
+        }
+        let cache = self
+            .weather
+            .as_ref()
+            .filter(|c| c.matches(&self.config.weather_town, self.config.weather_source))?;
+        let fetched = cache.fetched_at?;
+        (clock - fetched <= weather_module::REFRESH * WEATHER_STALE_AFTER_REFRESHES)
+            .then(|| petkit::weather::current(&cache.hours, clock))
+            .flatten()
     }
 
     /// 看辦公日曆（含使用者在提醒頁手動設的「這天放假／上班」）；同一天只算一次。
