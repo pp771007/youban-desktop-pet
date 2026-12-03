@@ -29,15 +29,39 @@ pub const SIZE_CHOICES_DIP: [u32; 3] = [96, DEFAULT_SIZE_DIP, 176];
 /// 多久沒碰電腦就睡著。
 pub const DEFAULT_SLEEP_AFTER_SECS: u64 = 300;
 
-/// 確認框按「稍後」展開幾個選項。
-pub const SNOOZE_COUNT: usize = 3;
-pub const DEFAULT_SNOOZE_MINUTES: [u32; SNOOZE_COUNT] = [5, 15, 60];
+/// 確認框按「稍後」最多展開幾個選項：框上一排放 3 個，最多兩排。
+pub const SNOOZE_MAX: usize = 6;
+pub const DEFAULT_SNOOZE_MINUTES: [u32; 3] = [5, 15, 60];
+/// 「明天這時候」。
+pub const SNOOZE_TOMORROW: u32 = 24 * 60;
 /// 設定裡「稍後」的時間可以挑哪些（分鐘）。
-pub const SNOOZE_OPTIONS: [u32; 11] = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240];
+pub const SNOOZE_OPTIONS: [u32; 12] = [
+    5,
+    10,
+    15,
+    20,
+    30,
+    45,
+    60,
+    90,
+    120,
+    180,
+    240,
+    SNOOZE_TOMORROW,
+];
+/// 專注、休息提醒的「稍後」是把剛結束的那一段延長：只列這個以內的，延長一天沒有意義。
+pub const SNOOZE_SHORT_MAX: u32 = 60;
+
+/// 自己消失的框（提示框、提示清單）留幾秒：比一般通知久，人轉頭過來還看得到。
+pub const DEFAULT_NOTICE_SECS: u32 = 15;
+/// 設定裡可以挑的秒數；設定檔被手改成範圍外的，照最近的那頭算。
+pub const NOTICE_SECS_CHOICES: [u32; 5] = [5, 10, DEFAULT_NOTICE_SECS, 30, 60];
 
 /// 「稍後」按鈕上的字（提醒卡與設定程式共用）：整點寫幾小時，其他寫幾分鐘。
 pub fn snooze_label(minutes: u32) -> String {
-    if minutes >= 60 && minutes.is_multiple_of(60) {
+    if minutes == SNOOZE_TOMORROW {
+        "明天".to_string()
+    } else if minutes >= 60 && minutes.is_multiple_of(60) {
         format!("{} 小時", minutes / 60)
     } else {
         format!("{minutes} 分鐘")
@@ -70,8 +94,10 @@ pub struct Config {
     pub reminder_sound: bool,
     /// 全螢幕時桌寵躲起來了，提醒卡照樣跳（放在螢幕右下角）；關著就等離開全螢幕才跳。
     pub remind_in_fullscreen: bool,
-    /// 確認框按「稍後」展開的選項（分鐘）；畫的時候由小排到大、重複的只留一個。
-    pub snooze_minutes: [u32; SNOOZE_COUNT],
+    /// 確認框按「稍後」展開的選項（分鐘）；畫的時候照 `snooze_choices` 整理過。
+    pub snooze_minutes: Vec<u32>,
+    /// 自己消失的框留幾秒（只算人在、滑鼠沒停在框上的時間）；用的時候讀 `notice_linger_secs`。
+    pub notice_secs: u32,
     /// 每天看一次有沒有新版，有就自動下載、找空檔換上。
     pub auto_update: bool,
     /// 設定程式、提醒卡、講話泡泡、右鍵選單用淺色還是深色。
@@ -240,7 +266,8 @@ impl Default for Config {
             hide_in_fullscreen: true,
             reminder_sound: true,
             remind_in_fullscreen: false,
-            snooze_minutes: DEFAULT_SNOOZE_MINUTES,
+            snooze_minutes: DEFAULT_SNOOZE_MINUTES.to_vec(),
+            notice_secs: DEFAULT_NOTICE_SECS,
             auto_update: true,
             color_scheme: ColorScheme::default(),
             announce_new_windows: true,
@@ -281,6 +308,27 @@ impl Config {
         write_atomic(
             path,
             &serde_json::to_vec_pretty(self).map_err(io::Error::other)?,
+        )
+    }
+
+    /// 框上「稍後」要列哪些：由小排到大、0 和重複的拿掉、最多 `SNOOZE_MAX` 個（設定檔是文字檔，可能被手改過）。
+    /// `short` = 專注、休息提醒的框，只留 `SNOOZE_SHORT_MAX` 以內的；一個都不剩就用預設的。
+    pub fn snooze_choices(&self, short: bool) -> Vec<u32> {
+        let fits = |m: &u32| *m > 0 && (!short || *m <= SNOOZE_SHORT_MAX);
+        let mut v: Vec<u32> = self.snooze_minutes.iter().copied().filter(fits).collect();
+        if v.is_empty() {
+            v = DEFAULT_SNOOZE_MINUTES.into_iter().filter(fits).collect();
+        }
+        v.sort_unstable();
+        v.dedup();
+        v.truncate(SNOOZE_MAX);
+        v
+    }
+
+    pub fn notice_linger_secs(&self) -> u32 {
+        self.notice_secs.clamp(
+            NOTICE_SECS_CHOICES[0],
+            NOTICE_SECS_CHOICES[NOTICE_SECS_CHOICES.len() - 1],
         )
     }
 
@@ -325,6 +373,27 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snooze_choices_are_tidied_and_short_cards_only_get_short_ones() {
+        let c = Config {
+            snooze_minutes: vec![SNOOZE_TOMORROW, 15, 0, 90, 15, 5, 10, 20, 30],
+            ..Config::default()
+        };
+        assert_eq!(c.snooze_choices(false), [5, 10, 15, 20, 30, 90]);
+        assert_eq!(c.snooze_choices(true), [5, 10, 15, 20, 30]);
+        let long_only = Config {
+            snooze_minutes: vec![120, SNOOZE_TOMORROW],
+            ..Config::default()
+        };
+        assert_eq!(long_only.snooze_choices(true), DEFAULT_SNOOZE_MINUTES);
+        let old: Config = serde_json::from_str(r#"{ "snoozeMinutes": [5, 15, 60] }"#).unwrap();
+        assert_eq!(
+            old.snooze_choices(false),
+            [5, 15, 60],
+            "a three-slot file from before still loads"
+        );
+    }
 
     #[test]
     fn missing_fields_take_defaults() {

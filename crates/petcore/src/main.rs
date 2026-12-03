@@ -96,8 +96,9 @@ WHICH ONE
   --confirm  A box with Done / Later buttons. Stays until the user presses Done,
              and comes back if Youban restarts. Use it when the user has to act
              or decide: review a PR, answer a question, a job failed.
-  --notice   Disappears by itself after {notice_secs} seconds (the countdown waits
-             while the user is away). Use it for FYI: build passed, task finished.
+  --notice   Disappears by itself after a while (the user sets how long, {notice_secs}
+             seconds by default; the countdown waits while the user is away).
+             Use it for FYI: build passed, task finished.
              Notices arriving together merge into one list.
   When unsure, use --notice. Do not send one for every small step.
 
@@ -159,7 +160,7 @@ CLAUDE CODE HOOKS
   Pass arguments to Youban.exe directly (Node spawn, Python subprocess,
   PowerShell); going through Git Bash garbles non-ASCII text.
 "#,
-        notice_secs = card_stack::NOTICE_SECS,
+        notice_secs = petkit::config::DEFAULT_NOTICE_SECS,
         sent = RELAY_EXIT_SENT,
         not_running = RELAY_EXIT_NOT_RUNNING,
         usage = RELAY_EXIT_USAGE,

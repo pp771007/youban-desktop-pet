@@ -457,7 +457,7 @@ impl Module for ReminderModule {
                         ctx.now + Duration::minutes(i64::from(*minutes)),
                     );
                 }
-                if *action != CardAction::OpenSnooze {
+                if !action.is_snooze_menu() {
                     self.state.pending.remove(*key);
                 }
                 self.save_state(ctx.now);

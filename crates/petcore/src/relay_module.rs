@@ -293,7 +293,7 @@ impl Module for RelayModule {
                     self.notices.remove(i);
                 } else if let Some(i) = self.shown.iter().position(|m| m.key == *key) {
                     match action {
-                        CardAction::OpenSnooze => return,
+                        CardAction::OpenSnooze | CardAction::CloseSnooze => return,
                         CardAction::Snooze(minutes) => {
                             let until = ctx.now + Duration::minutes(i64::from(*minutes));
                             self.snoozed.push((self.shown.remove(i), until));

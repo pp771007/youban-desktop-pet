@@ -14,23 +14,20 @@ use crate::relay_module;
 /// 排隊中的框上限（`docs/PLAN.md`：沒有無上限的集合）。滿了先丟最舊的會自己消失的框。
 /// 要按的框不靠這裡保存（各功能自己存著），傳話一次也最多放 `relay_module::MAX_SHOWN` 個進來，正常用不會撞到。
 const MAX_CARDS: usize = 32;
-/// 一般通知留多久。
+/// 一般通知留多久。提示框留多久是使用者設的（`CardStack::notice_secs`）。
 const INFO_SECS: f64 = 5.0;
-/// 提示框留多久：比一般通知久，人轉頭過來還看得到。只算人在、滑鼠沒停在框上的時間。
-pub const NOTICE_SECS: f64 = 15.0;
 
 /// 可以跟別的一起併成提示清單的框：提示框。一般通知（存好了、出錯了）各有自己的樣子，照樣一則一則來。
 fn mergeable(card: &Card) -> bool {
     matches!(card, Card::Notice { .. })
 }
 
-/// 會自己消失的框留幾秒；`None` = 要使用者按掉。
-pub fn linger_secs(card: &Card) -> Option<f64> {
-    match card {
-        Card::Info { .. } => Some(INFO_SECS),
-        Card::Notice { .. } | Card::NoticeList { .. } => Some(NOTICE_SECS),
-        _ => None,
-    }
+/// 會自己消失的框（放上面那區）；`false` = 要使用者按掉。
+pub fn lingers(card: &Card) -> bool {
+    matches!(
+        card,
+        Card::Info { .. } | Card::Notice { .. } | Card::NoticeList { .. }
+    )
 }
 
 /// 下面那區的先後：使用者自己設的（提醒、休息、新版本）先，別的程式傳來的後。
@@ -47,8 +44,9 @@ pub struct Item {
     pub card: Card,
 }
 
-#[derive(Default)]
 pub struct CardStack {
+    /// 提示框、提示清單留幾秒（只算人在、滑鼠沒停在框上的時間）；核心每一格照設定更新。
+    pub notice_secs: f64,
     items: Vec<Item>,
     next_seq: u64,
     /// 使用者在攤開的清單點了哪一則：它當最前面，直到處理掉。
@@ -64,7 +62,32 @@ pub struct CardStack {
     pub expanded: bool,
 }
 
+impl Default for CardStack {
+    fn default() -> Self {
+        Self {
+            notice_secs: f64::from(petkit::config::DEFAULT_NOTICE_SECS),
+            items: Vec::new(),
+            next_seq: 0,
+            picked: None,
+            front: None,
+            top: None,
+            top_elapsed: 0.0,
+            top_expanded: false,
+            expanded: false,
+        }
+    }
+}
+
 impl CardStack {
+    /// 會自己消失的框留幾秒；`None` = 要使用者按掉。
+    fn linger_secs(&self, card: &Card) -> Option<f64> {
+        match card {
+            Card::Info { .. } => Some(INFO_SECS),
+            Card::Notice { .. } | Card::NoticeList { .. } => Some(self.notice_secs),
+            _ => None,
+        }
+    }
+
     /// 放進一個框；同一個功能的同一個 `key` 原地換掉。回傳 `true` = 有新消息（新的一則、或內容變了），要響。
     pub fn push(&mut self, owner: &'static str, key: String, card: Card) -> bool {
         // 上面那區正在顯示的框多了一則或內容變了：新的那則也要有完整的時間被看到。
@@ -87,7 +110,7 @@ impl CardStack {
             let drop_at = self
                 .items
                 .iter()
-                .position(|q| linger_secs(&q.card).is_some())
+                .position(|q| lingers(&q.card))
                 .unwrap_or(0);
             let dropped = self.items.remove(drop_at);
             crate::log!("card queue full; dropped {}:{}", dropped.owner, dropped.key);
@@ -130,11 +153,7 @@ impl CardStack {
     /// 每一格呼叫一次，決定兩區各放哪一則。`hovered` = 滑鼠在框上：這時下面那區不換人（換了會按錯）。
     pub fn refresh(&mut self, hovered: bool) {
         if self.top.is_none_or(|seq| self.find(seq).is_none()) {
-            self.top = self
-                .items
-                .iter()
-                .find(|q| linger_secs(&q.card).is_some())
-                .map(|q| q.seq);
+            self.top = self.items.iter().find(|q| lingers(&q.card)).map(|q| q.seq);
             self.top_elapsed = 0.0;
             self.top_expanded = false;
         }
@@ -154,7 +173,7 @@ impl CardStack {
 
     /// 上面那區的倒數往前走 `dt` 秒（`frozen` = 滑鼠在框上或人不在，停住）。時間到就把那一區顯示的全部拿出來交給呼叫端收掉。
     pub fn tick(&mut self, dt: f64, frozen: bool) -> Vec<Item> {
-        let Some(linger) = self.top().and_then(|q| linger_secs(&q.card)) else {
+        let Some(linger) = self.top().and_then(|q| self.linger_secs(&q.card)) else {
             return Vec::new();
         };
         if !frozen {
@@ -195,7 +214,7 @@ impl CardStack {
         let shown = self.top_items().len();
         self.items
             .iter()
-            .filter(|q| linger_secs(&q.card).is_some())
+            .filter(|q| lingers(&q.card))
             .count()
             .saturating_sub(shown)
     }
@@ -228,7 +247,7 @@ impl CardStack {
     /// 上面那區倒數到哪裡（0 = 剛出現，1 = 要收了）。
     pub fn top_progress(&self) -> f32 {
         self.top()
-            .and_then(|q| linger_secs(&q.card))
+            .and_then(|q| self.linger_secs(&q.card))
             .map_or(0.0, |linger| {
                 (self.top_elapsed / linger).clamp(0.0, 1.0) as f32
             })
@@ -265,11 +284,7 @@ impl CardStack {
     }
 
     fn pending(&self) -> Vec<&Item> {
-        let mut v: Vec<&Item> = self
-            .items
-            .iter()
-            .filter(|q| linger_secs(&q.card).is_none())
-            .collect();
+        let mut v: Vec<&Item> = self.items.iter().filter(|q| !lingers(&q.card)).collect();
         v.sort_by_key(|q| (tier(q.owner), q.seq));
         v
     }
@@ -358,7 +373,7 @@ mod tests {
         let mut s = CardStack::default();
         s.push(relay_module::ID, "n".into(), notice("建置好了"));
         s.refresh(false);
-        assert!(s.tick(NOTICE_SECS - 1.0, false).is_empty());
+        assert!(s.tick(s.notice_secs - 1.0, false).is_empty());
         // 停住的時候再久都不會收掉。
         assert!(s.tick(1000.0, true).is_empty());
         assert!(s.tick(0.5, false).is_empty());
@@ -371,7 +386,7 @@ mod tests {
         let mut s = CardStack::default();
         s.push("weather", "today".into(), notice("今天多雲耶～"));
         s.refresh(false);
-        s.tick(NOTICE_SECS - 1.0, false);
+        s.tick(s.notice_secs - 1.0, false);
         // 後來的併進同一個清單，而且整個清單重新倒數，新的那則也看得完整。
         s.push("weather", "tomorrow".into(), notice("明天是大晴天耶～"));
         s.push(reminder_module::ID, "drink".into(), notice("喝水"));
@@ -381,7 +396,7 @@ mod tests {
         };
         let titles: Vec<&str> = rows.iter().map(|(t, _)| t.as_str()).collect();
         assert_eq!(titles, ["今天多雲耶～", "明天是大晴天耶～", "喝水"]);
-        assert!(s.tick(NOTICE_SECS - 1.0, false).is_empty());
+        assert!(s.tick(s.notice_secs - 1.0, false).is_empty());
         assert_eq!(s.tick(1.0, false).len(), 3);
         assert!(s.is_empty());
     }
@@ -458,6 +473,21 @@ mod tests {
             s.push(reminder_module::ID, i.to_string(), confirm("提醒"));
         }
         assert_eq!(s.len(), MAX_CARDS);
-        assert!(s.iter().all(|q| linger_secs(&q.card).is_none()));
+        assert!(s.iter().all(|q| !lingers(&q.card)));
+    }
+
+    #[test]
+    fn a_notice_stays_as_long_as_the_user_set() {
+        let mut s = CardStack {
+            notice_secs: 60.0,
+            ..CardStack::default()
+        };
+        s.push(relay_module::ID, "n".into(), notice("建置好了"));
+        s.refresh(false);
+        assert!(
+            s.tick(59.0, false).is_empty(),
+            "still there before the set time"
+        );
+        assert_eq!(title(s.tick(1.0, false).first()), Some("建置好了"));
     }
 }

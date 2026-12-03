@@ -1534,9 +1534,9 @@ impl App {
                 let Some(front) = self.cards.front_mut() else {
                     return;
                 };
-                if action == CardAction::OpenSnooze {
+                if action.is_snooze_menu() {
                     if let Card::Confirm { snooze_open, .. } = &mut front.card {
-                        *snooze_open = true;
+                        *snooze_open = action == CardAction::OpenSnooze;
                     }
                     return;
                 }
@@ -1652,6 +1652,7 @@ impl App {
                 let action = match v["action"].as_str().unwrap_or_default() {
                     "done" => Some(CardAction::Done),
                     "openSnooze" => Some(CardAction::OpenSnooze),
+                    "closeSnooze" => Some(CardAction::CloseSnooze),
                     "dismiss" => Some(CardAction::Dismiss),
                     "snooze" => Some(CardAction::Snooze(v["minutes"].as_u64().unwrap_or(5) as u32)),
                     _ => None,
@@ -3375,6 +3376,7 @@ impl App {
         }
         let dt = (now - self.last_cards_tick).clamp(0.0, MAX_CARD_DT);
         self.last_cards_tick = now;
+        self.cards.notice_secs = f64::from(self.config.notice_linger_secs());
         let hovered = self.bubble.hovered();
         if self.cards_hovered && !hovered {
             self.cards.expanded = false;
@@ -3417,7 +3419,13 @@ impl App {
                 behind: self.cards.behind().iter().map(|q| q.card.clone()).collect(),
                 waiting: self.modules.waiting(),
                 expanded: self.cards.expanded,
-                snooze: Snooze(self.config.snooze_minutes),
+                snooze: Snooze(
+                    self.config
+                        .snooze_choices(self.cards.front().is_some_and(|q| {
+                            q.owner == focus_module::ID
+                                || (q.owner == "core" && q.key == REST_CARD_KEY)
+                        })),
+                ),
             };
             self.bubble.set_scene(scene, now);
         } else {

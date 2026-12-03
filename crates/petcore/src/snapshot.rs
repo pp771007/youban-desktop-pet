@@ -311,7 +311,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let mut scenes: Vec<(CardScene, Option<usize>)> = samples
         .into_iter()
         .map(|(card, hover)| {
-            let transient = card_stack::linger_secs(&card).is_some();
+            let transient = card_stack::lingers(&card);
             // 傳話的框（圖示是對話框的那些）點了會打開傳話紀錄。
             let opens = matches!(
                 &card,
@@ -334,13 +334,31 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                 CardScene {
                     front: shown,
                     // 「稍後」展開的那張用不是預設的時間：看得到「分鐘」「小時」兩種字放不放得下。
-                    snooze: Snooze([10, 90, 120]),
+                    snooze: Snooze(vec![10, 90, 120]),
                     ..CardScene::default()
                 }
             };
             (scene, hover)
         })
         .collect();
+    // 「稍後」選滿 `SNOOZE_MAX` 個：排成兩排；滑過「返回」。
+    scenes.push((
+        CardScene {
+            front: Some(Shown {
+                id: 1,
+                card: Card::Confirm {
+                    title: "回覆客戶的信".into(),
+                    time: "Claude・柚伴 · 16:40".into(),
+                    snooze_open: true,
+                    icon: Icon::MessageDots,
+                },
+                opens: false,
+            }),
+            snooze: Snooze(vec![5, 15, 30, 60, 120, petkit::config::SNOOZE_TOMORROW]),
+            ..CardScene::default()
+        },
+        Some(0),
+    ));
     let reminder = Card::Confirm {
         title: "繳電話費".into(),
         time: "14:00".into(),

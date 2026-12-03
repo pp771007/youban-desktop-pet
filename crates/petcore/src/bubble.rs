@@ -27,6 +27,10 @@ const GLYPH_DIP: f32 = 22.0;
 /// 圖示底色：主題色的淡色版（透明度）。
 const TILE_TINT_ALPHA: f32 = 0.16;
 const BUTTON_HEIGHT_DIP: f32 = 36.0;
+/// 框上一排最多幾顆按鈕（「稍後」最多 `config::SNOOZE_MAX` 個，排成兩排）。
+const BUTTONS_PER_ROW: usize = 3;
+/// 「稍後」展開後回到「完成／稍後」的那個字。
+const SNOOZE_BACK: &str = "返回";
 const TAIL_WIDTH_DIP: f32 = 20.0;
 const TAIL_HEIGHT_DIP: f32 = 10.0;
 /// 尾巴尖端離桌寵頭頂的距離。
@@ -168,27 +172,26 @@ impl Tint {
 pub enum CardAction {
     Done,
     OpenSnooze,
+    /// 「稍後」展開後按「返回」：回到「完成／稍後」。
+    CloseSnooze,
     Snooze(u32),
     Dismiss,
 }
 
-/// 「稍後」展開後的選項（分鐘，設定裡的 `snooze_minutes`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Snooze(pub [u32; config::SNOOZE_COUNT]);
-
-impl Default for Snooze {
-    fn default() -> Self {
-        Self(config::DEFAULT_SNOOZE_MINUTES)
+impl CardAction {
+    /// 只是打開／收起「稍後」的選項，框還在、不算按掉。
+    pub fn is_snooze_menu(self) -> bool {
+        matches!(self, Self::OpenSnooze | Self::CloseSnooze)
     }
 }
 
-impl Snooze {
-    /// 由小排到大，0 和重複的拿掉（設定檔是文字檔，可能被手改過）。
-    fn choices(&self) -> Vec<u32> {
-        let mut v: Vec<u32> = self.0.iter().copied().filter(|&m| m > 0).collect();
-        v.sort_unstable();
-        v.dedup();
-        v
+/// 「稍後」展開後的選項（分鐘），已經照 `Config::snooze_choices` 整理過。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snooze(pub Vec<u32>);
+
+impl Default for Snooze {
+    fn default() -> Self {
+        Self(config::DEFAULT_SNOOZE_MINUTES.to_vec())
     }
 }
 
@@ -538,7 +541,7 @@ impl CardPainter {
                 y,
                 Zone::Top,
                 reserve,
-                scene.snooze,
+                &scene.snooze,
                 &mut own,
             )?;
             for k in (1..=edge_count).rev() {
@@ -600,7 +603,7 @@ impl CardPainter {
                 y,
                 Zone::Front,
                 0.0,
-                scene.snooze,
+                &scene.snooze,
                 &mut own,
             )?;
             for k in (1..=edge_count).rev() {
@@ -673,7 +676,7 @@ impl CardPainter {
         y0: f32,
         zone: Zone,
         reserve: f32,
-        snooze: Snooze,
+        snooze: &Snooze,
         buttons: &mut Vec<Button>,
     ) -> Result<Block> {
         let pad = theme::SPACE_4 * s;
@@ -705,19 +708,23 @@ impl CardPainter {
             _ => Press::Front(action),
         };
 
+        // 一排最多 `BUTTONS_PER_ROW` 個、一樣寬，多的換下一排靠左；回傳排到哪裡。
         let button_row =
             |y: f32, items: Vec<(String, CardAction, bool)>, buttons: &mut Vec<Button>| {
                 let gap = theme::SPACE_2 * s;
-                let n = items.len() as f32;
-                let w = (inner_w - gap * (n - 1.0)) / n;
+                let cols = items.len().clamp(1, BUTTONS_PER_ROW) as f32;
+                let w = (inner_w - gap * (cols - 1.0)) / cols;
+                let row_h = BUTTON_HEIGHT_DIP * s;
+                let rows = items.len().div_ceil(BUTTONS_PER_ROW).max(1) as f32;
                 for (i, (label, action, primary)) in items.into_iter().enumerate() {
-                    let x = left + i as f32 * (w + gap);
+                    let x = left + (i % BUTTONS_PER_ROW) as f32 * (w + gap);
+                    let top = y + (i / BUTTONS_PER_ROW) as f32 * (row_h + gap);
                     buttons.push(Button {
                         rect: D2D_RECT_F {
                             left: x,
-                            top: y,
+                            top,
                             right: x + w,
-                            bottom: y + BUTTON_HEIGHT_DIP * s,
+                            bottom: top + row_h,
                         },
                         label,
                         press: wrap(action),
@@ -728,6 +735,7 @@ impl CardPainter {
                         },
                     });
                 }
+                y + rows * row_h + (rows - 1.0) * gap
             };
 
         // 清單型的卡：一列一則，左邊名稱、右邊時間，超過的收成「還有 N 則」（點了做 `link`）；
@@ -784,7 +792,25 @@ impl CardPainter {
                 snooze_open,
                 icon,
             } => {
-                let (t, _, h) = self.text(time, &caption, text_w, Some(1.0))?;
+                // 「稍後」展開時，時間那一行的右邊放「返回」，按錯了回得去。
+                let mut time_w = text_w;
+                if *snooze_open {
+                    let (_, w, h) = self.text(SNOOZE_BACK, &caption, inner_w, Some(1.0))?;
+                    let right = left + inner_w;
+                    buttons.push(Button {
+                        rect: D2D_RECT_F {
+                            left: right - w,
+                            top: y,
+                            right,
+                            bottom: y + h,
+                        },
+                        label: SNOOZE_BACK.to_string(),
+                        press: wrap(CardAction::CloseSnooze),
+                        look: Look::Link,
+                    });
+                    time_w = (text_w - w - theme::SPACE_2 * s).max(0.0);
+                }
+                let (t, _, h) = self.text(time, &caption, time_w, Some(1.0))?;
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Muted));
                 y += h;
                 let (t, _, h) = self.text(title, &title_fmt, text_w, Some(TITLE_MAX_LINES))?;
@@ -792,9 +818,9 @@ impl CardPainter {
                 y = (y + h).max(tile_rect.bottom) + theme::SPACE_4 * s;
                 let items = if *snooze_open {
                     snooze
-                        .choices()
-                        .into_iter()
-                        .map(|m| (config::snooze_label(m), CardAction::Snooze(m), false))
+                        .0
+                        .iter()
+                        .map(|&m| (config::snooze_label(m), CardAction::Snooze(m), false))
                         .collect()
                 } else {
                     vec![
@@ -802,8 +828,7 @@ impl CardPainter {
                         ("稍後".to_string(), CardAction::OpenSnooze, false),
                     ]
                 };
-                button_row(y, items, buttons);
-                y += BUTTON_HEIGHT_DIP * s;
+                y = button_row(y, items, buttons);
                 (*icon, Tint::Accent)
             }
             Card::Notice { title, time, icon } => {
@@ -828,12 +853,11 @@ impl CardPainter {
                 y = tile_rect.bottom + theme::SPACE_3 * s;
                 y = list_rows(rows, *more, More::Reminders, y, &mut texts, buttons)?;
                 y += theme::SPACE_3 * s;
-                button_row(
+                y = button_row(
                     y,
                     vec![("全部完成".to_string(), CardAction::Dismiss, true)],
                     buttons,
                 );
-                y += BUTTON_HEIGHT_DIP * s;
                 (Icon::History, Tint::Accent)
             }
             Card::NoticeList { rows, more } => {
