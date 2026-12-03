@@ -31,7 +31,14 @@ pub fn save_workspaces(list: Workspaces) -> CmdResult<()> {
         .map_err(|e| e.to_string())
 }
 
-/// 每個 Claude 項目開回來會接哪一場（清單上顯示它的標題）。
+/// 每一項開回來的樣子（清單上顯示）：Claude 接哪一場、命令列從哪個資料夾開。都用項目 id 當鍵。
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Hints {
+    sessions: HashMap<String, SessionHint>,
+    folders: HashMap<String, String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionHint {
@@ -40,27 +47,33 @@ pub struct SessionHint {
 }
 
 #[tauri::command]
-pub fn workspace_sessions() -> HashMap<String, SessionHint> {
+pub fn workspace_hints() -> Hints {
     let list = load_workspaces();
     let state: State = load_json(&paths::workspace_state_file()).unwrap_or_default();
-    list.list
-        .iter()
-        .flat_map(|w| &w.items)
-        .filter_map(|item| {
-            let ItemKind::Claude { folder, .. } = &item.kind else {
-                return None;
-            };
-            let id = workspace::resume_target(item, &state)?;
-            let title = workspace::session_title_of(folder, id).unwrap_or_default();
-            Some((
-                item.id.clone(),
-                SessionHint {
-                    id: id.to_owned(),
-                    title,
-                },
-            ))
-        })
-        .collect()
+    let mut hints = Hints::default();
+    for item in list.list.iter().flat_map(|w| &w.items) {
+        match &item.kind {
+            ItemKind::Claude { folder, .. } => {
+                if let Some(id) = workspace::resume_target(item, &state) {
+                    let title = workspace::session_title_of(folder, id).unwrap_or_default();
+                    hints.sessions.insert(
+                        item.id.clone(),
+                        SessionHint {
+                            id: id.to_owned(),
+                            title,
+                        },
+                    );
+                }
+            }
+            ItemKind::Shell { .. } => {
+                if let Some(folder) = workspace::shell_folder(item, &state) {
+                    hints.folders.insert(item.id.clone(), folder.to_owned());
+                }
+            }
+            ItemKind::App { .. } => {}
+        }
+    }
+    hints
 }
 
 /// 叫核心掃目前畫面上的視窗（`ipc::send` 等核心做完才回來），再讀它寫的結果。

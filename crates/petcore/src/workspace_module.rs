@@ -11,29 +11,36 @@ use std::time::{Duration, Instant, SystemTime};
 use petkit::config::write_atomic;
 use petkit::ipc::{CMD_CAPTURE_WINDOWS, CMD_OPEN_WORKSPACE};
 use petkit::workspace::{
-    self, Binding, Capture, Item, ItemKind, OpenWindow, Resume, RunningClaude, State, Tab,
-    Workspace, Workspaces,
+    self, Binding, Capture, ClaudeRun, Item, ItemKind, OpenWindow, Resume, RunningClaude,
+    RunningShell, ShellProcess, State, Tab, Workspace, Workspaces,
 };
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, PROPERTYKEY};
+use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
+use windows::Win32::Foundation::{
+    CloseHandle, FILETIME, HANDLE, HLOCAL, HWND, LPARAM, LocalFree, PROPERTYKEY,
+};
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToBSTR};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CoCreateInstance, IDispatch, IPersistFile, STGM_READ,
 };
+use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_VM_READ,
 };
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    IShellLinkW, IShellWindows, IWebBrowser2, PathCreateFromUrlW, SEE_MASK_FLAG_NO_UI,
-    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW, ShellLink, ShellWindows,
+    CommandLineToArgvW, IShellLinkW, IShellWindows, IWebBrowser2, PathCreateFromUrlW,
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW, ShellLink,
+    ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetClassNameW, GetWindow,
-    GetWindowThreadProcessId, IsWindow, IsZoomed, SW_MAXIMIZE, SW_SHOWNORMAL, ShowWindow,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_SHOWNORMAL,
+    ShowWindow,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 
@@ -60,8 +67,12 @@ const REPLACE_AFTER: Duration = Duration::from_secs(3);
 /// 結果框最多念幾個名字，其餘講「等 N 個」。
 const NAMES_IN_REPORT: usize = 3;
 const TERMINAL_EXE: &str = "windowsterminal.exe";
-const CLAUDE_SHELLS: [&str; 3] = ["powershell.exe", "pwsh.exe", "cmd.exe"];
-const CONSOLE_CLASSES: [&str; 2] = ["PseudoConsoleWindow", "ConsoleWindowClass"];
+/// 認得的命令列：Claude 在哪一種裡面跑（開回來用同一種），沒跑 Claude 的分頁也只記這幾種。
+const SHELLS: [&str; 3] = ["powershell.exe", "pwsh.exe", "cmd.exe"];
+const CONSOLE_CLASSES: [&str; 2] = ["PseudoConsoleWindow", CLASSIC_CONSOLE_CLASS];
+const CLASSIC_CONSOLE_CLASS: &str = "ConsoleWindowClass";
+/// Windows Terminal 的視窗。VS Code 這類程式裡的終端機也有 `PseudoConsoleWindow`，但不算終端機視窗。
+const TERMINAL_CLASS: &str = "CASCADIA_HOSTING_WINDOW_CLASS";
 const START_MENU_PROGRAMS: &str = "Microsoft\\Windows\\Start Menu\\Programs";
 /// 「開始」選單裡 Chrome 的捷徑放在「Chrome 應用程式」資料夾，往下找兩層就夠。
 const SHORTCUT_SEARCH_DEPTH: usize = 2;
@@ -73,6 +84,13 @@ const PID_REUSE_SLACK_MS: i64 = 60_000;
 /// FILETIME（1601 年起、100 奈秒）→ epoch 毫秒。
 const FILETIME_TICKS_PER_MS: u64 = 10_000;
 const FILETIME_EPOCH_OFFSET_MS: i64 = 11_644_473_600_000;
+/// 讀別的行程的資料夾與命令列：64 位元行程的 PEB 裡 `ProcessParameters` 的位置，
+/// 以及它裡面 `CurrentDirectory`、`CommandLine` 這兩個 UNICODE_STRING 的位置（Windows 沒有公開的 API 可讀資料夾）。
+const PEB_PARAMETERS: usize = 0x20;
+const PARAMETERS_CURRENT_DIRECTORY: usize = 0x38;
+const PARAMETERS_COMMAND_LINE: usize = 0x70;
+/// 不合理地長就不讀（讀壞了不要配一大塊記憶體）。
+const PROCESS_STRING_MAX_BYTES: usize = 64 * 1024;
 
 pub struct WorkspaceModule {
     paths: Paths,
@@ -136,8 +154,8 @@ impl WorkspaceModule {
 
     fn track(&mut self) {
         self.last_track = Some(Instant::now());
-        let running = running_claudes_only();
-        if workspace::track(&self.list, &mut self.state, &running) {
+        let scan = Scan::now();
+        if workspace::track(&self.list, &mut self.state, &scan.running(), &scan.shells) {
             self.persist_state();
         }
     }
@@ -154,48 +172,76 @@ impl WorkspaceModule {
     }
 
     /// 掃目前畫面上的視窗，寫給設定程式讓使用者勾。
+    /// 終端機視窗（含舊式的命令提示字元視窗）拆成每個分頁一項：跑 Claude 的、沒跑的命令列，照開的先後排。
     fn capture(&mut self) {
-        let running = running_claudes();
+        let scan = Scan::now();
         let windows = window_restore::list_windows(false);
         let folders = explorer_folders();
         let mut items = Vec::new();
         self.captured.clear();
         for (hwnd, e) in &windows {
             let maximized = unsafe { IsZoomed(HWND(*hwnd as _)) }.as_bool();
-            if workspace::file_name(&e.exe) == TERMINAL_EXE {
-                let mut here: Vec<&(RunningClaude, String)> = running
-                    .iter()
-                    .filter(|(r, _)| r.window == Some(*hwnd))
-                    .collect();
-                if !here.is_empty() {
-                    here.sort_by_key(|(r, _)| r.started);
-                    let owner = new_id();
-                    for (i, (r, shell)) in here.into_iter().enumerate() {
-                        let id = if i == 0 { owner.clone() } else { new_id() };
-                        self.captured.insert(
-                            id.clone(),
-                            Binding {
-                                window: Some(*hwnd),
-                                session: Some(r.session.clone()),
-                            },
-                        );
-                        items.push(item_at(
-                            id,
-                            folder_label(&r.folder),
-                            ItemKind::Claude {
-                                folder: r.folder.clone(),
-                                resume: Resume::Latest,
-                                session: Some(r.session.clone()),
-                                args: String::new(),
-                                shell: shell.clone(),
-                                tab_of: (i > 0).then(|| owner.clone()),
-                            },
-                            e,
-                            maximized,
-                        ));
+            let mut tabs: Vec<(i64, String, ItemKind, Binding)> = Vec::new();
+            let terminal = is_terminal_window(*hwnd);
+            for c in scan
+                .claudes
+                .iter()
+                .filter(|c| terminal && c.running.window == Some(*hwnd))
+            {
+                let r = &c.running;
+                tabs.push((
+                    r.started,
+                    folder_label(&r.folder),
+                    ItemKind::Claude {
+                        folder: r.folder.clone(),
+                        resume: Resume::Latest,
+                        session: Some(r.session.clone()),
+                        args: c.args.clone(),
+                        shell: c.shell.clone(),
+                        tab_of: None,
+                    },
+                    Binding {
+                        window: Some(*hwnd),
+                        session: Some(r.session.clone()),
+                        ..Binding::default()
+                    },
+                ));
+            }
+            for s in scan.shells.iter().filter(|s| s.window == Some(*hwnd)) {
+                tabs.push((
+                    s.started,
+                    folder_label(&s.folder),
+                    ItemKind::Shell {
+                        folder: s.folder.clone(),
+                        shell: s.name.clone(),
+                        tab_of: None,
+                    },
+                    Binding {
+                        window: Some(*hwnd),
+                        shell: Some(ShellProcess {
+                            pid: s.pid,
+                            started: s.started,
+                        }),
+                        folder: Some(s.folder.clone()),
+                        folder_from: Some(s.folder.clone()),
+                        ..Binding::default()
+                    },
+                ));
+            }
+            if !tabs.is_empty() {
+                tabs.sort_by_key(|t| t.0);
+                let owner = new_id();
+                for (i, (_, title, mut kind, binding)) in tabs.into_iter().enumerate() {
+                    let id = if i == 0 { owner.clone() } else { new_id() };
+                    if let ItemKind::Claude { tab_of, .. } | ItemKind::Shell { tab_of, .. } =
+                        &mut kind
+                    {
+                        *tab_of = (i > 0).then(|| owner.clone());
                     }
-                    continue;
+                    self.captured.insert(id.clone(), binding);
+                    items.push(item_at(id, title, kind, e, maximized));
                 }
+                continue;
             }
             let folder = folders
                 .get(hwnd)
@@ -237,9 +283,10 @@ impl WorkspaceModule {
             .collect();
         let mut job = Job::new(ws.name);
         self.track();
-        let running = running_claudes_only();
+        let scan = Scan::now();
+        let running = scan.running();
 
-        let apps: Vec<&Item> = items.iter().filter(|i| !i.is_claude()).collect();
+        let apps: Vec<&Item> = items.iter().filter(|i| !i.is_terminal()).collect();
         let open = open_windows();
         for (item, hwnd) in apps.iter().zip(workspace::assign_open(&apps, &open)) {
             match hwnd {
@@ -252,13 +299,13 @@ impl WorkspaceModule {
             }
         }
 
-        let claudes: Vec<&Item> = items.iter().filter(|i| i.is_claude()).collect();
-        for group in workspace::terminal_groups(&claudes) {
-            let owner = claudes[group[0]];
+        let terminals: Vec<&Item> = items.iter().filter(|i| i.is_terminal()).collect();
+        for group in workspace::terminal_groups(&terminals) {
+            let owner = terminals[group[0]];
             let mut tabs = Vec::new();
             for &i in &group {
-                let item = claudes[i];
-                if workspace::is_running(item, &self.state, &running) {
+                let item = terminals[i];
+                if workspace::is_running(item, &self.state, &running, &scan.shells) {
                     if i == group[0]
                         && let Some(h) = self.state.items.get(&item.id).and_then(|b| b.window)
                         && unsafe { IsWindow(Some(HWND(h as _))) }.as_bool()
@@ -270,6 +317,12 @@ impl WorkspaceModule {
                     continue;
                 }
                 let session = workspace::resume_target(item, &self.state).map(String::from);
+                let folder = match &item.kind {
+                    ItemKind::Claude { folder, .. } => folder.clone(),
+                    _ => workspace::shell_folder(item, &self.state)
+                        .unwrap_or_default()
+                        .to_owned(),
+                };
                 if let ItemKind::Claude {
                     resume: Resume::New,
                     ..
@@ -278,7 +331,11 @@ impl WorkspaceModule {
                     // 開新的：舊的那場不要再黏回這一項。
                     self.state.items.remove(&item.id);
                 }
-                tabs.push((item.clone(), session));
+                tabs.push(PlannedTab {
+                    item: item.clone(),
+                    folder,
+                    session,
+                });
             }
             if !tabs.is_empty() {
                 job.terminals.push_back(TerminalLaunch {
@@ -442,7 +499,14 @@ struct Job {
 
 struct TerminalLaunch {
     owner: Item,
-    tabs: Vec<(Item, Option<String>)>,
+    tabs: Vec<PlannedTab>,
+}
+
+/// 要開的一個分頁：在哪個資料夾（命令列是它最後的資料夾）、Claude 接哪一場。
+struct PlannedTab {
+    item: Item,
+    folder: String,
+    session: Option<String>,
 }
 
 /// 開了、在等視窗出現的一個程式（或一個終端機視窗）。
@@ -514,17 +578,19 @@ impl Job {
         let tabs: Vec<Tab> = t
             .tabs
             .iter()
-            .filter_map(|(item, session)| match &item.kind {
-                ItemKind::Claude {
-                    folder,
-                    args,
+            .filter_map(|p| match &p.item.kind {
+                ItemKind::Claude { args, shell, .. } => Some(Tab {
+                    folder: &p.folder,
                     shell,
-                    ..
-                } => Some(Tab {
-                    folder,
+                    claude: Some(ClaudeRun {
+                        args,
+                        session: p.session.as_deref(),
+                    }),
+                }),
+                ItemKind::Shell { shell, .. } => Some(Tab {
+                    folder: &p.folder,
                     shell,
-                    args,
-                    session: session.as_deref(),
+                    claude: None,
                 }),
                 ItemKind::App { .. } => None,
             })
@@ -541,13 +607,13 @@ impl Job {
                     web_app: None,
                     since: Instant::now(),
                     placed: None,
-                    bind: t.tabs.iter().map(|(i, _)| i.id.clone()).collect(),
+                    bind: t.tabs.iter().map(|p| p.item.id.clone()).collect(),
                     count: t.tabs.len(),
                 });
             }
             Err(e) => {
                 log!("workspace: launch wt failed: {e}");
-                self.failed.extend(t.tabs.into_iter().map(|(i, _)| i.title));
+                self.failed.extend(t.tabs.into_iter().map(|p| p.item.title));
             }
         }
     }
@@ -845,51 +911,192 @@ fn path_from_url(url: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-/// 正在跑的 Claude，連同它的 shell（存工作區時記下，開回來用同一種）。
-fn running_claudes() -> Vec<(RunningClaude, String)> {
-    let processes = process_table();
-    let consoles = console_windows();
-    workspace::session_files()
-        .into_iter()
-        .filter(|s| {
-            process_started_ms(s.pid)
-                .is_some_and(|t| (t - s.started_at).abs() <= PID_REUSE_SLACK_MS)
-        })
-        .map(|s| {
-            let mut pid = s.pid;
-            let mut window = None;
-            for _ in 0..PARENT_DEPTH {
-                if let Some(&w) = consoles.get(&pid) {
-                    window = Some(w);
-                    break;
-                }
-                match processes.get(&pid) {
-                    Some((parent, _)) => pid = *parent,
-                    None => break,
-                }
-            }
-            let shell = processes
-                .get(&s.pid)
-                .and_then(|(parent, _)| processes.get(parent))
-                .map(|(_, name)| name.to_lowercase())
-                .filter(|n| CLAUDE_SHELLS.contains(&n.as_str()))
-                .unwrap_or_else(|| workspace::DEFAULT_SHELL.into());
-            (
-                RunningClaude {
-                    pid: s.pid,
-                    session: s.session_id,
-                    folder: s.cwd,
-                    started: s.started_at,
-                    window,
-                },
-                shell,
-            )
-        })
-        .collect()
+/// 正在跑的 Claude 和沒在跑 Claude 的命令列。
+struct Scan {
+    claudes: Vec<FoundClaude>,
+    shells: Vec<RunningShell>,
 }
 
-fn running_claudes_only() -> Vec<RunningClaude> {
-    running_claudes().into_iter().map(|(r, _)| r).collect()
+/// 一個正在跑的 Claude，連同它在哪一種命令列裡跑、帶了哪些參數（存工作區時記下，開回來照用）。
+struct FoundClaude {
+    running: RunningClaude,
+    shell: String,
+    args: String,
+}
+
+impl Scan {
+    fn now() -> Self {
+        let processes = process_table();
+        let consoles = console_windows();
+        // 跑著 Claude 的分頁：它的命令列不另外算一項。
+        let mut hosts: HashSet<u32> = HashSet::new();
+        let claudes = workspace::session_files()
+            .into_iter()
+            .filter(|s| {
+                process_started_ms(s.pid)
+                    .is_some_and(|t| (t - s.started_at).abs() <= PID_REUSE_SLACK_MS)
+            })
+            .map(|s| {
+                let mut pid = s.pid;
+                let mut window = None;
+                for _ in 0..PARENT_DEPTH {
+                    if let Some(&w) = consoles.get(&pid) {
+                        window = Some(w);
+                        hosts.insert(pid);
+                        break;
+                    }
+                    match processes.get(&pid) {
+                        Some((parent, _)) => pid = *parent,
+                        None => break,
+                    }
+                }
+                let shell = processes
+                    .get(&s.pid)
+                    .and_then(|(parent, _)| processes.get(parent))
+                    .map(|(_, name)| name.to_lowercase())
+                    .filter(|n| SHELLS.contains(&n.as_str()))
+                    .unwrap_or_else(|| workspace::DEFAULT_SHELL.into());
+                let args = process_strings(s.pid)
+                    .map(|p| workspace::claude_args_from_argv(&split_command_line(&p.command_line)))
+                    .unwrap_or_default();
+                FoundClaude {
+                    running: RunningClaude {
+                        pid: s.pid,
+                        session: s.session_id,
+                        folder: s.cwd,
+                        started: s.started_at,
+                        window,
+                    },
+                    shell,
+                    args,
+                }
+            })
+            .collect();
+        // 背景程式也有藏起來的主控台視窗：看得到的終端機視窗裡的才算。
+        let shells = consoles
+            .iter()
+            .filter(|(pid, window)| !hosts.contains(pid) && is_terminal_window(**window))
+            .filter_map(|(&pid, &window)| {
+                let name = processes.get(&pid)?.1.to_lowercase();
+                if !SHELLS.contains(&name.as_str()) {
+                    return None;
+                }
+                Some(RunningShell {
+                    pid,
+                    started: process_started_ms(pid)?,
+                    folder: tidy_folder(&process_strings(pid)?.folder),
+                    name,
+                    window: Some(window),
+                })
+            })
+            .collect();
+        Self { claudes, shells }
+    }
+
+    fn running(&self) -> Vec<RunningClaude> {
+        self.claudes.iter().map(|c| c.running.clone()).collect()
+    }
+}
+
+/// 行程的資料夾結尾一定帶反斜線（`C:\Windows\`）：拿掉，磁碟根目錄留著（`C:\`）。
+fn tidy_folder(folder: &str) -> String {
+    let trimmed = folder.trim_end_matches('\\');
+    if trimmed.ends_with(':') {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// 從別的行程讀出來的：它現在的資料夾、啟動它的命令列。
+struct ProcessStrings {
+    folder: String,
+    command_line: String,
+}
+
+/// 讀別的行程的 PEB（只讀，同一個使用者的行程才開得起來；讀不到就是 `None`）。
+fn process_strings(pid: u32) -> Option<ProcessStrings> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
+        let out = read_process_strings(h);
+        let _ = CloseHandle(h);
+        out
+    }
+}
+
+unsafe fn read_process_strings(h: HANDLE) -> Option<ProcessStrings> {
+    // PROCESS_BASIC_INFORMATION：第二個欄位是 PEB 的位址。
+    let mut basic = [0usize; 6];
+    let status = unsafe {
+        NtQueryInformationProcess(
+            h,
+            ProcessBasicInformation,
+            basic.as_mut_ptr().cast(),
+            size_of_val(&basic) as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if status.is_err() {
+        return None;
+    }
+    let params = read_usize(h, basic[1] + PEB_PARAMETERS)?;
+    Some(ProcessStrings {
+        folder: read_unicode_string(h, params + PARAMETERS_CURRENT_DIRECTORY)?,
+        command_line: read_unicode_string(h, params + PARAMETERS_COMMAND_LINE)?,
+    })
+}
+
+fn read_usize(h: HANDLE, at: usize) -> Option<usize> {
+    let mut v = 0usize;
+    unsafe {
+        ReadProcessMemory(
+            h,
+            at as *const _,
+            (&mut v as *mut usize).cast(),
+            size_of::<usize>(),
+            None,
+        )
+    }
+    .ok()?;
+    Some(v)
+}
+
+/// UNICODE_STRING：開頭兩個位元組是長度（位元組數），第 8 個位元組起是字串的位址。
+fn read_unicode_string(h: HANDLE, at: usize) -> Option<String> {
+    let len = read_usize(h, at)? & 0xFFFF;
+    let buffer = read_usize(h, at + size_of::<usize>())?;
+    if len == 0 || len > PROCESS_STRING_MAX_BYTES || buffer == 0 {
+        return None;
+    }
+    let mut units = vec![0u16; len / 2];
+    unsafe {
+        ReadProcessMemory(
+            h,
+            buffer as *const _,
+            units.as_mut_ptr().cast(),
+            units.len() * 2,
+            None,
+        )
+    }
+    .ok()?;
+    Some(String::from_utf16_lossy(&units))
+}
+
+/// 命令列照 Windows 的規則拆成一個個參數（引號、反斜線）。
+fn split_command_line(line: &str) -> Vec<String> {
+    let wide = HSTRING::from(line);
+    let mut count = 0;
+    let argv = unsafe { CommandLineToArgvW(PCWSTR(wide.as_ptr()), &mut count) };
+    if argv.is_null() {
+        return Vec::new();
+    }
+    let out = (0..count.max(0) as usize)
+        .filter_map(|i| unsafe { (*argv.add(i)).to_string().ok() })
+        .collect();
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(argv.cast())));
+    }
+    out
 }
 
 /// pid → （父行程, 執行檔名）。
@@ -942,6 +1149,18 @@ fn process_started_ms(pid: u32) -> Option<i64> {
         let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
         Some((ticks / FILETIME_TICKS_PER_MS) as i64 - FILETIME_EPOCH_OFFSET_MS)
     }
+}
+
+/// 看得到的 Windows Terminal 視窗，或舊式的命令提示字元視窗。
+fn is_terminal_window(hwnd: i64) -> bool {
+    let hwnd = HWND(hwnd as _);
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return false;
+    }
+    let mut class = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) };
+    let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+    class == TERMINAL_CLASS || class == CLASSIC_CONSOLE_CLASS
 }
 
 /// 主控台所屬的行程 → 它所在的終端機視窗。

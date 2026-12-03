@@ -847,7 +847,7 @@ fn main() {
             open_cwa_site,
             workspaces::load_workspaces,
             workspaces::save_workspaces,
-            workspaces::workspace_sessions,
+            workspaces::workspace_hints,
             workspaces::capture_windows,
             workspaces::claude_sessions,
             workspaces::pick_path,
