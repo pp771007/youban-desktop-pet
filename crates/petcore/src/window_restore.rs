@@ -44,8 +44,10 @@ const SYSTEM_DIRS: [&str; 4] = [
     "c:\\windows\\system32\\",
     "c:\\windows\\systemapps\\",
     "c:\\windows\\immersivecontrolpanel\\",
-    "c:\\program files\\windowsapps\\",
+    STORE_APPS_DIR,
 ];
+/// 從 Microsoft Store 裝的程式（Windows 11 的記事本、新版 Outlook…）。工作區要算進來，視窗歸位不算。
+const STORE_APPS_DIR: &str = "c:\\program files\\windowsapps\\";
 const TERMINALS: [&str; 7] = [
     "conhost.exe",
     "cmd.exe",
@@ -135,6 +137,11 @@ pub fn should_exclude(exe_lower: &str, title: &str) -> bool {
         return false;
     }
     SYSTEM_DIRS.iter().any(|d| exe_lower.starts_with(d))
+}
+
+/// 工作區掃、開的視窗：同 `should_exclude`，但從 Microsoft Store 裝的程式也算。
+pub fn should_exclude_from_workspace(exe_lower: &str, title: &str) -> bool {
+    !exe_lower.starts_with(STORE_APPS_DIR) && should_exclude(exe_lower, title)
 }
 
 pub enum Placed {
@@ -446,6 +453,15 @@ fn snapshot() -> Vec<(i64, Entry)> {
 
 /// 同 `snapshot`；`include_minimized` 時連縮小的也算（工作區判斷程式開著沒有）。
 pub fn list_windows(include_minimized: bool) -> Vec<(i64, Entry)> {
+    collect_windows(include_minimized, should_exclude)
+}
+
+/// 工作區用的視窗清單（`should_exclude_from_workspace`）。
+pub fn list_workspace_windows(include_minimized: bool) -> Vec<(i64, Entry)> {
+    collect_windows(include_minimized, should_exclude_from_workspace)
+}
+
+fn collect_windows(include_minimized: bool, exclude: fn(&str, &str) -> bool) -> Vec<(i64, Entry)> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         let out = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
         out.push(hwnd);
@@ -477,7 +493,7 @@ pub fn list_windows(include_minimized: bool) -> Vec<(i64, Entry)> {
             }
             let title = String::from_utf16_lossy(&title[..n as usize]);
             let exe = window_exe(hwnd).unwrap_or_default();
-            if should_exclude(&exe.to_lowercase(), &title) {
+            if exclude(&exe.to_lowercase(), &title) {
                 continue;
             }
             let mut r = RECT::default();
@@ -528,6 +544,17 @@ mod tests {
         assert!(should_exclude(
             "c:\\program files\\windowsapps\\microsoft.windowscalculator\\calc.exe",
             "小算盤"
+        ));
+        assert!(
+            !should_exclude_from_workspace(
+                "c:\\program files\\windowsapps\\microsoft.windowsnotepad_11\\notepad\\notepad.exe",
+                "無標題 - 記事本"
+            ),
+            "workspaces keep store apps"
+        );
+        assert!(should_exclude_from_workspace(
+            "c:\\windows\\systemapps\\microsoft.windows.startmenuexperiencehost\\x.exe",
+            "開始"
         ));
         assert!(!should_exclude(
             "c:\\program files\\google\\chrome\\application\\chrome.exe",
