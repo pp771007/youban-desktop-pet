@@ -131,6 +131,8 @@ fn constants() -> serde_json::Value {
         // 「稍後」可以挑的時間與按鈕上的字（跟提醒卡同一份）。
         "snoozeOptions": petkit::config::SNOOZE_OPTIONS
             .map(|m| (m, petkit::config::snooze_label(m))),
+        "snoozeMax": petkit::config::SNOOZE_MAX,
+        "noticeSecsChoices": petkit::config::NOTICE_SECS_CHOICES,
         // 「複製給 AI 的說明」要寫出柚伴實際在哪（安裝版、免安裝版位置不同）。
         "coreExe": paths::sibling_exe(paths::CORE_EXE),
         "watched": watch::KINDS,

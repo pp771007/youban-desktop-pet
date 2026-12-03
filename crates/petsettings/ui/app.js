@@ -379,38 +379,25 @@ function renderReminderList(page) {
   } else {
     page.append(h('div', { class: 'card list' }, sorted.map(reminderRow)));
   }
-  page.append(h('section', { class: 'section', id: 'reminder-style' },
-    h('h2', {}, '提醒方式'),
-    h('div', { class: 'card' },
-      settingRow('提醒音', configSwitch('reminderSound', '提醒音')),
-      settingRow('確認框', previewButton('confirm', '這是確認框的樣子')),
-      settingRow('提示框', previewButton('notice', '這是提示框的樣子')))));
   const setRest = async (key, value) => { state.config[key] = value; await saveConfig(); render(); };
+  const rest = state.config.restReminder;
   page.append(h('section', { class: 'section' },
     h('h2', {}, '休息提醒'),
     h('div', { class: 'card' },
       settingRow('連續用電腦太久提醒起來動一動', configSwitch('restReminder', '休息提醒')),
-      state.config.restReminder ? settingRow('連續用多久', segmented(REST_CHOICES, state.config.restEveryMinutes, (v) => setRest('restEveryMinutes', v))) : null)));
-  page.append(moreSettings('reminders', '全螢幕、「稍後」的時間、休息提醒怎麼跳', [
-    settingRow('全螢幕時照樣跳出來', configSwitch('remindInFullscreen', '全螢幕時照樣跳出來')),
-    settingRow('按「稍後」可以選', snoozePicker()),
-    state.config.restReminder ? settingRow('休息提醒的跳出方式', segmented(STYLE_CHOICES, state.config.restStyle, (v) => setRest('restStyle', v))) : null,
-  ]));
+      rest ? settingRow('連續用多久', segmented(REST_CHOICES, state.config.restEveryMinutes, (v) => setRest('restEveryMinutes', v))) : null,
+      rest ? settingRow('跳出方式', segmented(STYLE_CHOICES, state.config.restStyle, (v) => setRest('restStyle', v))) : null)));
+  page.append(boxesFoot());
 }
 
-/** 「稍後」的三個時間：各一個下拉，別格選走的不能再選；存的時候由小排到大（確認框上也是這個順序）。 */
-function snoozePicker() {
-  const picks = state.config.snoozeMinutes;
-  const set = async (i, minutes) => {
-    const next = picks.slice();
-    next[i] = minutes;
-    state.config.snoozeMinutes = next.sort((a, b) => a - b);
-    await saveConfig();
-    render();
-  };
-  return h('div', { class: 'snooze-picks' }, picks.map((m, i) =>
-    h('select', { class: 'select', 'aria-label': `「稍後」第 ${i + 1} 個時間`, onchange: (e) => set(i, Number(e.target.value)) },
-      state.snoozeOptions.map(([v, label]) => h('option', { value: v, selected: v === m, disabled: v !== m && picks.includes(v) }, label)))));
+/** 提醒、紀念日分頁底下：提醒音與「稍後」是所有框共用的，設定在一般頁。 */
+function boxesFoot() {
+  return h('div', { class: 'tab-foot' },
+    icon('bell'), '提醒音、「稍後」的時間在「一般」',
+    h('button', { class: 'btn btn-ghost btn-small', onclick: async () => {
+      await go('general');
+      document.getElementById(BOXES_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } }, '去設定', icon('chevron-right')));
 }
 
 // ---------- 紀念日 ----------
@@ -456,14 +443,7 @@ function renderAnniversaries(page) {
       h('div', { class: 'empty-title' }, '還沒有紀念日'),
       h('div', { class: 'empty-desc' }, '生日、紀念日記一次，每年都會提醒，農曆也可以'),
       h('button', { class: 'btn btn-primary', onclick: () => openAnniversary(null) }, icon('plus'), '新增紀念日')));
-  // 提醒音、全螢幕時要不要跳出來跟一般提醒共用，設定只放在「提醒」分頁。
-  page.append(h('div', { class: 'tab-foot' },
-    icon('bell'), '提醒音與全螢幕時要不要跳出來，跟一般提醒共用',
-    h('button', { class: 'btn btn-ghost btn-small', onclick: () => {
-      state.moreOpen.reminders = true; // 全螢幕那一項收在更多設定裡
-      setReminderTab('reminders');
-      document.getElementById('reminder-style')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } }, '去設定', icon('chevron-right'))));
+  page.append(boxesFoot());
 }
 
 function anniversaryRow(a) {
@@ -1635,6 +1615,70 @@ function renderGeneral(page) {
     settingRow('自動更新', configSwitch('autoUpdate', '自動更新')),
     updateRow(),
     settingRow('外觀', segmented(COLOR_SCHEMES, state.config.colorScheme, async (v) => { state.config.colorScheme = v; await saveConfig(); render(); }))));
+  page.append(renderBoxes());
+}
+
+// ---------- 一般：跳出來的框 ----------
+// 提醒音、全螢幕、「稍後」、提示框留多久是所有功能的框共用的（核心的 `Config`），所以放一般頁：
+// 放在提醒頁的話，把提醒關掉就找不到了，專注、天氣、傳話的框卻照樣在用。
+// 兩張框照桌寵頭上的樣子畫（`petcore::bubble`），設定就放在它管的那張底下。
+
+const BOXES_ID = 'boxes';
+
+/** 桌寵頭上那種框的樣板：`buttons` 是 [字, 主要的, 要標出來的]，`back` = 「稍後」展開後的「返回」，`ring` = 提示框的倒數圈。 */
+function mockCard({ iconName, time, title, buttons = [], back = false, ring = false }) {
+  return h('div', { class: 'mock-card', 'aria-hidden': 'true' },
+    h('div', { class: 'mock-head' },
+      h('span', { class: 'mock-tile' }, icon(iconName)),
+      h('div', { class: 'mock-text' },
+        h('div', { class: 'mock-time' }, h('span', {}, time), back ? h('span', { class: 'mock-back' }, '返回') : null),
+        h('div', { class: 'mock-title' }, title)),
+      ring ? h('span', { class: 'mock-close', style: `--secs:${state.config.noticeSecs}s` }, icon('x')) : null),
+    buttons.length ? h('div', { class: 'mock-buttons' }, buttons.map(([label, primary, marked]) =>
+      h('span', { class: `mock-btn${primary ? ' primary' : ''}${marked ? ' marked' : ''}` }, label))) : null);
+}
+
+function renderBoxes() {
+  const c = state.config;
+  const set = async (key, value) => { c[key] = value; await saveConfig(); render(); };
+  const picks = c.snoozeMinutes.slice().sort((a, b) => a - b);
+  const snoozeLabel = (m) => (state.snoozeOptions.find(([v]) => v === m) ?? [m, `${m} 分鐘`])[1];
+  return h('section', { class: 'section', id: BOXES_ID },
+    h('h2', {}, '跳出來的框'),
+    h('div', { class: 'card box-demo' },
+      h('div', { class: 'box-demo-head' }, h('span', { class: 'setting-title' }, '要按完成的框'), previewButton('confirm', '這是要按完成的框')),
+      h('div', { class: 'box-demo-stage' },
+        mockCard({ iconName: 'bell-ring', time: '14:00', title: '喝水時間', buttons: [['完成', true], ['稍後', false, true]] }),
+        h('span', { class: 'box-demo-arrow', 'aria-hidden': 'true' }, icon('chevron-right')),
+        mockCard({ iconName: 'bell-ring', time: '14:00', title: '喝水時間', back: true, buttons: picks.map((m) => [snoozeLabel(m), false]) })),
+      h('div', { class: 'setting setting-stack' },
+        h('div', { class: 'setting-main' },
+          h('div', { class: 'setting-title' }, '按「稍後」可以選', h('span', { class: 'pick-count' }, `${picks.length}/${state.snoozeMax}`))),
+        snoozeChips(picks))),
+    h('div', { class: 'card box-demo' },
+      h('div', { class: 'box-demo-head' }, h('span', { class: 'setting-title' }, '自己消失的框'), previewButton('notice', '這是自己消失的框')),
+      h('div', { class: 'box-demo-stage' },
+        mockCard({ iconName: 'message-dots', time: '14:30', title: '看看遠方，讓眼睛休息', ring: true })),
+      settingRow('留多久', segmented(state.noticeSecsChoices.map((s) => [s, `${s} 秒`]), c.noticeSecs, (v) => set('noticeSecs', v)))),
+    h('div', { class: 'card' },
+      settingRow('提醒音', configSwitch('reminderSound', '提醒音')),
+      settingRow('全螢幕時照樣跳出來', configSwitch('remindInFullscreen', '全螢幕時照樣跳出來'))));
+}
+
+/** 「稍後」的時間：點一下加入、再點一下拿掉；最多 `snoozeMax` 個，至少留一個。存的時候由小排到大（框上也是這個順序）。 */
+function snoozeChips(picks) {
+  const full = picks.length >= state.snoozeMax;
+  const toggle = async (m) => {
+    const next = picks.includes(m) ? picks.filter((x) => x !== m) : [...picks, m];
+    state.config.snoozeMinutes = next.sort((a, b) => a - b);
+    await saveConfig();
+    render();
+  };
+  return h('div', { class: 'chips chips-wrap', role: 'group', 'aria-label': '按「稍後」可以選' },
+    state.snoozeOptions.map(([m, label]) => {
+      const on = picks.includes(m);
+      return h('button', { type: 'button', class: 'chip chip-pill', 'aria-pressed': String(on), disabled: on ? picks.length === 1 : full, onclick: () => toggle(m) }, label);
+    }));
 }
 
 function updateRow() {
@@ -1760,6 +1804,8 @@ async function main() {
   state.lunarMonths = constants.lunarMonths;
   state.lunarDays = constants.lunarDays;
   state.snoozeOptions = constants.snoozeOptions;
+  state.snoozeMax = constants.snoozeMax;
+  state.noticeSecsChoices = constants.noticeSecsChoices;
   state.version = constants.version;
   state.coreExe = constants.coreExe;
   document.getElementById('app-version').textContent = constants.version;

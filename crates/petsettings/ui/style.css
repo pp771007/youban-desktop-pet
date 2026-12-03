@@ -487,9 +487,60 @@ button, input, select { font: inherit; color: inherit; }
 .alert-row { display: flex; align-items: center; gap: calc(var(--space-2) * 1px); }
 .alert-row .select { width: 120px; }
 
-/* 「稍後」的三個時間：一排三個下拉。 */
-.snooze-picks { display: flex; gap: calc(var(--space-2) * 1px); }
-.snooze-picks .select { width: 104px; }
+/* 一般頁「跳出來的框」：上面一塊淡底當桌面，放桌寵頭上那種框的樣板（尺寸照 `petcore::bubble`），設定放在它管的那張底下。 */
+.box-demo { margin-bottom: calc(var(--space-4) * 1px); overflow: hidden; }
+.box-demo-head { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--space-3) * 1px); padding: calc(var(--space-3) * 1px) calc(var(--space-5) * 1px); }
+.box-demo-stage { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: calc(var(--space-3) * 1px); padding: calc(var(--space-5) * 1px); background: var(--color-surface-sunken); border-top: var(--outline) solid var(--color-border); border-bottom: var(--outline) solid var(--color-border); }
+.box-demo-stage + .setting { border-top: 0; }
+.box-demo-arrow { color: var(--color-text-muted); }
+.box-demo-arrow .icon { width: 24px; height: 24px; }
+
+.mock-card {
+  position: relative;
+  width: 300px;
+  padding: calc(var(--space-4) * 1px);
+  border-radius: calc(var(--radius-lg) * 1px);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--color-shadow) 20%, transparent);
+}
+.mock-head { display: flex; gap: calc(var(--space-3) * 1px); }
+.mock-tile { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--color-accent-soft); color: var(--color-accent); }
+.mock-tile .icon { width: 22px; height: 22px; }
+.mock-text { flex: 1; min-width: 0; }
+.mock-time { display: flex; justify-content: space-between; color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
+.mock-back { color: var(--color-accent-text); }
+.mock-title { font-size: calc(var(--font-size-subtitle) * 1px); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mock-head:has(.mock-close) .mock-text { padding-right: 28px; }
+.mock-buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--space-2) * 1px); margin-top: calc(var(--space-4) * 1px); }
+.mock-buttons:has(> :nth-child(2):last-child) { grid-template-columns: repeat(2, 1fr); }
+.mock-btn { height: 36px; display: grid; place-items: center; border-radius: calc(var(--radius-sm) * 1px); background: var(--color-surface-sunken); font-size: calc(var(--font-size-caption) * 1px); font-weight: 700; }
+.mock-btn.primary { background: var(--color-accent); color: var(--color-on-accent); }
+/* 「稍後」那顆：外圈標出來，跟右邊展開的那張連起來看。 */
+.mock-btn.marked { box-shadow: 0 0 0 2px var(--color-surface-raised), 0 0 0 4px var(--color-accent); }
+/* 提示框右上角的 ✕：外圈照設定的秒數跑一圈，看得出「留多久」。 */
+@property --ring { syntax: '<number>'; inherits: false; initial-value: 0; }
+.mock-close { position: absolute; top: calc(var(--space-3) * 1px); right: calc(var(--space-3) * 1px); width: 24px; height: 24px; display: grid; place-items: center; color: var(--color-text-muted); }
+.mock-close::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--color-accent) calc(var(--ring) * 1turn), var(--color-border) 0);
+  -webkit-mask: radial-gradient(circle, transparent 10px, #000 10.5px);
+  animation: ring var(--secs) linear infinite;
+}
+.mock-close .icon { width: 14px; height: 14px; }
+@keyframes ring { to { --ring: 1; } }
+
+.setting.setting-stack { flex-direction: column; align-items: stretch; gap: calc(var(--space-3) * 1px); }
+.pick-count { color: var(--color-text-muted); font-weight: 400; font-size: calc(var(--font-size-caption) * 1px); font-variant-numeric: tabular-nums; }
+.chips-wrap { flex-wrap: wrap; }
+.chip-pill { width: auto; height: 34px; padding: 0 calc(var(--space-3) * 1px); border-radius: calc(var(--radius-full) * 1px); }
+.chip:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--color-surface-sunken); }
+.chip[aria-pressed="true"]:hover:not(:disabled) { background: var(--color-accent-hover); }
+.chip:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+.chip:disabled { cursor: not-allowed; opacity: var(--off-opacity); }
 
 .empty {
   display: flex;
@@ -803,4 +854,5 @@ button, input, select { font: inherit; color: inherit; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
+  .mock-close::before { animation: none !important; --ring: 0.35; }
 }
