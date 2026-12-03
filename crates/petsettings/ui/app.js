@@ -1624,6 +1624,7 @@ function renderGeneral(page) {
 // 兩張框照桌寵頭上的樣子畫（`petcore::bubble`），設定就放在它管的那張底下。
 
 const BOXES_ID = 'boxes';
+const BOX_NAMES = { confirm: '確認框', notice: '提示框' };
 
 /** 桌寵頭上那種框的樣板：`buttons` 是 [字, 主要的, 畫一個滑鼠指著]，`back` = 「稍後」展開後的「返回」，`ring` = 提示框的倒數圈。 */
 function mockCard({ iconName, time, title, buttons = [], back = false, ring = false }) {
@@ -1647,23 +1648,28 @@ function renderBoxes() {
   return h('section', { class: 'section', id: BOXES_ID },
     h('h2', {}, '跳出來的框'),
     h('div', { class: 'card box-demo' },
-      h('div', { class: 'box-demo-head' }, h('span', { class: 'setting-title' }, '要按完成的框'), previewButton('confirm', '這是要按完成的框')),
+      h('div', { class: 'box-demo-head' }, boxTitle('confirm'), previewButton('confirm', '這是確認框的樣子')),
       h('div', { class: 'box-demo-stage' },
         mockCard({ iconName: 'bell-ring', time: '14:00', title: '喝水時間', buttons: [['完成', true], ['稍後', false, true]] }),
         h('span', { class: 'box-demo-arrow', 'aria-hidden': 'true' }, icon('chevron-right')),
         mockCard({ iconName: 'bell-ring', time: '14:00', title: '喝水時間', back: true, buttons: picks.map((m) => [snoozeLabel(m), false]) })),
       h('div', { class: 'setting setting-stack' },
         h('div', { class: 'setting-main' },
-          h('div', { class: 'setting-title' }, '按「稍後」可以選', h('span', { class: 'pick-count' }, `${picks.length}/${state.snoozeMax}`))),
+          h('div', { class: 'setting-title' }, '按「稍後」可以選', h('span', { class: 'title-note' }, `${picks.length}/${state.snoozeMax}`))),
         snoozeChips(picks))),
     h('div', { class: 'card box-demo' },
-      h('div', { class: 'box-demo-head' }, h('span', { class: 'setting-title' }, '自己消失的框'), previewButton('notice', '這是自己消失的框')),
+      h('div', { class: 'box-demo-head' }, boxTitle('notice'), previewButton('notice', '這是提示框的樣子')),
       h('div', { class: 'box-demo-stage' },
         mockCard({ iconName: 'message-dots', time: '14:30', title: '看看遠方，讓眼睛休息', ring: true })),
       settingRow('留多久', segmented(state.noticeSecsChoices.map((s) => [s, `${s} 秒`]), c.noticeSecs, (v) => set('noticeSecs', v)))),
     h('div', { class: 'card' },
       settingRow('提醒音', configSwitch('reminderSound', '提醒音')),
       settingRow('全螢幕時照樣跳出來', configSwitch('remindInFullscreen', '全螢幕時照樣跳出來'))));
+}
+
+/** 框的名字（`CONTEXT.md`、玩家說明用的叫法），後面淡淡帶上「跳出方式」選項的字，兩邊對得起來。 */
+function boxTitle(style) {
+  return h('span', { class: 'setting-title' }, BOX_NAMES[style], h('span', { class: 'title-note' }, styleLabel(style)));
 }
 
 /** 「稍後」的時間：點一下加入、再點一下拿掉；最多 `snoozeMax` 個，至少留一個。存的時候由小排到大（框上也是這個順序）。 */
