@@ -32,24 +32,9 @@ pub const DEFAULT_SLEEP_AFTER_SECS: u64 = 300;
 /// 確認框按「稍後」最多展開幾個選項：框上一排放 3 個，最多兩排。
 pub const SNOOZE_MAX: usize = 6;
 pub const DEFAULT_SNOOZE_MINUTES: [u32; 3] = [5, 15, 60];
-/// 「明天這時候」。
-pub const SNOOZE_TOMORROW: u32 = 24 * 60;
 /// 設定裡「稍後」的時間可以挑哪些（分鐘）。
-pub const SNOOZE_OPTIONS: [u32; 12] = [
-    5,
-    10,
-    15,
-    20,
-    30,
-    45,
-    60,
-    90,
-    120,
-    180,
-    240,
-    SNOOZE_TOMORROW,
-];
-/// 專注、休息提醒的「稍後」是把剛結束的那一段延長：只列這個以內的，延長一天沒有意義。
+pub const SNOOZE_OPTIONS: [u32; 14] = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240];
+/// 專注、休息提醒的「稍後」是把剛結束的那一段延長：只列這個以內的，延長太久沒有意義。
 pub const SNOOZE_SHORT_MAX: u32 = 60;
 
 /// 自己消失的框（提示框、提示清單）留幾秒：比一般通知久，人轉頭過來還看得到。
@@ -59,9 +44,7 @@ pub const NOTICE_SECS_CHOICES: [u32; 5] = [5, 10, DEFAULT_NOTICE_SECS, 30, 60];
 
 /// 「稍後」按鈕上的字（提醒卡與設定程式共用）：整點寫幾小時，其他寫幾分鐘。
 pub fn snooze_label(minutes: u32) -> String {
-    if minutes == SNOOZE_TOMORROW {
-        "明天".to_string()
-    } else if minutes >= 60 && minutes.is_multiple_of(60) {
+    if minutes >= 60 && minutes.is_multiple_of(60) {
         format!("{} 小時", minutes / 60)
     } else {
         format!("{minutes} 分鐘")
@@ -377,13 +360,13 @@ mod tests {
     #[test]
     fn snooze_choices_are_tidied_and_short_cards_only_get_short_ones() {
         let c = Config {
-            snooze_minutes: vec![SNOOZE_TOMORROW, 15, 0, 90, 15, 5, 10, 20, 30],
+            snooze_minutes: vec![240, 15, 0, 90, 15, 5, 10, 20, 30],
             ..Config::default()
         };
         assert_eq!(c.snooze_choices(false), [5, 10, 15, 20, 30, 90]);
         assert_eq!(c.snooze_choices(true), [5, 10, 15, 20, 30]);
         let long_only = Config {
-            snooze_minutes: vec![120, SNOOZE_TOMORROW],
+            snooze_minutes: vec![120, 240],
             ..Config::default()
         };
         assert_eq!(long_only.snooze_choices(true), DEFAULT_SNOOZE_MINUTES);

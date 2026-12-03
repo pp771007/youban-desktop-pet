@@ -1641,7 +1641,8 @@ function mockCard({ iconName, time, title, buttons = [], back = false, ring = fa
 function renderBoxes() {
   const c = state.config;
   const set = async (key, value) => { c[key] = value; await saveConfig(); render(); };
-  const picks = c.snoozeMinutes.slice().sort((a, b) => a - b);
+  // 只算挑得到的（設定檔可能被手改過、或存著舊版有過的選項）：不然看不到的那個也佔一格。
+  const picks = c.snoozeMinutes.filter((m) => state.snoozeOptions.some(([v]) => v === m)).sort((a, b) => a - b);
   const snoozeLabel = (m) => (state.snoozeOptions.find(([v]) => v === m) ?? [m, `${m} 分鐘`])[1];
   return h('section', { class: 'section', id: BOXES_ID },
     h('h2', {}, '跳出來的框'),

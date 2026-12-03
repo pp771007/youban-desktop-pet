@@ -354,7 +354,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                 },
                 opens: false,
             }),
-            snooze: Snooze(vec![5, 15, 30, 60, 120, petkit::config::SNOOZE_TOMORROW]),
+            snooze: Snooze(vec![1, 3, 5, 15, 60, 120]),
             ..CardScene::default()
         },
         Some(0),
