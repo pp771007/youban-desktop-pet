@@ -516,8 +516,8 @@ button, input, select { font: inherit; color: inherit; }
 .mock-buttons:has(> :nth-child(2):last-child) { grid-template-columns: repeat(2, 1fr); }
 .mock-btn { height: 36px; display: grid; place-items: center; border-radius: calc(var(--radius-sm) * 1px); background: var(--color-surface-sunken); font-size: calc(var(--font-size-caption) * 1px); font-weight: 700; }
 .mock-btn.primary { background: var(--color-accent); color: var(--color-on-accent); }
-/* 「稍後」那顆：外圈標出來，跟右邊展開的那張連起來看。 */
-.mock-btn.marked { box-shadow: 0 0 0 2px var(--color-surface-raised), 0 0 0 4px var(--color-accent); }
+/* 「稍後」那顆：淡主題色底標出來，跟右邊展開的那張連起來看（外圈套在深色的灰底鈕上很突兀）。 */
+.mock-btn.marked { background: var(--color-accent-soft); color: var(--color-accent-text); }
 /* 提示框右上角的 ✕：外圈照設定的秒數跑一圈，看得出「留多久」。 */
 @property --ring { syntax: '<number>'; inherits: false; initial-value: 0; }
 .mock-close { position: absolute; top: calc(var(--space-3) * 1px); right: calc(var(--space-3) * 1px); width: 24px; height: 24px; display: grid; place-items: center; color: var(--color-text-muted); }
