@@ -47,7 +47,9 @@ const CORE_POLL_MS = 3000;
 const PREVIEW_DEBOUNCE_MS = 150;
 /** 核心還在查或下載，要繼續等結果。 */
 const UPDATE_BUSY = ['checking', 'downloading'];
-const DEFAULT_PAGE = 'reminders';
+/** 沒指定頁（右鍵「設定…」）時開上次停的那頁（`loadLastPage`）；第一次、或讀不到時開側欄最上面這頁。 */
+const DEFAULT_PAGE = 'pets';
+const LAST_PAGE_KEY = 'lastPage';
 /** 功能開關：設定檔 features 的欄位 → 名稱與它的頁面（側邊欄「功能」那一組）。 */
 const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather']];
 /** 天氣的資料來源（`petkit::weather::Source`）；名稱也是頁尾標出處用的。 */
@@ -1736,8 +1738,21 @@ function render() {
   PAGES[state.page](page);
 }
 
+const isNavPage = (name) => Boolean(PAGES[name]) && !NAV_PARENT[name];
+
+/** 上次停在哪一頁（只是方便，讀不到就開 `DEFAULT_PAGE`）。 */
+function loadLastPage() {
+  try {
+    const page = localStorage.getItem(LAST_PAGE_KEY);
+    return isNavPage(page) ? page : DEFAULT_PAGE;
+  } catch {
+    return DEFAULT_PAGE;
+  }
+}
+
 async function go(name) {
-  state.page = PAGES[name] && !NAV_PARENT[name] ? name : DEFAULT_PAGE;
+  state.page = isNavPage(name) ? name : DEFAULT_PAGE;
+  try { localStorage.setItem(LAST_PAGE_KEY, state.page); } catch { /* 存不了下次就開預設那頁 */ }
   if (state.page === 'windows') await refreshWindows();
   if (state.page === 'relay') {
     await refreshRelayLog();
@@ -1781,11 +1796,11 @@ const RELOADERS = {
   update: async () => { state.update = await invoke('update_status'); },
 };
 
-/** 桌寵那邊叫來的頁（`--page`，或已經開著時 `open-page` 事件）。叫到提醒頁的固定停在「提醒」分頁。 */
+/** 桌寵那邊叫來的頁（`--page`，或已經開著時 `open-page` 事件）；沒指定就開上次那頁。叫到提醒頁的固定停在「提醒」分頁。 */
 async function openPage(page) {
   const addReminder = page === ADD_REMINDER_PAGE;
   if (addReminder || page === 'reminders') state.reminderTab = DEFAULT_REMINDER_TAB;
-  await go(addReminder ? 'reminders' : page || DEFAULT_PAGE);
+  await go(addReminder ? 'reminders' : page || loadLastPage());
   // 正在編輯別的提醒就不蓋掉。
   if (addReminder && !editor) openEditor(null);
 }
