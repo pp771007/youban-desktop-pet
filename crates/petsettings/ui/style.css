@@ -191,7 +191,10 @@ button, input, select { font: inherit; color: inherit; }
 }
 /* 按下去像壓下一顆軟糖：往下沉、底下的厚度不見。 */
 .btn:active:not(:disabled) { transform: translateY(var(--lift)); box-shadow: none; }
-.btn:disabled { cursor: not-allowed; opacity: 0.45; }
+/* 停用：每種按鈕都變成凹下去的平底膠囊、字換停用色（跟核心畫的停用按鈕同一套）。
+   不用整顆調透明 —— 底色會跟著變淡，深色主題的橘底變成一片咖啡色、上面的深色字幾乎看不見。
+   沒底色的按鈕也要有那塊底：停用字色跟它平常的淡字色太接近，只換字色分不出來。 */
+.btn:disabled { cursor: not-allowed; background: var(--color-surface-sunken); border-color: var(--color-border); color: var(--color-text-disabled); box-shadow: none; }
 .btn-small { height: 34px; padding: 0 calc(var(--space-4) * 1px); }
 .btn-primary { background: var(--color-accent); color: var(--color-on-accent); box-shadow: 0 var(--lift) 0 var(--color-accent-pressed); }
 .btn-primary:hover:not(:disabled) { background: var(--color-accent-hover); }
@@ -236,8 +239,9 @@ button, input, select { font: inherit; color: inherit; }
 }
 .input:focus, .select:focus { outline: none; border-color: var(--color-accent); box-shadow: 0 0 0 4px var(--color-accent-soft); }
 .input::placeholder { color: var(--color-text-disabled); }
-/* 跟停用的按鈕同一個淡法（例：天氣那一列開關關著時，時間那格不能改）。 */
-.input:disabled, .select:disabled { cursor: not-allowed; opacity: 0.45; }
+/* 跟停用的按鈕同一套（例：天氣那一列開關關著時，時間那格不能改）。
+   瀏覽器內建會把停用的 select 再調成 0.7 透明，要蓋掉，不然它比輸入框更淡。 */
+.input:disabled, .select:disabled { cursor: not-allowed; background: var(--color-surface-sunken); border-color: var(--color-border); color: var(--color-text-disabled); opacity: 1; }
 .input-time { width: 140px; }
 .input-number { width: 88px; }
 /* 四位數年份＋右邊的上下箭頭：88px 會把字擠掉，跟時間欄位一樣寬。 */
