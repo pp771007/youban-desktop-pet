@@ -516,6 +516,18 @@ button, input, select { font: inherit; color: inherit; }
 .mock-buttons:has(> :nth-child(2):last-child) { grid-template-columns: repeat(2, 1fr); }
 .mock-btn { height: 36px; display: grid; place-items: center; border-radius: calc(var(--radius-sm) * 1px); background: var(--color-button-secondary); box-shadow: inset 0 0 0 1.5px var(--color-button-secondary-edge); font-size: calc(var(--font-size-caption) * 1px); font-weight: 700; }
 .mock-btn.primary { background: var(--color-accent); color: var(--color-on-accent); box-shadow: none; }
+/* 「稍後」上畫一個滑鼠游標：看得出「按這顆會變成右邊那樣」。游標照 Windows 的白底黑邊，深淺色都一樣。 */
+.mock-btn.pointed { position: relative; }
+.mock-btn.pointed::after {
+  content: "";
+  position: absolute;
+  right: 18px;
+  bottom: -8px;
+  width: 26px;
+  height: 26px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 3l14 8-6 1.5L10 19z' fill='white' stroke='black' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
+}
 /* 提示框右上角的 ✕：外圈照設定的秒數跑一圈，看得出「留多久」。 */
 @property --ring { syntax: '<number>'; inherits: false; initial-value: 0; }
 .mock-close { position: absolute; top: calc(var(--space-3) * 1px); right: calc(var(--space-3) * 1px); width: 24px; height: 24px; display: grid; place-items: center; color: var(--color-text-muted); }
