@@ -201,6 +201,14 @@ button, input, select { font: inherit; color: inherit; }
 .btn-small { height: 34px; padding: 0 calc(var(--space-4) * 1px); }
 .btn-primary { background: var(--color-accent); color: var(--color-on-accent); box-shadow: 0 var(--lift) 0 var(--color-accent-pressed); }
 .btn-primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+/* 實心底的按鈕上，圖示那層 22% 填底是「白／深棕蓋在橘色上」，看起來霧霧的：同一張遮罩疊兩層相乘，
+   填底剩 5% 等於不見，線條（不透明）照舊。疊三層的話線條邊緣也會被吃細。 */
+.btn-primary .icon, .btn-danger-solid .icon {
+  -webkit-mask: var(--i) center / contain no-repeat, var(--i) center / contain no-repeat;
+  -webkit-mask-composite: source-in;
+  mask: var(--i) center / contain no-repeat, var(--i) center / contain no-repeat;
+  mask-composite: intersect;
+}
 .btn-secondary { background: var(--color-surface-raised); border-color: var(--color-border-strong); box-shadow: 0 var(--lift) 0 var(--color-border-strong); }
 .btn-secondary:hover:not(:disabled) { background: var(--color-surface-sunken); }
 .btn-ghost { background: transparent; color: var(--color-text-muted); }
