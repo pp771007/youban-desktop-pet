@@ -54,7 +54,7 @@ pub fn workspace_hints() -> Hints {
     for item in list.list.iter().flat_map(|w| &w.items) {
         match &item.kind {
             ItemKind::Claude { folder, .. } => {
-                if let Some(id) = workspace::resume_target(item, &state) {
+                if let Some(id) = workspace::resume_target(item, &state, workspace::session_saved) {
                     let title = workspace::session_title_of(folder, id).unwrap_or_default();
                     hints.sessions.insert(
                         item.id.clone(),

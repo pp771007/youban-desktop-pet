@@ -315,7 +315,8 @@ impl WorkspaceModule {
                     job.moved += 1;
                     continue;
                 }
-                let session = workspace::resume_target(item, &self.state).map(String::from);
+                let session = workspace::resume_target(item, &self.state, workspace::session_saved)
+                    .map(String::from);
                 let folder = match &item.kind {
                     ItemKind::Claude { folder, .. } => folder.clone(),
                     _ => workspace::shell_folder(item, &self.state)
@@ -1060,6 +1061,7 @@ impl Scan {
                 FoundClaude {
                     running: RunningClaude {
                         pid: s.pid,
+                        saved: workspace::session_saved(&s.cwd, &s.session_id),
                         session: s.session_id,
                         folder: s.cwd,
                         started: s.started_at,

@@ -273,9 +273,20 @@ pub struct Capture {
 }
 
 /// 這一項開回來時要接哪一場（`None` = 開新的）。
-pub fn resume_target<'a>(item: &'a Item, state: &'a State) -> Option<&'a str> {
+///
+/// 「最後那場」只接存過對話檔的（`saved`：資料夾、編號 → 有沒有對話檔，平常給 `session_saved`）：
+/// 開著還沒打過字的 Claude 也會登記一個編號，拿它去接會出現「No conversation found」。
+/// 追到的那場沒存過，就退回存工作區時的那場，兩個都沒有就開新的。
+pub fn resume_target<'a>(
+    item: &'a Item,
+    state: &'a State,
+    saved: impl Fn(&str, &str) -> bool,
+) -> Option<&'a str> {
     let ItemKind::Claude {
-        resume, session, ..
+        resume,
+        session,
+        folder,
+        ..
     } = &item.kind
     else {
         return None;
@@ -287,7 +298,9 @@ pub fn resume_target<'a>(item: &'a Item, state: &'a State) -> Option<&'a str> {
             .items
             .get(&item.id)
             .and_then(|b| b.session.as_deref())
-            .or(session.as_deref()),
+            .into_iter()
+            .chain(session.as_deref())
+            .find(|id| saved(folder, id)),
     }
 }
 
@@ -656,6 +669,8 @@ fn distance(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> i64 {
 pub struct RunningClaude {
     pub pid: u32,
     pub session: String,
+    /// 這場有對話檔了（`session_saved`）。剛開還沒打字、或沒在存對話的 Claude 沒有，不記成「最後那場」。
+    pub saved: bool,
     pub folder: String,
     /// 啟動時間（毫秒），挑最新的那個用。
     pub started: i64,
@@ -727,7 +742,7 @@ pub fn track(
                 Some(r) => {
                     claimed.insert(r.pid);
                     binding.window = r.window;
-                    if resume != Resume::Pinned {
+                    if resume != Resume::Pinned && r.saved {
                         binding.session = Some(r.session.clone());
                     }
                 }
@@ -757,7 +772,9 @@ pub fn track(
             match newest(&claimed, folder, Some(w)) {
                 Some(r) => {
                     claimed.insert(r.pid);
-                    binding.session = Some(r.session);
+                    if r.saved {
+                        binding.session = Some(r.session);
+                    }
                 }
                 None => rest.push(c),
             }
@@ -767,7 +784,9 @@ pub fn track(
                 claimed.insert(r.pid);
                 let binding = state.items.entry(item.id.clone()).or_default();
                 binding.window = r.window;
-                binding.session = Some(r.session);
+                if r.saved {
+                    binding.session = Some(r.session);
+                }
             }
         }
     }
@@ -960,11 +979,21 @@ pub fn list_sessions(folder: &str) -> Vec<SessionInfo> {
 
 /// 某一場的標題（設定程式顯示「上次：…」用）。
 pub fn session_title_of(folder: &str, id: &str) -> Option<String> {
-    let path = claude_dir()?
-        .join("projects")
-        .join(project_dir_name(folder))
-        .join(format!("{id}.jsonl"));
-    session_title(&path)
+    session_title(&transcript_path(folder, id)?)
+}
+
+/// 這場有沒有對話檔（`--resume` 接得起來）。
+pub fn session_saved(folder: &str, id: &str) -> bool {
+    transcript_path(folder, id).is_some_and(|p| p.is_file())
+}
+
+fn transcript_path(folder: &str, id: &str) -> Option<PathBuf> {
+    Some(
+        claude_dir()?
+            .join("projects")
+            .join(project_dir_name(folder))
+            .join(format!("{id}.jsonl")),
+    )
 }
 
 fn session_title(path: &Path) -> Option<String> {
@@ -1229,6 +1258,7 @@ mod tests {
         RunningClaude {
             pid,
             session: session.into(),
+            saved: true,
             folder: folder.into(),
             started,
             window: Some(window),
@@ -1430,9 +1460,10 @@ mod tests {
 
     #[test]
     fn latest_prefers_the_tracked_session_over_the_one_saved_with_the_workspace() {
+        let all = |_: &str, _: &str| true;
         let item = claude("c", "D:\\a", Resume::Latest, Some("saved"));
         let mut state = State::default();
-        assert_eq!(resume_target(&item, &state), Some("saved"));
+        assert_eq!(resume_target(&item, &state, all), Some("saved"));
         state.items.insert(
             "c".into(),
             Binding {
@@ -1440,11 +1471,34 @@ mod tests {
                 ..Binding::default()
             },
         );
-        assert_eq!(resume_target(&item, &state), Some("newer"));
+        assert_eq!(resume_target(&item, &state, all), Some("newer"));
         let pinned = claude("c", "D:\\a", Resume::Pinned, Some("saved"));
-        assert_eq!(resume_target(&pinned, &state), Some("saved"));
+        assert_eq!(resume_target(&pinned, &state, all), Some("saved"));
         let fresh = claude("c", "D:\\a", Resume::New, Some("saved"));
-        assert_eq!(resume_target(&fresh, &state), None);
+        assert_eq!(resume_target(&fresh, &state, all), None);
+    }
+
+    #[test]
+    fn a_conversation_that_was_never_saved_is_not_resumed() {
+        let mut state = State::default();
+        let item = claude("c", "D:\\a", Resume::Latest, Some("saved"));
+        let mut unsaved = running(1, "typed-nothing", "D:\\a", 1, 100);
+        unsaved.saved = false;
+        track(&one(vec![item.clone()]), &mut state, &[unsaved], &[]);
+        assert_eq!(state.items["c"].window, Some(100));
+        assert_eq!(
+            resume_target(&item, &state, |_, _| true),
+            Some("saved"),
+            "a Claude that has not saved anything is not the latest conversation"
+        );
+
+        state.items.get_mut("c").unwrap().session = Some("gone".into());
+        assert_eq!(
+            resume_target(&item, &state, |_, id| id != "gone"),
+            Some("saved"),
+            "a tracked conversation without a transcript falls back to the saved one"
+        );
+        assert_eq!(resume_target(&item, &state, |_, _| false), None);
     }
 
     #[test]
@@ -1635,7 +1689,7 @@ mod tests {
         let reloaded: State =
             serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
         assert_eq!(
-            resume_target(&list.list[0].items[0], &reloaded),
+            resume_target(&list.list[0].items[0], &reloaded, |_, _| true),
             Some("new")
         );
     }
