@@ -376,7 +376,7 @@ button, input, select { font: inherit; color: inherit; }
   white-space: nowrap;
 }
 .tag .icon { width: 13px; height: 13px; }
-.tag-accent { background: var(--color-accent-soft); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); color: var(--color-accent-pressed); }
+.tag-accent { background: var(--color-accent-soft); border-color: color-mix(in srgb, var(--color-accent) 30%, transparent); color: var(--color-accent-text); }
 
 /* 頁面裡的分頁（提醒頁：提醒／紀念日／假日）：選到的那個底下一條強調色，旁邊小圓圈是幾筆。 */
 .tabs {
@@ -424,7 +424,7 @@ button, input, select { font: inherit; color: inherit; }
   font-size: calc(var(--font-size-caption) * 1px);
   font-variant-numeric: tabular-nums;
 }
-.tabs [aria-selected="true"] .tab-count { background: var(--color-accent-soft); color: var(--color-accent-pressed); }
+.tabs [aria-selected="true"] .tab-count { background: var(--color-accent-soft); color: var(--color-accent-text); }
 /* 分頁內容的第一塊緊接在分頁下面，不再多空一段。 */
 .tab-panel > .section:first-child { margin-top: 0; }
 /* 分頁最下面一行小字＋連到別的分頁。 */
@@ -480,7 +480,7 @@ button, input, select { font: inherit; color: inherit; }
 .countdown { min-width: 52px; flex: none; display: flex; flex-direction: column; align-items: center; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .countdown-num { font-size: calc(var(--font-size-title) * 1px); font-weight: 700; }
 .countdown-unit { color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
-.countdown.soon .countdown-num { color: var(--color-accent); }
+.countdown.soon .countdown-num { color: var(--color-accent-text); }
 
 /* 紀念日編輯面板：一個提醒一列（提前幾天、幾點、刪掉）。 */
 .alert-list { display: flex; flex-direction: column; gap: calc(var(--space-2) * 1px); }
@@ -629,7 +629,7 @@ button, input, select { font: inherit; color: inherit; }
 .action-title { font-size: calc(var(--font-size-subtitle) * 1px); font-weight: 700; }
 .action-hint { color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
 .action-speed .segmented button { height: 28px; padding: 0 calc(var(--space-3) * 1px); }
-.btn.active { background: var(--color-accent-soft); color: var(--color-accent-pressed); }
+.btn.active { background: var(--color-accent-soft); color: var(--color-accent-text); }
 
 .action-group { display: flex; align-items: center; gap: calc(var(--space-4) * 1px); }
 .action-group + .action-group { margin-top: calc(var(--space-3) * 1px); }
@@ -741,7 +741,7 @@ button, input, select { font: inherit; color: inherit; }
 .more[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .more-what { color: var(--color-text-muted); font-weight: 400; font-size: calc(var(--font-size-caption) * 1px); }
 /* 文字樣子的按鈕（打開網頁那種），放在設定列標題底下。 */
-.link { padding: 0; border: 0; background: none; color: var(--color-accent); font-size: calc(var(--font-size-caption) * 1px); cursor: pointer; }
+.link { padding: 0; border: 0; background: none; color: var(--color-accent-text);font-size: calc(var(--font-size-caption) * 1px); cursor: pointer; }
 .link:hover { text-decoration: underline; }
 .input-key { width: 220px; font-family: ui-monospace, Consolas, monospace; }
 .key-tail { color: var(--color-text-muted); font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.08em; }
