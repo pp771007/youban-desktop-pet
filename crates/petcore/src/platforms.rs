@@ -47,6 +47,12 @@ pub fn is_click_through(hwnd: HWND) -> bool {
     unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & click_through == click_through }
 }
 
+pub fn class_name(hwnd: HWND) -> String {
+    let mut class = [0u16; 256];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) };
+    String::from_utf16_lossy(&class[..n.max(0) as usize])
+}
+
 fn frame_bounds(hwnd: HWND) -> Option<RECT> {
     let mut r = RECT::default();
     // 用 DWM 的實際外框：GetWindowRect 會多算一圈看不見的調整大小邊框（約 7 像素），桌寵會浮在半空中。

@@ -25,7 +25,7 @@ use windows::core::{BOOL, PWSTR};
 use crate::icons::Icon;
 use crate::log;
 use crate::modules::{Ctx, MenuRow, Module, ModuleEvent};
-use crate::platforms::is_click_through;
+use crate::platforms::{class_name, is_click_through};
 
 /// 螢幕接上時 WM_DISPLAYCHANGE 會在約 1 秒內連發，Windows 也會在那之後約 1 秒內停止搬視窗；
 /// 太早恢復會被 Windows 再搬一次（session-window-manager 實測）。
@@ -40,14 +40,15 @@ use petkit::ipc::{
     CMD_EDIT_WINDOW as CMD_EDIT, CMD_RESTORE_LAYOUT as CMD_RESTORE, CMD_SAVE_LAYOUT as CMD_SAVE,
 };
 /// 系統資料夾下的程式不記（設定、開始選單這類），終端機例外。
-const SYSTEM_DIRS: [&str; 4] = [
+/// 從 Microsoft Store 裝的程式（`c:\program files\windowsapps\`：Windows 11 的記事本、新版 Outlook…）要記。
+const SYSTEM_DIRS: [&str; 3] = [
     "c:\\windows\\system32\\",
     "c:\\windows\\systemapps\\",
     "c:\\windows\\immersivecontrolpanel\\",
-    STORE_APPS_DIR,
 ];
-/// 從 Microsoft Store 裝的程式（Windows 11 的記事本、新版 Outlook…）。工作區要算進來，視窗歸位不算。
-const STORE_APPS_DIR: &str = "c:\\program files\\windowsapps\\";
+/// 舊式 Store 程式（小算盤這類）的內容視窗：外框是系統的 ApplicationFrameHost，
+/// 縮小時內容視窗會變成一個被藏起來的頂層視窗，不是真的開著的視窗。
+const STORE_APP_CONTENT_CLASS: &str = "Windows.UI.Core.CoreWindow";
 const TERMINALS: [&str; 7] = [
     "conhost.exe",
     "cmd.exe",
@@ -127,6 +128,10 @@ pub fn announce_text(titles: &[String]) -> Option<String> {
     }
 }
 
+fn is_store_app_content(hwnd: HWND) -> bool {
+    class_name(hwnd) == STORE_APP_CONTENT_CLASS
+}
+
 /// 這個視窗要不要排除（純判斷，方便測試）。
 pub fn should_exclude(exe_lower: &str, title: &str) -> bool {
     let name = exe_lower.rsplit('\\').next().unwrap_or(exe_lower);
@@ -137,11 +142,6 @@ pub fn should_exclude(exe_lower: &str, title: &str) -> bool {
         return false;
     }
     SYSTEM_DIRS.iter().any(|d| exe_lower.starts_with(d))
-}
-
-/// 工作區掃、開的視窗：同 `should_exclude`，但從 Microsoft Store 裝的程式也算。
-pub fn should_exclude_from_workspace(exe_lower: &str, title: &str) -> bool {
-    !exe_lower.starts_with(STORE_APPS_DIR) && should_exclude(exe_lower, title)
 }
 
 pub enum Placed {
@@ -453,15 +453,6 @@ fn snapshot() -> Vec<(i64, Entry)> {
 
 /// 同 `snapshot`；`include_minimized` 時連縮小的也算（工作區判斷程式開著沒有）。
 pub fn list_windows(include_minimized: bool) -> Vec<(i64, Entry)> {
-    collect_windows(include_minimized, should_exclude)
-}
-
-/// 工作區用的視窗清單（`should_exclude_from_workspace`）。
-pub fn list_workspace_windows(include_minimized: bool) -> Vec<(i64, Entry)> {
-    collect_windows(include_minimized, should_exclude_from_workspace)
-}
-
-fn collect_windows(include_minimized: bool, exclude: fn(&str, &str) -> bool) -> Vec<(i64, Entry)> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         let out = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
         out.push(hwnd);
@@ -493,7 +484,7 @@ fn collect_windows(include_minimized: bool, exclude: fn(&str, &str) -> bool) -> 
             }
             let title = String::from_utf16_lossy(&title[..n as usize]);
             let exe = window_exe(hwnd).unwrap_or_default();
-            if exclude(&exe.to_lowercase(), &title) {
+            if should_exclude(&exe.to_lowercase(), &title) || is_store_app_content(hwnd) {
                 continue;
             }
             let mut r = RECT::default();
@@ -541,21 +532,13 @@ mod tests {
             "c:\\windows\\systemapps\\microsoft.windows.startmenuexperiencehost\\x.exe",
             "開始"
         ));
-        assert!(should_exclude(
-            "c:\\program files\\windowsapps\\microsoft.windowscalculator\\calc.exe",
-            "小算盤"
-        ));
         assert!(
-            !should_exclude_from_workspace(
+            !should_exclude(
                 "c:\\program files\\windowsapps\\microsoft.windowsnotepad_11\\notepad\\notepad.exe",
                 "無標題 - 記事本"
             ),
-            "workspaces keep store apps"
+            "store apps are kept"
         );
-        assert!(should_exclude_from_workspace(
-            "c:\\windows\\systemapps\\microsoft.windows.startmenuexperiencehost\\x.exe",
-            "開始"
-        ));
         assert!(!should_exclude(
             "c:\\program files\\google\\chrome\\application\\chrome.exe",
             "Google"

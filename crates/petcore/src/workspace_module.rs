@@ -38,9 +38,8 @@ use windows::Win32::UI::Shell::{
     ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetClassNameW, GetWindow,
-    GetWindowThreadProcessId, IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_SHOWNORMAL,
-    ShowWindow,
+    EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetWindow, GetWindowThreadProcessId,
+    IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_SHOWNORMAL, ShowWindow,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 
@@ -48,6 +47,7 @@ use crate::bubble::Card;
 use crate::icons::Icon;
 use crate::log;
 use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request};
+use crate::platforms::class_name;
 use crate::window_restore::{self, Entry, Placed};
 
 pub const ID: &str = "workspaces";
@@ -175,7 +175,7 @@ impl WorkspaceModule {
     /// 終端機視窗（含舊式的命令提示字元視窗）拆成每個分頁一項：跑 Claude 的、沒跑的命令列，照開的先後排。
     fn capture(&mut self) {
         let scan = Scan::now();
-        let windows = window_restore::list_workspace_windows(false);
+        let windows = window_restore::list_windows(false);
         let folders = explorer_folders();
         let mut items = Vec::new();
         self.captured.clear();
@@ -352,7 +352,7 @@ impl WorkspaceModule {
         let Some(job) = self.job.as_mut() else {
             return;
         };
-        let windows = window_restore::list_workspace_windows(true);
+        let windows = window_restore::list_windows(true);
         let bound = job.step(&windows);
         let done = job.done();
         if !bound.is_empty() {
@@ -754,7 +754,7 @@ fn put_window(hwnd: i64, item: &Item) -> Placed {
 }
 
 fn windows_of(exe_name: &str) -> HashSet<i64> {
-    window_restore::list_workspace_windows(true)
+    window_restore::list_windows(true)
         .into_iter()
         .filter(|(_, e)| workspace::file_name(&e.exe) == exe_name)
         .map(|(h, _)| h)
@@ -764,7 +764,7 @@ fn windows_of(exe_name: &str) -> HashSet<i64> {
 /// 已經開著的視窗（含縮小的：縮小的 LINE 也算開著，不要再開一個）。
 fn open_windows() -> Vec<OpenWindow> {
     let folders = explorer_folders();
-    window_restore::list_workspace_windows(true)
+    window_restore::list_windows(true)
         .into_iter()
         .map(|(hwnd, e)| OpenWindow {
             hwnd,
@@ -1157,9 +1157,7 @@ fn is_terminal_window(hwnd: i64) -> bool {
     if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
         return false;
     }
-    let mut class = [0u16; 64];
-    let n = unsafe { GetClassNameW(hwnd, &mut class) };
-    let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+    let class = class_name(hwnd);
     class == TERMINAL_CLASS || class == CLASSIC_CONSOLE_CLASS
 }
 
@@ -1180,10 +1178,7 @@ fn console_windows() -> HashMap<u32, i64> {
     }
     let mut out = HashMap::new();
     for hwnd in hwnds {
-        let mut class = [0u16; 64];
-        let n = unsafe { GetClassNameW(hwnd, &mut class) };
-        let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
-        if !CONSOLE_CLASSES.contains(&class.as_str()) {
+        if !CONSOLE_CLASSES.contains(&class_name(hwnd).as_str()) {
             continue;
         }
         let mut pid = 0;
