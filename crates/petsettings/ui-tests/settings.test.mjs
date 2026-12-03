@@ -164,6 +164,9 @@ function mockBackend(tokens) {
     set_cwa_key: ({ key }) => { if (key.trim() === 'bad') throw '授權碼不對，再複製一次看看'; db.cwaKey = key.trim(); return true; },
     clear_cwa_key: () => { db.cwaKey = null; },
     open_cwa_site: () => { db.calls.push({ cmd: 'open_cwa_site' }); },
+    // `locateError` 設成 `LocateError` 的值就模擬定位失敗。
+    locate_town: () => { if (db.locateError) throw db.locateError; return '66000060'; },
+    open_location_settings: () => { db.calls.push({ cmd: 'open_location_settings' }); },
   };
   // 後端主動發的事件（例：`src/watch.rs` 的 open-page）。
   db.emit = (name, payload) => (listeners[name] || []).forEach((cb) => cb({ payload }));
@@ -565,6 +568,16 @@ for (const scheme of ['light', 'dark']) {
     await page.getByLabel('縣市').selectOption('臺北市');
     await page.getByLabel('鄉鎮市區').selectOption('63000020');
     check(await page.evaluate(() => window.__mock.config.weatherTown) === '63000020', 'picking a town writes config');
+    await page.getByRole('button', { name: '目前位置' }).click();
+    await page.waitForFunction(() => window.__mock.config.weatherTown === '66000060');
+    check(await page.getByLabel('鄉鎮市區').inputValue() === '66000060', 'current location picks the nearest town');
+    await page.evaluate(() => { window.__mock.locateError = 'denied'; });
+    await page.getByRole('button', { name: '目前位置' }).click();
+    await page.getByRole('button', { name: '打開定位設定' }).click();
+    check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'open_location_settings')), 'location turned off says how to turn it on');
+    await page.evaluate(() => { window.__mock.locateError = null; });
+    await page.getByLabel('縣市').selectOption('臺北市');
+    await page.getByLabel('鄉鎮市區').selectOption('63000020');
     await page.getByRole('checkbox', { name: '講明天的天氣' }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.weatherTomorrow) === false && await page.getByLabel('講明天的天氣的時間').isDisabled(), 'switching tomorrow off disables its time');
     check(!(await page.getByText('跳出方式', { exact: true }).isVisible()), 'pop-up style is tucked into more settings');
@@ -711,6 +724,14 @@ for (const scheme of ['light', 'dark']) {
     await weather('key-empty');
     await page.evaluate(() => { state.cwaKey.error = '授權碼不對，再複製一次看看'; render(); });
     await weather('key-error');
+    await page.evaluate(() => { state.config.weatherSource = 'openMeteo'; state.moreOpen = {}; state.locate = { busy: false, error: 'denied' }; render(); });
+    await weather('locate-denied');
+    await page.evaluate(() => { state.locate = { busy: true, error: null }; render(); });
+    await weather('locate-busy');
+    await page.evaluate(() => { state.locate = { busy: false, error: 'outsideTaiwan' }; render(); });
+    await page.getByRole('button', { name: '目前位置' }).hover();
+    await weather('locate-outside-hover');
+    await page.evaluate(() => { state.locate = { busy: false, error: null }; render(); });
   }
   check(errors.length === 0, `no page errors (${scheme}) ${errors.join(' | ')}`);
   await ctx.close();

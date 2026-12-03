@@ -133,6 +133,30 @@ pub fn town(code: &str) -> Option<&'static Town> {
     towns().iter().find(|t| t.code == code)
 }
 
+/// 離最近的鄉鎮超過這麼遠，就當成不在台灣（澎湖、蘭嶼、金馬都有自己的鄉鎮，
+/// 本島山區離鄉鎮公所最遠也在這以內）。
+const NEAREST_TOWN_MAX_KM: f64 = 50.0;
+
+/// 離這個座標最近的鄉鎮（比的是鄉鎮公所一帶的座標）；不在台灣附近是 `None`。
+pub fn nearest_town(lat: f64, lon: f64) -> Option<&'static Town> {
+    // 台灣這麼小的範圍，把經緯度攤平成公里來比就夠準。
+    const KM_PER_DEG_LAT: f64 = 110.57;
+    const KM_PER_DEG_LON_AT_EQUATOR: f64 = 111.32;
+    let km_per_deg_lon = KM_PER_DEG_LON_AT_EQUATOR * lat.to_radians().cos();
+    let distance_km = |t: &Town| {
+        let (Ok(t_lat), Ok(t_lon)) = (t.lat.parse::<f64>(), t.lon.parse::<f64>()) else {
+            return f64::INFINITY;
+        };
+        ((t_lat - lat) * KM_PER_DEG_LAT).hypot((t_lon - lon) * km_per_deg_lon)
+    };
+    towns()
+        .iter()
+        .map(|t| (t, distance_km(t)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .filter(|(_, km)| *km <= NEAREST_TOWN_MAX_KM)
+        .map(|(t, _)| t)
+}
+
 /// 資料來源。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -423,6 +447,20 @@ mod tests {
         assert_eq!(codes.len(), 368);
         assert!(all.iter().all(|t| t.cwa_dataset.starts_with("F-D0047-")));
         assert_eq!(town("10017010").map(|t| t.name), Some("中正區"));
+    }
+
+    #[test]
+    fn nearest_town_picks_the_closest_and_refuses_far_away() {
+        // 台北 101、金門機場、東京。
+        assert_eq!(
+            nearest_town(25.0340, 121.5645).map(|t| t.code),
+            Some("63000020")
+        );
+        assert_eq!(
+            nearest_town(24.4279, 118.3592).map(|t| t.county),
+            Some("金門縣")
+        );
+        assert_eq!(nearest_town(35.6812, 139.7671), None);
     }
 
     #[test]

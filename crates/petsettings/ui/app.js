@@ -89,6 +89,8 @@ const state = {
   relayLog: null,
   /** 天氣的地點清單（`petkit::weather::Town`）。 */
   towns: [],
+  /** 天氣地點的「目前位置」：正在定位、上次失敗的原因（`LocateError`，沒有是 null）。 */
+  locate: { busy: false, error: null },
   /** 氣象署授權碼：存過的末四碼（沒存是 null）、正在換、正在試、上次的錯誤。 */
   cwaKey: { tail: null, editing: false, saving: false, error: '' },
   /** 各頁「更多設定」是不是打開的（頁面 id → true）。 */
@@ -1510,7 +1512,7 @@ function renderWeather(page) {
     featureTitle('weather'),
     h('button', { class: 'btn btn-secondary btn-small', disabled: !state.coreRunning || !town, onclick: () => invoke('send_core', { command: { cmd: 'weather', day: 'today' } }) }, icon('play'), '看看樣子')));
   page.append(h('div', { class: 'card' },
-    settingRow('地點', townPicker(town, (code) => set('weatherTown', code))),
+    settingRow('地點', h('div', { class: 'row' }, townPicker(town, (code) => { state.locate.error = null; set('weatherTown', code); }), locateButton(set)), locateError()),
     settingRow('講今天的天氣', timeSwitch('weatherToday', 'weatherTodayAt', '講今天的天氣', set)),
     settingRow('講明天的天氣', timeSwitch('weatherTomorrow', 'weatherTomorrowAt', '講明天的天氣', set))));
   page.append(moreSettings('weather', '跳出方式、資料來源', [
@@ -1534,6 +1536,34 @@ function townPicker(town, onPick) {
       state.towns.filter((t) => t.county === county).map((t) => h('option', { value: t.code, selected: t.code === town.code }, t.name)))
     : null;
   return h('div', { class: 'row' }, countySelect, townSelect);
+}
+
+/** 問 Windows 目前在哪，選最近的鄉鎮。 */
+function locateButton(set) {
+  const l = state.locate;
+  const locate = async () => {
+    l.busy = true;
+    l.error = null;
+    render();
+    try {
+      await set('weatherTown', await invoke('locate_town'));
+    } catch (e) {
+      l.error = e;
+    }
+    l.busy = false;
+    render();
+  };
+  return h('button', { class: 'btn btn-secondary btn-small', disabled: l.busy, onclick: locate }, icon('map-pin'), l.busy ? '找位置中…' : '目前位置');
+}
+
+/** 定位失敗的原因與接下來怎麼辦（`LocateError`）。 */
+function locateError() {
+  const e = state.locate.error;
+  if (!e) return null;
+  if (e === 'denied') {
+    return h('div', { class: 'setting-error' }, 'Windows 的定位沒開 ', h('button', { class: 'link', onclick: () => invoke('open_location_settings') }, '打開定位設定'));
+  }
+  return h('div', { class: 'setting-error' }, e === 'outsideTaiwan' ? '目前位置不在台灣，請直接選縣市' : '找不到目前位置，請直接選縣市');
 }
 
 /** 幾點講＋開關：關著時時間那格停用。 */

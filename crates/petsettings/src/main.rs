@@ -5,6 +5,7 @@
 #![windows_subsystem = "windows"]
 
 mod importer;
+mod locate;
 mod watch;
 
 use std::collections::BTreeMap;
@@ -700,6 +701,19 @@ fn weather_towns() -> &'static [weather::Town] {
     weather::towns()
 }
 
+/// 目前位置最近的鄉鎮代碼。
+#[tauri::command]
+async fn locate_town() -> Result<&'static str, locate::LocateError> {
+    tauri::async_runtime::spawn_blocking(locate::nearest_town_code)
+        .await
+        .unwrap_or(Err(locate::LocateError::NotFound))
+}
+
+#[tauri::command]
+fn open_location_settings() -> CmdResult<()> {
+    locate::open_settings().map_err(err)
+}
+
 /// 授權碼存過了就回末四碼（畫面上只露這幾個字），沒存過是 `None`。
 #[tauri::command]
 fn cwa_key_tail() -> Option<String> {
@@ -821,6 +835,8 @@ fn main() {
             autostart_status,
             set_autostart,
             weather_towns,
+            locate_town,
+            open_location_settings,
             cwa_key_tail,
             set_cwa_key,
             clear_cwa_key,
