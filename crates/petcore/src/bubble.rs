@@ -27,6 +27,8 @@ const GLYPH_DIP: f32 = 22.0;
 /// 圖示底色：主題色的淡色版（透明度）。
 const TILE_TINT_ALPHA: f32 = 0.16;
 const BUTTON_HEIGHT_DIP: f32 = 36.0;
+/// 次要鈕外框的粗細。
+const BUTTON_EDGE_DIP: f32 = 1.5;
 /// 框上一排最多幾顆按鈕（「稍後」最多 `config::SNOOZE_MAX` 個，排成兩排）。
 const BUTTONS_PER_ROW: usize = 3;
 /// 「稍後」展開後回到「完成／稍後」的那個字。
@@ -1329,7 +1331,7 @@ impl CardPainter {
                             (true, false, false) => (palette.accent, palette.on_accent),
                             (false, true, _) => (palette.border_strong, palette.text),
                             (false, false, true) => (palette.border, palette.text),
-                            (false, false, false) => (palette.surface_sunken, palette.text),
+                            (false, false, false) => (palette.button_secondary, palette.text),
                         };
                         let r = theme::RADIUS_SM * s;
                         brush.SetColor(&fill.d2d());
@@ -1341,6 +1343,27 @@ impl CardPainter {
                             },
                             &*brush,
                         );
+                        // 次要鈕平常的外框（深色主題是不填底、只畫框；淺色主題框跟底同色看不出來）。
+                        // 滑過、按下時改用填色表示，不畫框。
+                        if b.look == Look::Secondary && !down && !over {
+                            let w = BUTTON_EDGE_DIP * s;
+                            brush.SetColor(&palette.button_secondary_edge.d2d());
+                            rt.DrawRoundedRectangle(
+                                &D2D1_ROUNDED_RECT {
+                                    rect: D2D_RECT_F {
+                                        left: b.rect.left + w / 2.0,
+                                        top: b.rect.top + w / 2.0,
+                                        right: b.rect.right - w / 2.0,
+                                        bottom: b.rect.bottom - w / 2.0,
+                                    },
+                                    radiusX: r - w / 2.0,
+                                    radiusY: r - w / 2.0,
+                                },
+                                &*brush,
+                                w,
+                                None,
+                            );
+                        }
                         brush.SetColor(&ink.d2d());
                         rt.DrawText(
                             &label,

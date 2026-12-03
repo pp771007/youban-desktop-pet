@@ -1625,7 +1625,7 @@ function renderGeneral(page) {
 
 const BOXES_ID = 'boxes';
 
-/** 桌寵頭上那種框的樣板：`buttons` 是 [字, 主要的, 要標出來的]，`back` = 「稍後」展開後的「返回」，`ring` = 提示框的倒數圈。 */
+/** 桌寵頭上那種框的樣板：`buttons` 是 [字, 主要的]，`back` = 「稍後」展開後的「返回」，`ring` = 提示框的倒數圈。 */
 function mockCard({ iconName, time, title, buttons = [], back = false, ring = false }) {
   return h('div', { class: 'mock-card', 'aria-hidden': 'true' },
     h('div', { class: 'mock-head' },
@@ -1634,8 +1634,8 @@ function mockCard({ iconName, time, title, buttons = [], back = false, ring = fa
         h('div', { class: 'mock-time' }, h('span', {}, time), back ? h('span', { class: 'mock-back' }, '返回') : null),
         h('div', { class: 'mock-title' }, title)),
       ring ? h('span', { class: 'mock-close', style: `--secs:${state.config.noticeSecs}s` }, icon('x')) : null),
-    buttons.length ? h('div', { class: 'mock-buttons' }, buttons.map(([label, primary, marked]) =>
-      h('span', { class: `mock-btn${primary ? ' primary' : ''}${marked ? ' marked' : ''}` }, label))) : null);
+    buttons.length ? h('div', { class: 'mock-buttons' }, buttons.map(([label, primary]) =>
+      h('span', { class: `mock-btn${primary ? ' primary' : ''}` }, label))) : null);
 }
 
 function renderBoxes() {
@@ -1649,7 +1649,7 @@ function renderBoxes() {
     h('div', { class: 'card box-demo' },
       h('div', { class: 'box-demo-head' }, h('span', { class: 'setting-title' }, '要按完成的框'), previewButton('confirm', '這是要按完成的框')),
       h('div', { class: 'box-demo-stage' },
-        mockCard({ iconName: 'bell-ring', time: '14:00', title: '喝水時間', buttons: [['完成', true], ['稍後', false, true]] }),
+        mockCard({ iconName: 'bell-ring', time: '14:00', title: '喝水時間', buttons: [['完成', true], ['稍後', false]] }),
         h('span', { class: 'box-demo-arrow', 'aria-hidden': 'true' }, icon('chevron-right')),
         mockCard({ iconName: 'bell-ring', time: '14:00', title: '喝水時間', back: true, buttons: picks.map((m) => [snoozeLabel(m), false]) })),
       h('div', { class: 'setting setting-stack' },
