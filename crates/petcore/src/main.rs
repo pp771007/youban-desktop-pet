@@ -41,6 +41,7 @@ mod tray;
 mod updater;
 mod weather_module;
 mod weather_sync;
+mod window_guard;
 mod window_restore;
 mod workspace_module;
 

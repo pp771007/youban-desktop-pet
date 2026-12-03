@@ -4,7 +4,7 @@
 //! 追蹤每一項最後在用的那場對話）；掃視窗、開程式在核心的 `workspace_module`。
 //! 設計與取捨見 `docs/PLAN.md` 的「工作區」。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -996,9 +996,165 @@ fn title_from_lines(text: &str) -> Option<String> {
     })
 }
 
+/// 開出去、還在等視窗的一個程式。等多久都可以，只要它還在開；判準見 `still_opening`。
+pub struct Launch {
+    /// 開的那一刻（epoch 毫秒）：之後才建立的行程才算它的。
+    at_ms: i64,
+    /// 視窗會屬於哪一支程式（小寫檔名）。
+    exe: String,
+    /// 開出去的那支行程，加上它一路開出來的子孫（父行程結束了也還算）。
+    family: HashSet<u32>,
+}
+
+impl Launch {
+    pub fn new(pid: Option<u32>, at_ms: i64, exe: &str) -> Self {
+        Self {
+            at_ms,
+            exe: exe.to_lowercase(),
+            family: pid.into_iter().collect(),
+        }
+    }
+
+    /// 把它開出來的子孫算進來（`procs`：pid →（父行程, 執行檔名）；`started`：行程的建立時間）。
+    /// 每次看之前，所有在等的都先叫一次，再各自問 `still_opening`。
+    pub fn grow(
+        &mut self,
+        procs: &HashMap<u32, (u32, String)>,
+        started: &mut impl FnMut(u32) -> Option<i64>,
+    ) {
+        loop {
+            let joined: Vec<u32> = procs
+                .iter()
+                .filter(|(pid, (parent, _))| {
+                    !self.family.contains(pid) && self.family.contains(parent)
+                })
+                .map(|(pid, _)| *pid)
+                .filter(|pid| self.is_new(*pid, started))
+                .collect();
+            if joined.is_empty() {
+                break;
+            }
+            self.family.extend(joined);
+        }
+    }
+
+    pub fn family(&self) -> &HashSet<u32> {
+        &self.family
+    }
+
+    /// 還在開嗎：開出去的那支行程或它的子孫還在，或之後冒出一份新的同名程式 ——
+    /// 從 Store 裝的程式（記事本這類）會由系統另外開，不是我們開的那支的子行程。
+    /// 不算新程式的：父行程也是同一支程式的（已經開著的那份開的分頁、子程序，像 Chrome 的分頁），
+    /// 和 `everyone`（所有在等的程式的行程）裡別人的 —— 一套裡同一支程式開兩項時，兩個不會互相撐著。
+    pub fn still_opening(
+        &self,
+        procs: &HashMap<u32, (u32, String)>,
+        started: &mut impl FnMut(u32) -> Option<i64>,
+        everyone: &HashSet<u32>,
+    ) -> bool {
+        let family_alive = self
+            .family
+            .iter()
+            .any(|pid| procs.contains_key(pid) && self.is_new(*pid, started));
+        let same = |name: &str| name.eq_ignore_ascii_case(&self.exe);
+        family_alive
+            || procs.iter().any(|(pid, (parent, name))| {
+                same(name)
+                    && !everyone.contains(pid)
+                    && procs.get(parent).is_none_or(|(_, p)| !same(p))
+                    && self.is_new(*pid, started)
+            })
+    }
+
+    /// 開了之後才建立的（pid 會被重用：同一個號碼的舊行程不算）。
+    fn is_new(&self, pid: u32, started: &mut impl FnMut(u32) -> Option<i64>) -> bool {
+        started(pid).is_some_and(|s| s >= self.at_ms)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn procs(list: &[(u32, u32, &str)]) -> HashMap<u32, (u32, String)> {
+        list.iter()
+            .map(|&(pid, parent, name)| (pid, (parent, name.to_owned())))
+            .collect()
+    }
+
+    /// pid 100 以上是開了之後才建立的。
+    fn started(pid: u32) -> Option<i64> {
+        Some(if pid >= 100 { 2_000 } else { 500 })
+    }
+
+    /// 一次看全部在等的程式，跟核心一樣：先各自算進子孫，再各自判斷。
+    fn opening(launches: &mut [&mut Launch], list: &[(u32, u32, &str)]) -> Vec<bool> {
+        let p = procs(list);
+        let mut started = started;
+        for l in launches.iter_mut() {
+            l.grow(&p, &mut started);
+        }
+        let everyone: HashSet<u32> = launches.iter().flat_map(|l| l.family().clone()).collect();
+        launches
+            .iter()
+            .map(|l| l.still_opening(&p, &mut started, &everyone))
+            .collect()
+    }
+
+    #[test]
+    fn a_program_is_opening_while_anything_it_started_is_alive() {
+        let mut slow = Launch::new(Some(100), 1_000, "docker desktop.exe");
+        assert_eq!(
+            opening(&mut [&mut slow], &[(100, 9, "Docker Desktop.exe")]),
+            [true]
+        );
+
+        let mut stub = Launch::new(Some(101), 1_000, "discord.exe");
+        let both = [(101, 9, "Update.exe"), (102, 101, "Discord.exe")];
+        assert_eq!(opening(&mut [&mut stub], &both), [true]);
+        assert_eq!(
+            opening(&mut [&mut stub], &[(102, 101, "Discord.exe")]),
+            [true],
+            "the child counts after the launcher exits"
+        );
+
+        let mut store = Launch::new(Some(103), 1_000, "notepad.exe");
+        assert_eq!(
+            opening(&mut [&mut store], &[(104, 8, "Notepad.exe")]),
+            [true],
+            "a store app is started by the system, not by the alias we ran"
+        );
+
+        let mut dud = Launch::new(Some(105), 1_000, "dud.exe");
+        assert_eq!(opening(&mut [&mut dud], &[(1, 0, "dud.exe")]), [false]);
+    }
+
+    #[test]
+    fn a_running_program_opening_a_tab_is_not_a_new_window_coming() {
+        let mut handoff = Launch::new(Some(106), 1_000, "chrome.exe");
+        let existing = [(10, 9, "chrome.exe"), (107, 10, "chrome.exe")];
+        assert_eq!(
+            opening(&mut [&mut handoff], &existing),
+            [false],
+            "the new renderer belongs to the Chrome that was already open"
+        );
+        let mut reused = Launch::new(Some(20), 1_000, "x.exe");
+        assert_eq!(
+            opening(&mut [&mut reused], &[(20, 9, "other.exe")]),
+            [false],
+            "a pid reused by an older process is not ours"
+        );
+    }
+
+    #[test]
+    fn two_items_of_one_program_do_not_keep_each_other_opening() {
+        let mut quick = Launch::new(Some(108), 1_000, "dud.exe");
+        let mut long = Launch::new(Some(109), 1_000, "dud.exe");
+        assert_eq!(
+            opening(&mut [&mut quick, &mut long], &[(109, 9, "dud.exe")]),
+            [false, true]
+        );
+    }
 
     fn claude(id: &str, folder: &str, resume: Resume, session: Option<&str>) -> Item {
         Item {

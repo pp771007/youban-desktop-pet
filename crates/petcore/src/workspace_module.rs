@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use petkit::config::write_atomic;
 use petkit::ipc::{CMD_CAPTURE_WINDOWS, CMD_OPEN_WORKSPACE};
 use petkit::workspace::{
-    self, Binding, Capture, ClaudeRun, Item, ItemKind, OpenWindow, Resume, RunningClaude,
+    self, Binding, Capture, ClaudeRun, Item, ItemKind, Launch, OpenWindow, Resume, RunningClaude,
     RunningShell, ShellProcess, State, Tab, Workspace, Workspaces,
 };
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
@@ -27,19 +27,19 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_VM_READ,
+    GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
     CommandLineToArgvW, IShellLinkW, IShellWindows, IWebBrowser2, PathCreateFromUrlW,
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW, ShellLink,
-    ShellWindows,
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    ShellExecuteExW, ShellLink, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetWindow, GetWindowThreadProcessId,
-    IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_SHOWNORMAL, ShowWindow,
+    IsWindow, IsWindowVisible, IsZoomed, SW_SHOWNORMAL,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 
@@ -48,6 +48,7 @@ use crate::icons::Icon;
 use crate::log;
 use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request};
 use crate::platforms::class_name;
+use crate::window_guard::{self, Target};
 use crate::window_restore::{self, Entry, Placed};
 
 pub const ID: &str = "workspaces";
@@ -58,12 +59,13 @@ const MENU_PARENT: u32 = 0;
 const MENU_MANAGE: u32 = 99;
 /// 多久看一次每個 Claude 現在在用哪一場（讀幾個小檔、掃一次視窗，很便宜）。
 const TRACK_EVERY: Duration = Duration::from_secs(10);
-/// 程式開了之後最多等多久等它的視窗（Docker 這類開很慢）。
-const APP_WAIT: Duration = Duration::from_secs(90);
-/// Windows Terminal 開一個視窗最多等多久，超過就換下一套，免得後面的全部卡住。
-const TERMINAL_WAIT: Duration = Duration::from_secs(20);
-/// 有些程式出現之後會自己搬回它上次的位置：過一下再搬一次。
-const REPLACE_AFTER: Duration = Duration::from_secs(3);
+/// 開了多久先跳結果框（還沒好的講「還在開」，照樣等）。只管什麼時候講，不管等多久。
+const REPORT_AFTER: Duration = Duration::from_secs(15);
+/// 程式連續幾次（每秒看一次）都不在開了，才算它結束了：
+/// 交給已經開著的那份（Windows Terminal、檔案總管）時，視窗會在交出去的那支結束之後一下子才出來。
+const GONE_CHECKS: u32 = 3;
+const CARD_REPORT: &str = "info";
+const CARD_LATE: &str = "workspace-late";
 /// 結果框最多念幾個名字，其餘講「等 N 個」。
 const NAMES_IN_REPORT: usize = 3;
 const TERMINAL_EXE: &str = "windowsterminal.exe";
@@ -272,14 +274,17 @@ impl WorkspaceModule {
 
     /// 開一套工作區（`only` 有給就只開那幾項）。
     fn open(&mut self, ws: Workspace, only: Option<HashSet<String>>, ctx: &mut Ctx) {
-        if self.job.is_some() {
+        if self.job.as_ref().is_some_and(|j| !j.reported) {
             ctx.info("上一套還在開，等我一下喔～", None);
             return;
         }
+        // 上一次開了還在開的不再開一份。
+        let pending = self.job.as_ref().map(Job::pending_ids).unwrap_or_default();
         let items: Vec<Item> = ws
             .items
             .into_iter()
             .filter(|i| only.as_ref().is_none_or(|o| o.contains(&i.id)))
+            .filter(|i| !pending.contains(&i.id))
             .collect();
         let mut job = Job::new(ws.name);
         self.track();
@@ -341,8 +346,12 @@ impl WorkspaceModule {
                 job.terminals.push_back(TerminalLaunch {
                     owner: owner.clone(),
                     tabs,
+                    late: false,
                 });
             }
+        }
+        if let Some(old) = self.job.take() {
+            job.adopt(old);
         }
         self.job = Some(job);
         self.advance(ctx);
@@ -353,7 +362,20 @@ impl WorkspaceModule {
             return;
         };
         let windows = window_restore::list_windows(true);
-        let bound = job.step(&windows);
+        let bound = job.step(&windows, &process_table());
+        if !job.reported && (job.opening().is_empty() || job.started.elapsed() >= REPORT_AFTER) {
+            job.report(ctx);
+        }
+        if !job.late_missing.is_empty() {
+            let names = name_list(&std::mem::take(&mut job.late_missing));
+            ctx.card(
+                CARD_LATE,
+                Card::warning(
+                    format!("「{names}」沒開起來耶"),
+                    Some("再從工作區開一次看看～".into()),
+                ),
+            );
+        }
         let done = job.done();
         if !bound.is_empty() {
             for (id, hwnd) in bound {
@@ -361,8 +383,8 @@ impl WorkspaceModule {
             }
             self.persist_state();
         }
-        if done && let Some(job) = self.job.take() {
-            job.report(ctx);
+        if done {
+            self.job = None;
             self.track();
         }
     }
@@ -385,6 +407,12 @@ impl WorkspaceModule {
     }
 }
 
+impl Drop for WorkspaceModule {
+    fn drop(&mut self) {
+        window_guard::clear();
+    }
+}
+
 impl Module for WorkspaceModule {
     fn id(&self) -> &'static str {
         ID
@@ -400,6 +428,7 @@ impl Module for WorkspaceModule {
             self.track();
         }
         self.advance(ctx);
+        window_guard::tick();
     }
 
     fn on_event(&mut self, event: &ModuleEvent, ctx: &mut Ctx) {
@@ -484,8 +513,14 @@ fn new_id() -> String {
 }
 
 /// 一次「開工作區」：還在等的程式、還沒開的終端機、開好了幾個。
+///
+/// 沒有等待上限：程式還在開（`Launch::still_opening`）就一直等，視窗出來就搬。
+/// 結果框在全部好了、或開了 `REPORT_AFTER` 之後就跳，還沒好的講「還在開」；
+/// 跳過之後可以開下一套，新的那次接手這些還在開的（`adopt`）。
 struct Job {
     name: String,
+    started: Instant,
+    reported: bool,
     apps: Vec<Waiting>,
     terminals: VecDeque<TerminalLaunch>,
     terminal: Option<Waiting>,
@@ -494,12 +529,16 @@ struct Job {
     opened: usize,
     moved: usize,
     failed: Vec<String>,
+    /// 程式結束了，視窗一直沒出來。
     missing: Vec<String>,
+    /// 結果框跳過之後才確定沒開起來的，另外講。
+    late_missing: Vec<String>,
 }
 
 struct TerminalLaunch {
     owner: Item,
     tabs: Vec<PlannedTab>,
+    late: bool,
 }
 
 /// 要開的一個分頁：在哪個資料夾（命令列是它最後的資料夾）、Claude 接哪一場。
@@ -517,17 +556,22 @@ struct Waiting {
     exe: String,
     /// 網頁應用程式（Keep 這類）要等它自己的視窗，不是隨便一個新的 Chrome 視窗。
     web_app: Option<String>,
-    since: Instant,
-    placed: Option<(i64, Instant)>,
+    launch: Launch,
+    /// 連續幾次看到它已經不在開了（`GONE_CHECKS` 次才算數）。
+    gone: u32,
     /// 這個視窗是哪幾項的（終端機的分頁），出現時記進綁定。
     bind: Vec<String>,
     count: usize,
+    /// 它那一次的結果框已經跳過了。
+    late: bool,
 }
 
 impl Job {
     fn new(name: String) -> Self {
         Self {
             name,
+            started: Instant::now(),
+            reported: false,
             apps: Vec::new(),
             terminals: VecDeque::new(),
             terminal: None,
@@ -536,12 +580,29 @@ impl Job {
             moved: 0,
             failed: Vec::new(),
             missing: Vec::new(),
+            late_missing: Vec::new(),
         }
     }
 
-    fn put(&mut self, hwnd: i64, item: &Item) {
-        if let Placed::Denied = put_window(hwnd, item) {
-            self.failed.push(item.title.clone());
+    /// 接手上一次還在開的（它的結果框已經跳過了）。要在這一次開任何終端機之前叫。
+    fn adopt(&mut self, old: Job) {
+        self.apps.extend(old.apps);
+        let mut queue = old.terminals;
+        queue.append(&mut self.terminals);
+        self.terminals = queue;
+        self.terminal = old.terminal;
+        self.claimed.extend(old.claimed);
+    }
+
+    /// 搬過去；權限不夠搬不動的記下來。
+    fn put(&mut self, hwnd: i64, item: &Item) -> Option<Target> {
+        let target = target_of(item);
+        match window_guard::place(HWND(hwnd as _), &target) {
+            Placed::Denied => {
+                self.failed.push(item.title.clone());
+                None
+            }
+            _ => Some(target),
         }
     }
 
@@ -553,18 +614,20 @@ impl Job {
         let name = workspace::file_name(workspace::launch_exe(exe));
         let watch = workspace::file_name(exe);
         let before = windows_of(&watch);
+        let at = now_ms();
         match shell_execute(workspace::launch_exe(exe), args, cwd) {
-            Ok(()) => {
+            Ok(pid) => {
                 log!("workspace: launched {name}");
                 self.apps.push(Waiting {
                     item: item.clone(),
                     before,
+                    launch: Launch::new(pid, at, &watch),
                     exe: watch,
                     web_app,
-                    since: Instant::now(),
-                    placed: None,
+                    gone: 0,
                     bind: Vec::new(),
                     count: 1,
+                    late: false,
                 });
             }
             Err(e) => {
@@ -597,160 +660,242 @@ impl Job {
             .collect();
         let args = workspace::terminal_args(&tabs, (t.owner.left, t.owner.top));
         let before = windows_of(TERMINAL_EXE);
+        let at = now_ms();
         match shell_execute(workspace::WT_EXE, &args, "") {
-            Ok(()) => {
+            Ok(pid) => {
                 log!("workspace: launched terminal with {} tab(s)", tabs.len());
                 self.terminal = Some(Waiting {
                     item: t.owner,
                     before,
                     exe: TERMINAL_EXE.into(),
                     web_app: None,
-                    since: Instant::now(),
-                    placed: None,
+                    launch: Launch::new(pid, at, TERMINAL_EXE),
+                    gone: 0,
                     bind: t.tabs.iter().map(|p| p.item.id.clone()).collect(),
                     count: t.tabs.len(),
+                    late: t.late,
                 });
             }
             Err(e) => {
                 log!("workspace: launch wt failed: {e}");
-                self.failed.extend(t.tabs.into_iter().map(|p| p.item.title));
+                let titles = t.tabs.into_iter().map(|p| p.item.title);
+                if t.late {
+                    self.late_missing.extend(titles);
+                } else {
+                    self.failed.extend(titles);
+                }
             }
         }
     }
 
     /// 往前推一步：找新出現的視窗搬過去、開下一個終端機。回傳這一步綁到視窗的項目。
-    fn step(&mut self, windows: &[(i64, Entry)]) -> Vec<(String, i64)> {
+    fn step(
+        &mut self,
+        windows: &[(i64, Entry)],
+        procs: &HashMap<u32, (u32, String)>,
+    ) -> Vec<(String, i64)> {
         let mut bound = Vec::new();
+        let mut times: HashMap<u32, Option<i64>> = HashMap::new();
+        let mut started = |pid: u32| *times.entry(pid).or_insert_with(|| process_started_ms(pid));
+        for w in self.apps.iter_mut().chain(self.terminal.iter_mut()) {
+            w.launch.grow(procs, &mut started);
+        }
+        let everyone: HashSet<u32> = self
+            .apps
+            .iter()
+            .chain(self.terminal.iter())
+            .flat_map(|w| w.launch.family().iter().copied())
+            .collect();
+        let mut look = Look {
+            windows,
+            procs,
+            everyone: &everyone,
+            started: &mut started,
+            bound: &mut bound,
+        };
         let mut apps = std::mem::take(&mut self.apps);
-        apps.retain_mut(|w| self.watch(w, windows, &mut bound));
+        apps.retain_mut(|w| self.watch(w, &mut look));
         self.apps = apps;
         if let Some(mut t) = self.terminal.take()
-            && self.watch(&mut t, windows, &mut bound)
+            && self.watch(&mut t, &mut look)
         {
             self.terminal = Some(t);
         }
-        // 終端機的視窗搬好就能開下一個，不用等它的第二次搬動。
-        let free = self.terminal.as_ref().is_none_or(|t| t.placed.is_some());
-        if free && let Some(next) = self.terminals.pop_front() {
-            if let Some(t) = self.terminal.take() {
-                self.apps.push(t);
-            }
+        if self.terminal.is_none()
+            && let Some(next) = self.terminals.pop_front()
+        {
             self.launch_terminal(next);
         }
         bound
     }
 
-    /// 看一個在等的程式；回傳 `false` = 它結束了（搬好兩次，或等太久）。
-    fn watch(
-        &mut self,
-        w: &mut Waiting,
-        windows: &[(i64, Entry)],
-        bound: &mut Vec<(String, i64)>,
-    ) -> bool {
-        match w.placed {
-            None => {
-                let found = windows.iter().find(|(h, e)| {
-                    workspace::file_name(&e.exe) == w.exe
-                        && !w.before.contains(h)
-                        && !self.claimed.contains(h)
-                        && window_web_app(*h) == w.web_app
-                });
-                match found {
-                    Some((h, _)) => {
-                        self.claimed.insert(*h);
-                        self.put(*h, &w.item);
-                        self.opened += w.count;
-                        bound.extend(w.bind.iter().map(|id| (id.clone(), *h)));
-                        w.placed = Some((*h, Instant::now()));
-                        true
-                    }
-                    None if w.since.elapsed() >= self.wait_for(w) => {
-                        self.missing.push(w.item.title.clone());
-                        false
-                    }
-                    None => true,
-                }
+    /// 看一個在等的程式；回傳 `false` = 不用再等了（視窗出來搬好了，或程式結束了都沒有視窗）。
+    fn watch<F: FnMut(u32) -> Option<i64>>(&mut self, w: &mut Waiting, look: &mut Look<F>) -> bool {
+        let found = look.windows.iter().find(|(h, e)| {
+            workspace::file_name(&e.exe) == w.exe
+                && !w.before.contains(h)
+                && !self.claimed.contains(h)
+                && window_web_app(*h) == w.web_app
+        });
+        if let Some((h, _)) = found {
+            self.claimed.insert(*h);
+            if let Some(target) = self.put(*h, &w.item) {
+                // 有的程式出現之後會自己跳回它上次的位置：看著它，跳走就搬回來。
+                window_guard::watch(HWND(*h as _), target);
             }
-            Some((h, at)) if at.elapsed() >= REPLACE_AFTER => {
-                put_window(h, &w.item);
-                false
+            if !w.late {
+                self.opened += w.count;
             }
-            Some(_) => true,
+            look.bound.extend(w.bind.iter().map(|id| (id.clone(), *h)));
+            return false;
         }
+        if w.launch
+            .still_opening(look.procs, look.started, look.everyone)
+        {
+            w.gone = 0;
+            return true;
+        }
+        w.gone += 1;
+        if w.gone < GONE_CHECKS {
+            return true;
+        }
+        log!("workspace: {} ended without a window", w.exe);
+        if w.late {
+            self.late_missing.push(w.item.title.clone());
+        } else {
+            self.missing.push(w.item.title.clone());
+        }
+        false
     }
 
-    fn wait_for(&self, w: &Waiting) -> Duration {
-        if w.exe == TERMINAL_EXE && !w.bind.is_empty() {
-            TERMINAL_WAIT
-        } else {
-            APP_WAIT
-        }
+    /// 還在開的項目（含終端機裡的每個分頁）。
+    fn pending_ids(&self) -> HashSet<String> {
+        let mut ids: HashSet<String> = self
+            .apps
+            .iter()
+            .chain(self.terminal.iter())
+            .flat_map(|w| std::iter::once(w.item.id.clone()).chain(w.bind.iter().cloned()))
+            .collect();
+        ids.extend(
+            self.terminals
+                .iter()
+                .flat_map(|t| t.tabs.iter().map(|p| p.item.id.clone())),
+        );
+        ids
+    }
+
+    /// 這一次的項目裡還在開的。
+    fn opening(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .apps
+            .iter()
+            .chain(self.terminal.iter())
+            .filter(|w| !w.late)
+            .map(|w| w.item.title.clone())
+            .collect();
+        names.extend(
+            self.terminals
+                .iter()
+                .filter(|t| !t.late)
+                .map(|t| t.owner.title.clone()),
+        );
+        names
     }
 
     fn done(&self) -> bool {
         self.apps.is_empty() && self.terminal.is_none() && self.terminals.is_empty()
     }
 
-    fn report(self, ctx: &mut Ctx) {
-        let names = |list: &[String]| {
-            let shown: Vec<&str> = list
-                .iter()
-                .take(NAMES_IN_REPORT)
-                .map(String::as_str)
-                .collect();
-            let more = list.len().saturating_sub(NAMES_IN_REPORT);
-            if more > 0 {
-                format!("{} 等 {} 個", shown.join("、"), list.len())
-            } else {
-                shown.join("、")
-            }
-        };
+    /// 跳結果框；之後還在開的都算「結果框跳過了」。
+    fn report(&mut self, ctx: &mut Ctx) {
+        let opening = self.opening();
         let mut problems = Vec::new();
         if !self.failed.is_empty() {
             problems.push(format!(
                 "「{}」打不開，去設定看一下路徑對不對",
-                names(&self.failed)
+                name_list(&self.failed)
             ));
         }
         if !self.missing.is_empty() {
             problems.push(format!(
-                "「{}」一直沒出現，可能還在開",
-                names(&self.missing)
+                "「{}」沒開起來，再開一次看看",
+                name_list(&self.missing)
             ));
         }
         let title = match (self.opened, self.moved) {
+            (0, 0) if !opening.is_empty() => format!("「{}」開始開囉，有的比較慢～", self.name),
+            _ if !opening.is_empty() => format!("「{}」快好囉～", self.name),
             (0, 0) if problems.is_empty() => format!("「{}」裡面沒有東西可以開耶", self.name),
             (0, 0) => format!("「{}」沒開成功…", self.name),
             (0, _) => format!("「{}」本來就開著，幫你排好位置囉～", self.name),
             _ => format!("「{}」開好囉～", self.name),
         };
+        let warn = !problems.is_empty();
+        if !opening.is_empty() {
+            problems.push(format!(
+                "「{}」還在開，開好我再幫它排好位置喔",
+                name_list(&opening)
+            ));
+        }
         let detail = (!problems.is_empty()).then(|| problems.join("；"));
-        let card = if problems.is_empty() {
-            Card::success(title, None)
-        } else {
+        let card = if warn {
             Card::warning(title, detail)
+        } else {
+            Card::success(title, detail)
         };
-        ctx.card("info", card);
+        ctx.card(CARD_REPORT, card);
+        self.reported = true;
+        for w in self.apps.iter_mut().chain(self.terminal.iter_mut()) {
+            w.late = true;
+        }
+        for t in &mut self.terminals {
+            t.late = true;
+        }
     }
 }
 
-/// 搬到這一項記下的位置，要最大化的再放大。
-fn put_window(hwnd: i64, item: &Item) -> Placed {
-    let entry = Entry {
-        title: item.title.clone(),
-        exe: String::new(),
-        left: item.left,
-        top: item.top,
-        width: item.width,
-        height: item.height,
-    };
-    let placed = window_restore::place(HWND(hwnd as _), &entry);
-    if item.maximized && !matches!(placed, Placed::Denied) {
-        unsafe {
-            let _ = ShowWindow(HWND(hwnd as _), SW_MAXIMIZE);
-        }
+/// `Job::step` 這一次看到的：視窗、行程、所有在等的程式的行程；看到視窗的項目記進 `bound`。
+struct Look<'a, F: FnMut(u32) -> Option<i64>> {
+    windows: &'a [(i64, Entry)],
+    procs: &'a HashMap<u32, (u32, String)>,
+    everyone: &'a HashSet<u32>,
+    started: &'a mut F,
+    bound: &'a mut Vec<(String, i64)>,
+}
+
+/// 最多念 `NAMES_IN_REPORT` 個名字，其餘講「等 N 個」。
+fn name_list(list: &[String]) -> String {
+    let shown: Vec<&str> = list
+        .iter()
+        .take(NAMES_IN_REPORT)
+        .map(String::as_str)
+        .collect();
+    if list.len() > NAMES_IN_REPORT {
+        format!("{} 等 {} 個", shown.join("、"), list.len())
+    } else {
+        shown.join("、")
     }
-    placed
+}
+
+/// 這一項記下的位置。
+fn target_of(item: &Item) -> Target {
+    Target {
+        entry: Entry {
+            title: item.title.clone(),
+            exe: String::new(),
+            left: item.left,
+            top: item.top,
+            width: item.width,
+            height: item.height,
+        },
+        maximized: item.maximized,
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn windows_of(exe_name: &str) -> HashSet<i64> {
@@ -778,13 +923,14 @@ fn open_windows() -> Vec<OpenWindow> {
         .collect()
 }
 
-fn shell_execute(file: &str, args: &str, dir: &str) -> windows::core::Result<()> {
+/// 開一個程式；拿得到行程的話回傳它的 pid（交給系統另外開的，例如從 Store 裝的程式，拿不到）。
+fn shell_execute(file: &str, args: &str, dir: &str) -> windows::core::Result<Option<u32>> {
     let file = HSTRING::from(file);
     let args = HSTRING::from(args);
     let dir = HSTRING::from(dir.trim());
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
         lpVerb: w!("open"),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: if args.is_empty() {
@@ -800,7 +946,15 @@ fn shell_execute(file: &str, args: &str, dir: &str) -> windows::core::Result<()>
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut info) }
+    unsafe { ShellExecuteExW(&mut info)? };
+    if info.hProcess.is_invalid() {
+        return Ok(None);
+    }
+    let pid = unsafe { GetProcessId(info.hProcess) };
+    unsafe {
+        let _ = CloseHandle(info.hProcess);
+    }
+    Ok((pid != 0).then_some(pid))
 }
 
 /// 檔案總管每個視窗各分頁的資料夾（虛擬資料夾如「本機」沒有路徑，不列）。
