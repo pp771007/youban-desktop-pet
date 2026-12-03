@@ -7,6 +7,7 @@
 mod importer;
 mod locate;
 mod watch;
+mod workspaces;
 
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -136,6 +137,7 @@ fn constants() -> serde_json::Value {
         // 「複製給 AI 的說明」要寫出柚伴實際在哪（安裝版、免安裝版位置不同）。
         "coreExe": paths::sibling_exe(paths::CORE_EXE),
         "watched": watch::KINDS,
+        "workspacesMax": petkit::workspace::MAX_WORKSPACES,
     })
 }
 
@@ -843,6 +845,12 @@ fn main() {
             set_cwa_key,
             clear_cwa_key,
             open_cwa_site,
+            workspaces::load_workspaces,
+            workspaces::save_workspaces,
+            workspaces::workspace_sessions,
+            workspaces::capture_windows,
+            workspaces::claude_sessions,
+            workspaces::pick_path,
         ])
         .register_uri_scheme_protocol(PET_SCHEME, |_, request| serve_pet_file(&request))
         .setup(|app| {

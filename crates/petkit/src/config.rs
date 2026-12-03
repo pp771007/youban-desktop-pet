@@ -142,6 +142,8 @@ pub struct Features {
     pub relay: bool,
     /// 預設關：要先選地點，而且會把那個鄉鎮的座標送給天氣網站。
     pub weather: bool,
+    /// 預設關：會開程式、搬視窗。
+    pub workspaces: bool,
 }
 
 impl Default for Features {
@@ -152,6 +154,7 @@ impl Default for Features {
             focus: true,
             relay: true,
             weather: false,
+            workspaces: false,
         }
     }
 }
@@ -399,6 +402,7 @@ mod tests {
                 focus: true,
                 relay: true,
                 weather: false,
+                workspaces: false,
             }
         );
         let c: Config = serde_json::from_str(r#"{ "roam": "nearby" }"#).unwrap();

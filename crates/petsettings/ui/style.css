@@ -844,6 +844,15 @@ button, input, select { font: inherit; color: inherit; }
 .field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--space-3) * 1px); }
 .window-edit-name { margin-bottom: calc(var(--space-4) * 1px); overflow-wrap: anywhere; }
 
+/* 工作區：分頁縮排在它的視窗底下；最後一列是新增的幾顆按鈕；說明那行太長就截斷。 */
+.list-row.ws-tab { padding-left: calc(var(--space-5) * 1px + 28px); }
+.list-row.ws-add { gap: calc(var(--space-2) * 1px); padding-top: calc(var(--space-3) * 1px); padding-bottom: calc(var(--space-3) * 1px); }
+.ws-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.input-row { display: flex; gap: calc(var(--space-2) * 1px); }
+.input-row .input { flex: 1; min-width: 0; }
+.ws-place { margin-bottom: calc(var(--space-5) * 1px); }
+.ws-place .spacer { flex: 1; }
+
 .preview { display: flex; flex-direction: column; gap: 4px; }
 .preview-row { display: flex; align-items: center; gap: calc(var(--space-3) * 1px); height: 38px; padding: 0 calc(var(--space-4) * 1px); border-radius: calc(var(--radius-full) * 1px); font-variant-numeric: tabular-nums; }
 .preview-row:nth-child(odd) { background: var(--color-surface-sunken); }

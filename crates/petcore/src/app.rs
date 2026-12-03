@@ -72,6 +72,7 @@ use crate::updater::{self, WM_UPDATE_READY};
 use crate::weather_module::{self, WeatherModule};
 use crate::weather_sync::{self, WM_WEATHER_UPDATED};
 use crate::window_restore::{self, WindowRestore};
+use crate::workspace_module::{self, WorkspaceModule};
 
 mod decide_glue;
 use decide_glue::{DecideSlot, NoteInput, PaperInput};
@@ -750,6 +751,7 @@ fn enabled_modules(config: &Config) -> Vec<&'static str> {
         (f.focus, focus_module::ID),
         (f.relay, relay_module::ID),
         (f.weather, weather_module::ID),
+        (f.workspaces, workspace_module::ID),
     ]
     .into_iter()
     .filter(|(on, _)| *on)
@@ -784,6 +786,11 @@ fn make_module(id: &str, config: &Config) -> Box<dyn crate::modules::Module> {
             config,
             local_now(),
         )),
+        workspace_module::ID => Box::new(WorkspaceModule::new(workspace_module::Paths {
+            list: paths::workspaces_file(),
+            state: paths::workspace_state_file(),
+            capture: paths::workspace_capture_file(),
+        })),
         _ => unreachable!("unknown module {id}"),
     }
 }
@@ -1455,6 +1462,7 @@ impl App {
             match request {
                 Request::Card { key, card } => self.enqueue(owner, key, card),
                 Request::Withdraw { key } => self.cards.withdraw(owner, &key),
+                Request::OpenSettings { page } => self.open_settings(Some(page)),
                 Request::FetchWeather => {
                     if !self.weather_fetching {
                         self.weather_fetching = weather_sync::spawn(
@@ -1927,6 +1935,24 @@ impl App {
                         features.push(Entry::Label { text: label, icon });
                         features.extend(choices.into_iter().map(|(id, l)| Item::beside(id, l)));
                     }
+                    MenuRow::Sub {
+                        item: (id, label, icon),
+                        children,
+                    } => features.push(Entry::Item(Item {
+                        id,
+                        label,
+                        icon: Some(icon),
+                        picture: None,
+                        checked: false,
+                        children: children
+                            .into_iter()
+                            .map(|c| match c {
+                                Some((id, l, i)) => Item::entry(id, l, i),
+                                None => Entry::Separator,
+                            })
+                            .collect(),
+                        beside: false,
+                    })),
                 }
             }
         }

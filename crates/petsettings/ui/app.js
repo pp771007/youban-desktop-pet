@@ -51,7 +51,7 @@ const UPDATE_BUSY = ['checking', 'downloading'];
 const DEFAULT_PAGE = 'pets';
 const LAST_PAGE_KEY = 'lastPage';
 /** 功能開關：設定檔 features 的欄位 → 名稱與它的頁面（側邊欄「功能」那一組）。 */
-const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather']];
+const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['workspaces', '工作區', 'workspaces'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather']];
 /** 天氣的資料來源（`petkit::weather::Source`）；名稱也是頁尾標出處用的。 */
 const WEATHER_SOURCES = [['openMeteo', 'Open-Meteo'], ['cwa', '中央氣象署']];
 /** 傳話紀錄空著時給的例子。 */
@@ -83,6 +83,11 @@ const state = {
   /** 專注／休息中「停止專注」按鈕的文字，沒在專注是 null。 */
   focusStopLabel: null,
   windows: [],
+  /** 工作區（`petkit::workspace::Workspaces`）與每個 Claude 項目開回來會接哪一場（項目 id → { id, title }）。 */
+  workspaces: { list: [] },
+  workspaceSessions: {},
+  /** 各工作區勾了哪幾項（工作區 id → Set）：只在畫面上，不存檔。 */
+  workspaceChecked: {},
   autostart: null,
   autostartError: '',
   /** 檢查更新的進度（`petkit::update_status::UpdateStatus`），沒按過「檢查更新」是 null。 */
@@ -1365,6 +1370,306 @@ function openWindowEdit(w) {
   });
 }
 
+// ---------- 頁面：工作區 ----------
+
+const RESUME_CHOICES = [['latest', '最後那場'], ['pinned', '固定一場'], ['new', '開新的']];
+/** 手動新增的一項先放的位置，存下之前可以改、也可以按「用它現在的位置」。 */
+const NEW_ITEM_RECT = { left: 100, top: 100, width: 1200, height: 800 };
+const DEFAULT_SHELL = 'powershell.exe';
+/** 對話清單上的編號只顯示前幾碼（沒有標題的對話用它認）。 */
+const SESSION_ID_SHOWN = 8;
+
+const newId = () => (crypto.randomUUID && crypto.randomUUID()) || `${Date.now()}${Math.random()}`;
+const baseName = (p) => (p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+const sameFolder = (a, b) => (a || '').replace(/[\\/]+$/, '').toLowerCase() === (b || '').replace(/[\\/]+$/, '').toLowerCase();
+const sessionLabel = (s) => s.title || s.id.slice(0, SESSION_ID_SHOWN);
+
+async function refreshWorkspaces() {
+  [state.workspaces, state.workspaceSessions] = await Promise.all([invoke('load_workspaces'), invoke('workspace_sessions')]);
+}
+
+async function saveWorkspaces() {
+  await invoke('save_workspaces', { list: state.workspaces });
+  state.workspaceSessions = await invoke('workspace_sessions');
+}
+
+/** 分頁所屬的視窗還在這套裡才算分頁（不在的話核心會讓它自己開一個視窗）。 */
+const isTab = (ws, item) => item.kind === 'claude' && item.tabOf && ws.items.some((i) => i.id === item.tabOf && !i.tabOf);
+
+/** 清單上分頁排在它的視窗正下方（存檔裡的順序不動）。 */
+function displayOrder(ws) {
+  const out = [];
+  for (const item of ws.items) {
+    if (isTab(ws, item)) continue;
+    out.push(item, ...ws.items.filter((t) => t.tabOf === item.id && isTab(ws, t)));
+  }
+  return out;
+}
+
+function itemMeta(item) {
+  if (item.kind === 'app') return [baseName(item.exe), item.args].filter(Boolean).join(' ');
+  const hint = item.resume !== 'new' && state.workspaceSessions[item.id];
+  return hint ? sessionLabel(hint) : '開新的對話';
+}
+
+function renderWorkspaces(page) {
+  if (featureOff(page, 'workspaces')) return;
+  const full = state.workspaces.list.length >= state.workspacesMax;
+  page.append(h('div', { class: 'page-head' },
+    featureTitle('workspaces'),
+    h('button', { class: 'btn btn-primary', disabled: !state.coreRunning || full, onclick: () => openCapture(null) }, icon('save'), '存下目前的視窗')));
+  if (!state.workspaces.list.length) {
+    page.append(h('div', { class: 'card empty' },
+      h('img', { src: currentPetImage(), alt: '' }),
+      h('div', { class: 'empty-title' }, '還沒有工作區')));
+    return;
+  }
+  for (const ws of state.workspaces.list) page.append(workspaceSection(ws));
+}
+
+function workspaceSection(ws) {
+  state.workspaceChecked[ws.id] ??= new Set();
+  const checked = state.workspaceChecked[ws.id];
+  for (const id of [...checked]) if (!ws.items.some((i) => i.id === id)) checked.delete(id);
+  const some = checked.size > 0 && checked.size < ws.items.length;
+  const open = async () => {
+    await invoke('send_core', { command: { cmd: 'openWorkspace', id: ws.id, items: some ? [...checked] : undefined } });
+    checked.clear();
+    toast('開啟中');
+    render();
+  };
+  return h('section', { class: 'section' },
+    h('div', { class: 'section-head' },
+      h('h2', {}, ws.name),
+      h('div', { class: 'section-actions' },
+        h('button', { class: 'btn btn-ghost btn-small', onclick: () => openWorkspaceEdit(ws) }, icon('settings'), '編輯'),
+        h('button', { class: 'btn btn-primary btn-small', disabled: !state.coreRunning || !ws.items.length, onclick: open }, icon('play'), some ? `開啟 ${checked.size} 項` : '全部開啟'))),
+    h('div', { class: 'card list' },
+      displayOrder(ws).map((item) => workspaceRow(ws, item, checked)),
+      h('div', { class: 'list-row ws-add' },
+        h('button', { class: 'btn btn-ghost btn-small', disabled: !state.coreRunning, onclick: () => openCapture(ws) }, icon('app-window'), '加入目前的視窗'),
+        h('button', { class: 'btn btn-ghost btn-small', onclick: () => openItemEdit(ws, newWorkspaceItem('app'), true) }, icon('plus'), '程式'),
+        h('button', { class: 'btn btn-ghost btn-small', onclick: () => openItemEdit(ws, newWorkspaceItem('claude'), true) }, icon('plus'), 'Claude'))));
+}
+
+function workspaceRow(ws, item, checked) {
+  return h('div', { class: `list-row clickable${isTab(ws, item) ? ' ws-tab' : ''}`, onclick: () => openItemEdit(ws, item, false) },
+    h('label', { class: 'check', onclick: (e) => e.stopPropagation() },
+      h('input', { type: 'checkbox', checked: checked.has(item.id), 'aria-label': `選 ${item.title}`, onchange: (e) => { if (e.target.checked) checked.add(item.id); else checked.delete(item.id); render(); } })),
+    h('span', { class: 'row-dot' }, icon(item.kind === 'claude' ? 'terminal' : 'app-window')),
+    h('div', { class: 'row-main' },
+      h('div', { class: 'row-title' }, item.title),
+      h('div', { class: 'row-meta' }, h('span', { class: 'ws-meta' }, itemMeta(item)))),
+    isTab(ws, item) ? h('span', { class: 'tag' }, '分頁') : null,
+    item.maximized && !isTab(ws, item) ? h('span', { class: 'tag' }, '最大化') : null);
+}
+
+function newWorkspaceItem(kind) {
+  const base = { id: newId(), title: '', ...NEW_ITEM_RECT, maximized: false };
+  return kind === 'app'
+    ? { ...base, kind, exe: '', args: '', cwd: '' }
+    : { ...base, kind, folder: '', resume: 'latest', session: null, args: '', shell: DEFAULT_SHELL, tabOf: null };
+}
+
+/** 掃到的視窗是不是這套裡已經有的（「加入目前的視窗」預設不勾這些）。 */
+const alreadyIn = (ws, c) => ws.items.some((i) => i.kind === c.kind && (c.kind === 'claude'
+  ? sameFolder(i.folder, c.folder)
+  : baseName(i.exe).toLowerCase() === baseName(c.exe).toLowerCase() && i.args === c.args));
+
+/** 存下目前的視窗（`ws` 是 null）或加進某一套：叫核心掃一次，勾要的。 */
+async function openCapture(ws) {
+  let found;
+  try {
+    found = await invoke('capture_windows');
+  } catch (e) {
+    toast(String(e));
+    return;
+  }
+  const picked = new Set(found.filter((c) => !ws || !alreadyIn(ws, c)).map((c) => c.id));
+  let name = '';
+  openDrawer((drawer) => {
+    const valid = () => picked.size > 0 && (ws || name.trim());
+    const refresh = () => { drawer.querySelector('#capture-save').disabled = !valid(); };
+    const save = async () => {
+      const chosen = found.filter((c) => picked.has(c.id));
+      if (ws) ws.items.push(...chosen);
+      else state.workspaces.list.push({ id: newId(), name: name.trim(), items: chosen });
+      await saveWorkspaces();
+      closeEditor();
+      render();
+      toast(ws ? '已加入' : '已存下');
+    };
+    drawer.replaceChildren(
+      h('div', { class: 'drawer-head' },
+        h('h2', {}, ws ? `加入「${ws.name}」` : '存下目前的視窗'),
+        h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '關閉', onclick: closeEditor }, icon('x'))),
+      h('div', { class: 'drawer-body' },
+        ws ? null : field('名稱', h('input', { id: 'ws-name', class: 'input', maxlength: NAME_MAX, placeholder: '上班', oninput: (e) => { name = e.target.value; refresh(); } }), 'ws-name'),
+        found.length
+          ? h('div', { class: 'card list' }, found.map((c) => h('label', { class: 'list-row clickable' },
+            h('span', { class: 'check' }, h('input', { type: 'checkbox', checked: picked.has(c.id), onchange: (e) => { if (e.target.checked) picked.add(c.id); else picked.delete(c.id); refresh(); } })),
+            h('span', { class: 'row-dot' }, icon(c.kind === 'claude' ? 'terminal' : 'app-window')),
+            h('div', { class: 'row-main' },
+              h('div', { class: 'row-title' }, c.title),
+              h('div', { class: 'row-meta' }, h('span', { class: 'ws-meta' }, c.kind === 'claude' ? c.folder : baseName(c.exe)))))))
+          : h('div', { class: 'card empty' }, h('div', { class: 'empty-title' }, '現在沒有開著的視窗'))),
+      h('div', { class: 'drawer-foot' },
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn btn-ghost', onclick: closeEditor }, '取消'),
+        h('button', { id: 'capture-save', class: 'btn btn-primary', disabled: !valid(), onclick: save }, icon('save'), ws ? '加入' : '存下')));
+    setTimeout(() => drawer.querySelector('#ws-name')?.focus(), 50);
+  });
+}
+
+/** 工作區本身：改名、刪掉。 */
+function openWorkspaceEdit(ws) {
+  let name = ws.name;
+  openDrawer((drawer) => {
+    drawer.replaceChildren(
+      h('div', { class: 'drawer-head' },
+        h('h2', {}, '編輯工作區'),
+        h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '關閉', onclick: closeEditor }, icon('x'))),
+      h('div', { class: 'drawer-body' },
+        field('名稱', h('input', { id: 'ws-rename', class: 'input', maxlength: NAME_MAX, value: name, oninput: (e) => { name = e.target.value; drawer.querySelector('#ws-rename-save').disabled = !name.trim(); } }), 'ws-rename')),
+      h('div', { class: 'drawer-foot' },
+        h('button', { class: 'btn btn-danger', onclick: async () => {
+          if (!await confirmDialog({ title: `刪除「${ws.name}」？`, confirm: '刪除' })) return;
+          state.workspaces.list = state.workspaces.list.filter((w) => w.id !== ws.id);
+          await saveWorkspaces();
+          closeEditor();
+          render();
+          toast('已刪除');
+        } }, icon('trash-2'), '刪除'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn btn-ghost', onclick: closeEditor }, '取消'),
+        h('button', { id: 'ws-rename-save', class: 'btn btn-primary', onclick: async () => {
+          ws.name = name.trim();
+          await saveWorkspaces();
+          closeEditor();
+          render();
+        } }, icon('check'), '儲存')));
+    setTimeout(() => drawer.querySelector('#ws-rename')?.focus(), 50);
+  });
+}
+
+/** 一項的編輯面板：程式（路徑、參數、起始資料夾）或 Claude（資料夾、接哪一場、參數、放哪個視窗），加上位置。 */
+async function openItemEdit(ws, original, isNew) {
+  const d = structuredClone(original);
+  let sessions = d.kind === 'claude' && d.folder ? await invoke('claude_sessions', { folder: d.folder }) : [];
+  const owners = ws.items.filter((i) => i.kind === 'claude' && !i.tabOf && i.id !== d.id && !ws.items.some((x) => x.tabOf === d.id && x.id === i.id));
+  const hint = state.workspaceSessions[d.id];
+  openDrawer((drawer) => {
+    const tab = () => d.kind === 'claude' && d.tabOf && owners.some((o) => o.id === d.tabOf);
+    const valid = () => d.title.trim()
+      && (d.kind === 'app' ? d.exe.trim() : d.folder.trim())
+      && (d.kind !== 'claude' || d.resume !== 'pinned' || d.session)
+      && (tab() || ([d.left, d.top, d.width, d.height].every(Number.isInteger) && d.width > 0 && d.height > 0));
+    const refresh = () => { drawer.querySelector('#item-save').disabled = !valid(); };
+    const loadSessions = async () => {
+      sessions = d.folder.trim() ? await invoke('claude_sessions', { folder: d.folder.trim() }) : [];
+      if (d.resume === 'pinned' && !sessions.some((s) => s.id === d.session)) d.session = sessions[0]?.id ?? null;
+      draw();
+    };
+    const text = (key, label, placeholder, onchange) => h('input', { id: `it-${key}`, class: 'input', value: d[key] ?? '', placeholder, 'aria-label': label,
+      oninput: (e) => { d[key] = e.target.value; refresh(); }, onchange });
+    const withBrowse = (input, key, folder, after) => h('div', { class: 'input-row' }, input,
+      h('button', { type: 'button', class: 'btn btn-secondary', onclick: async () => {
+        const picked = await invoke('pick_path', { folder, start: folder ? d[key] : (d[key] ? d[key].replace(/[^\\/]+$/, '') : null) });
+        if (!picked) return;
+        d[key] = picked;
+        await after?.();
+        draw();
+      } }, icon('folder-open'), '瀏覽'));
+    const autoTitle = (value) => { if (!d.title.trim()) d.title = baseName(value).replace(/\.(exe|lnk)$/i, ''); };
+    const num = (key, label, min) => field(label, h('input', { id: `it-${key}`, class: 'input', type: 'number', step: 1, min, value: d[key],
+      oninput: (e) => { d[key] = e.target.valueAsNumber; refresh(); } }), `it-${key}`);
+    const grab = async () => {
+      let found;
+      try {
+        found = await invoke('capture_windows');
+      } catch (e) {
+        toast(String(e));
+        return;
+      }
+      const match = found.find((c) => c.kind === d.kind && (d.kind === 'claude'
+        ? sameFolder(c.folder, d.folder) && (!hint || c.session === hint.id)
+        : baseName(c.exe).toLowerCase() === baseName(d.exe).toLowerCase() && c.args === d.args))
+        ?? found.find((c) => c.kind === d.kind && (d.kind === 'claude' ? sameFolder(c.folder, d.folder) : baseName(c.exe).toLowerCase() === baseName(d.exe).toLowerCase()));
+      if (!match) {
+        toast('找不到這個視窗，先把它打開');
+        return;
+      }
+      Object.assign(d, { left: match.left, top: match.top, width: match.width, height: match.height, maximized: match.maximized });
+      draw();
+    };
+    const save = async () => {
+      d.title = d.title.trim();
+      if (!tab()) d.tabOf = d.kind === 'claude' ? null : undefined;
+      if (isNew) ws.items.push(d);
+      else ws.items[ws.items.findIndex((i) => i.id === d.id)] = d;
+      await saveWorkspaces();
+      closeEditor();
+      render();
+    };
+    const remove = async () => {
+      ws.items = ws.items.filter((i) => i.id !== d.id);
+      for (const i of ws.items) if (i.tabOf === d.id) i.tabOf = null;
+      await saveWorkspaces();
+      closeEditor();
+      render();
+      toast('已刪除');
+    };
+    const draw = () => {
+      const app = d.kind === 'app';
+      const sessionPicker = d.resume === 'pinned'
+        ? (sessions.length
+          ? h('select', { class: 'select', 'aria-label': '固定接哪一場', onchange: (e) => { d.session = e.target.value; refresh(); } },
+            sessions.map((s) => h('option', { value: s.id, selected: s.id === d.session }, `${sessionLabel(s)}　${new Date(s.modified).toLocaleDateString()}`)))
+          : h('div', { class: 'setting-error' }, '這個資料夾還沒有對話'))
+        : d.resume === 'latest' && hint ? h('div', { class: 'row-meta' }, `上次：${sessionLabel(hint)}`) : null;
+      drawer.replaceChildren(
+        h('div', { class: 'drawer-head' },
+          h('h2', {}, isNew ? (app ? '新增程式' : '新增 Claude') : '編輯'),
+          h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '關閉', onclick: closeEditor }, icon('x'))),
+        h('div', { class: 'drawer-body' },
+          field('名稱', text('title', '名稱'), 'it-title'),
+          app ? [
+            field('程式', withBrowse(text('exe', '程式', 'C:\\Program Files\\Notepad++\\notepad++.exe', () => autoTitle(d.exe)), 'exe', false, () => autoTitle(d.exe)), 'it-exe'),
+            field('參數', text('args', '參數', '--new-window'), 'it-args'),
+            field('起始資料夾', withBrowse(text('cwd', '起始資料夾'), 'cwd', true), 'it-cwd'),
+          ] : [
+            field('資料夾', withBrowse(text('folder', '資料夾', 'D:\\Repos\\my-app', async () => { autoTitle(d.folder); await loadSessions(); }), 'folder', true, async () => { autoTitle(d.folder); await loadSessions(); }), 'it-folder'),
+            h('div', { class: 'field' }, h('div', { class: 'field-label' }, '接哪一場'),
+              segmented(RESUME_CHOICES, d.resume, (v) => {
+                d.resume = v;
+                if (v === 'pinned' && !sessions.some((s) => s.id === d.session)) d.session = sessions[0]?.id ?? null;
+                draw();
+              }),
+              sessionPicker),
+            field('Claude 參數', text('args', 'Claude 參數', '--model opus'), 'it-args'),
+            owners.length ? field('放在', h('select', { id: 'it-tab', class: 'select', onchange: (e) => { d.tabOf = e.target.value || null; draw(); } },
+              h('option', { value: '', selected: !tab() }, '自己一個視窗'),
+              owners.map((o) => h('option', { value: o.id, selected: d.tabOf === o.id }, `「${o.title}」的分頁`))), 'it-tab') : null,
+          ],
+          tab() ? null : [
+            h('div', { class: 'field-pair' }, num('left', 'X'), num('top', 'Y')),
+            h('div', { class: 'field-pair' }, num('width', '寬', 1), num('height', '高', 1)),
+            h('div', { class: 'row ws-place' },
+              h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.maximized, onchange: (e) => { d.maximized = e.target.checked; } }), '最大化'),
+              h('span', { class: 'spacer' }),
+              h('button', { type: 'button', class: 'btn btn-secondary btn-small', disabled: !state.coreRunning, onclick: grab }, icon('rotate-ccw'), '用它現在的位置')),
+          ]),
+        h('div', { class: 'drawer-foot' },
+          isNew ? null : h('button', { class: 'btn btn-danger', onclick: remove }, icon('trash-2'), '刪除'),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn btn-ghost', onclick: closeEditor }, '取消'),
+          h('button', { id: 'item-save', class: 'btn btn-primary', disabled: !valid(), onclick: save }, icon('check'), '儲存')));
+    };
+    draw();
+    setTimeout(() => drawer.querySelector(isNew ? (d.kind === 'app' ? '#it-exe' : '#it-folder') : '#it-title')?.focus(), 50);
+  });
+}
+
 // ---------- 頁面：專注 ----------
 
 function renderFocus(page) {
@@ -1720,7 +2025,7 @@ async function checkUpdate() {
 
 // ---------- 骨架 ----------
 
-const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWindows, focus: renderFocus, relay: renderRelay, weather: renderWeather, general: renderGeneral, 'pet-edit': renderPetEdit };
+const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWindows, workspaces: renderWorkspaces, focus: renderFocus, relay: renderRelay, weather: renderWeather, general: renderGeneral, 'pet-edit': renderPetEdit };
 /** 不在側欄上的頁面算在哪一個分類底下。 */
 const NAV_PARENT = { 'pet-edit': 'pets' };
 
@@ -1754,6 +2059,7 @@ async function go(name) {
   state.page = isNavPage(name) ? name : DEFAULT_PAGE;
   try { localStorage.setItem(LAST_PAGE_KEY, state.page); } catch { /* 存不了下次就開預設那頁 */ }
   if (state.page === 'windows') await refreshWindows();
+  if (state.page === 'workspaces') await refreshWorkspaces();
   if (state.page === 'relay') {
     await refreshRelayLog();
     await markRelaySeen();
@@ -1794,6 +2100,7 @@ const RELOADERS = {
     if (state.page === 'relay') await markRelaySeen();
   },
   update: async () => { state.update = await invoke('update_status'); },
+  workspaces: refreshWorkspaces,
 };
 
 /** 桌寵那邊叫來的頁（`--page`，或已經開著時 `open-page` 事件）；沒指定就開上次那頁。叫到提醒頁的固定停在「提醒」分頁。 */
@@ -1806,7 +2113,7 @@ async function openPage(page) {
 }
 
 async function onDataChanged(kind) {
-  const snapshot = () => JSON.stringify([state.config, state.file, state.pets, state.windows, state.relayLog, state.update]);
+  const snapshot = () => JSON.stringify([state.config, state.file, state.pets, state.windows, state.workspaces, state.workspaceSessions, state.relayLog, state.update]);
   const before = snapshot();
   await RELOADERS[kind]();
   if (snapshot() === before) return;
@@ -1830,6 +2137,7 @@ async function main() {
   state.noticeSecsChoices = constants.noticeSecsChoices;
   state.version = constants.version;
   state.coreExe = constants.coreExe;
+  state.workspacesMax = constants.workspacesMax;
   document.getElementById('app-version').textContent = constants.version;
   state.pets = pets;
   await loadReminders();

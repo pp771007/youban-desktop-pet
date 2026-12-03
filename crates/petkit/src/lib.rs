@@ -24,3 +24,4 @@ pub mod sheet;
 pub mod states;
 pub mod update_status;
 pub mod weather;
+pub mod workspace;

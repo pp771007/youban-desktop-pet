@@ -58,6 +58,11 @@ pub fn reminders_file() -> PathBuf {
     env_dir("APPDATA").join("reminders.json")
 }
 
+/// 工作區（`workspace::Workspaces`）：設定程式寫、核心讀。
+pub fn workspaces_file() -> PathBuf {
+    env_dir("APPDATA").join("workspaces.json")
+}
+
 /// 陪伴天數：核心寫、設定程式讀。跟設定放一起（是使用者的資料，不是可以重建的快取）。
 pub fn companion_file() -> PathBuf {
     env_dir("APPDATA").join("companion.json")
@@ -74,6 +79,16 @@ pub fn holiday_cache_dir() -> PathBuf {
 
 pub fn window_layout_file() -> PathBuf {
     local_dir().join("window-layout.json")
+}
+
+/// 工作區每一項綁的視窗與最後那場對話（`workspace::State`）：核心寫、設定程式讀。
+pub fn workspace_state_file() -> PathBuf {
+    local_dir().join("workspace-state.json")
+}
+
+/// 「存下目前的視窗」掃到的結果（`workspace::Capture`）：核心寫、設定程式讀。
+pub fn workspace_capture_file() -> PathBuf {
+    local_dir().join("workspace-capture.json")
 }
 
 /// 自動更新的暫存（下載解好的新版、上次檢查時間）。

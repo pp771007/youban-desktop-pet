@@ -1,0 +1,122 @@
+//! 工作區頁的後端：讀寫 `workspaces.json`、叫核心掃目前的視窗、列 Claude 的對話、挑檔案或資料夾。
+
+use std::collections::HashMap;
+
+use petkit::config::load_json;
+use petkit::ipc;
+use petkit::paths;
+use petkit::workspace::{self, Capture, Item, ItemKind, SessionInfo, State, Workspaces};
+use serde::Serialize;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+};
+use windows::Win32::UI::Shell::{
+    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem,
+    SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+};
+use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+use windows::core::{HSTRING, PCWSTR};
+
+type CmdResult<T> = Result<T, String>;
+
+#[tauri::command]
+pub fn load_workspaces() -> Workspaces {
+    Workspaces::load(&paths::workspaces_file()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn save_workspaces(list: Workspaces) -> CmdResult<()> {
+    list.save(&paths::workspaces_file())
+        .map_err(|e| e.to_string())
+}
+
+/// 每個 Claude 項目開回來會接哪一場（清單上顯示它的標題）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionHint {
+    id: String,
+    title: String,
+}
+
+#[tauri::command]
+pub fn workspace_sessions() -> HashMap<String, SessionHint> {
+    let list = load_workspaces();
+    let state: State = load_json(&paths::workspace_state_file()).unwrap_or_default();
+    list.list
+        .iter()
+        .flat_map(|w| &w.items)
+        .filter_map(|item| {
+            let ItemKind::Claude { folder, .. } = &item.kind else {
+                return None;
+            };
+            let id = workspace::resume_target(item, &state)?;
+            let title = workspace::session_title_of(folder, id).unwrap_or_default();
+            Some((
+                item.id.clone(),
+                SessionHint {
+                    id: id.to_owned(),
+                    title,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// 叫核心掃目前畫面上的視窗（`ipc::send` 等核心做完才回來），再讀它寫的結果。
+#[tauri::command]
+pub async fn capture_windows() -> CmdResult<Vec<Item>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let command = serde_json::json!({ "cmd": ipc::CMD_CAPTURE_WINDOWS }).to_string();
+        ipc::send(&command).map_err(|_| "柚伴沒有在執行".to_string())?;
+        let capture: Capture =
+            load_json(&paths::workspace_capture_file()).map_err(|e| e.to_string())?;
+        Ok(capture.items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn claude_sessions(folder: String) -> Vec<SessionInfo> {
+    workspace::list_sessions(&folder)
+}
+
+/// 跳出 Windows 的「開啟」對話框挑一個檔案（`folder` 時挑資料夾）；按取消是 `None`。
+#[tauri::command]
+pub async fn pick_path(folder: bool, start: Option<String>) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || pick_now(folder, start.as_deref()))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn pick_now(folder: bool, start: Option<&str>) -> Option<String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let mut options = dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM;
+        if folder {
+            options |= FOS_PICKFOLDERS;
+        }
+        dialog.SetOptions(options).ok()?;
+        if let Some(dir) = start.map(str::trim).filter(|s| !s.is_empty())
+            && let Ok(item) =
+                SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None)
+        {
+            let _ = dialog.SetFolder(&item);
+        }
+        let owner: Option<HWND> =
+            FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::SETTINGS_WINDOW_TITLE)).ok();
+        dialog.Show(owner).ok()?;
+        let path = dialog
+            .GetResult()
+            .ok()?
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as _));
+        text
+    }
+}

@@ -29,9 +29,10 @@ pub enum Kind {
     Focus,
     Relay,
     Update,
+    Workspaces,
 }
 
-pub const KINDS: [Kind; 7] = [
+pub const KINDS: [Kind; 8] = [
     Kind::Config,
     Kind::Reminders,
     Kind::Pets,
@@ -39,6 +40,7 @@ pub const KINDS: [Kind; 7] = [
     Kind::Focus,
     Kind::Relay,
     Kind::Update,
+    Kind::Workspaces,
 ];
 
 impl Kind {
@@ -55,6 +57,8 @@ impl Kind {
             Kind::Focus => vec![paths::focus_status_file()],
             Kind::Relay => vec![paths::relay_log_file()],
             Kind::Update => vec![paths::update_status_file()],
+            // 核心追到 Claude 換了一場，清單上的「上次」跟著換。
+            Kind::Workspaces => vec![paths::workspaces_file(), paths::workspace_state_file()],
         }
     }
 

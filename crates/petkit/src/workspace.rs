@@ -1,0 +1,1028 @@
+//! 工作區：好幾套「要一起開的視窗」，從右鍵選單一鍵開回來；Claude 視窗會接回它的對話。
+//!
+//! 這裡只放資料格式與純邏輯（組 Windows Terminal 的指令、該接哪一場、已經開著的視窗對給哪一項、
+//! 追蹤每一項最後在用的那場對話）；掃視窗、開程式在核心的 `workspace_module`。
+//! 設計與取捨見 `docs/PLAN.md` 的「工作區」。
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+/// 右鍵選單每個功能最多 99 個編號（`modules::MENU_STRIDE`），留一個給「管理工作區…」。
+pub const MAX_WORKSPACES: usize = 90;
+/// 設定程式挑「固定接這場」時，一個資料夾最多列幾場（新的在前）。
+pub const MAX_LISTED_SESSIONS: usize = 30;
+/// 找對話標題時只讀檔尾這麼多：Claude 每一輪都會再寫一次標題，檔尾一定有最新的；整份可能好幾十 MB。
+const TITLE_TAIL_BYTES: u64 = 512 * 1024;
+/// 沒有改過名字的 Claude 預設在 PowerShell 裡跑（跟從檔案總管「在終端機中開啟」一樣）。
+pub const DEFAULT_SHELL: &str = "powershell.exe";
+const CMD_SHELL: &str = "cmd.exe";
+const CLAUDE_CMD: &str = "claude";
+const EXPLORER_EXE: &str = "explorer.exe";
+/// Windows Terminal 的執行檔在 WindowsApps 裡，直接開會被擋；要從 `wt.exe` 這個別名開。
+const TERMINAL_EXES: [&str; 2] = ["windowsterminal.exe", "wt.exe"];
+pub const WT_EXE: &str = "wt.exe";
+/// 網頁應用程式（Chrome 的 Google Keep 這類）視窗的 AppUserModelID 裡，app id 前面的那段。
+const WEB_APP_AUMID_MARK: &str = "_crx_";
+const WEB_APP_ARG: &str = "--app-id=";
+/// AppUserModelID 裡的 app id 是縮短過的：前 5 碼加後 10 碼（32 碼的 id 放不下）。
+const WEB_APP_ID_HEAD: usize = 5;
+const WEB_APP_ID_TAIL: usize = 10;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Workspaces {
+    pub list: Vec<Workspace>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub items: Vec<Item>,
+}
+
+/// 工作區裡的一項：一個視窗（Claude 的分頁也算一項）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub id: String,
+    /// 設定程式清單上顯示的名字。
+    pub title: String,
+    #[serde(flatten)]
+    pub kind: ItemKind,
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ItemKind {
+    App {
+        exe: String,
+        #[serde(default)]
+        args: String,
+        #[serde(default)]
+        cwd: String,
+    },
+    Claude {
+        folder: String,
+        #[serde(default)]
+        resume: Resume,
+        /// 固定接的那場（`Resume::Pinned`）；其他模式是存下工作區時正在用的那場，
+        /// 還沒追蹤到更新的之前拿它來接。最後那場由核心記在 `State`。
+        #[serde(default)]
+        session: Option<String>,
+        /// 接在 `claude` 後面的參數（例如 `--model`）。
+        #[serde(default)]
+        args: String,
+        #[serde(default = "default_shell")]
+        shell: String,
+        /// 放在哪一項的終端機視窗裡當分頁；`None` = 自己一個視窗。
+        #[serde(default)]
+        tab_of: Option<String>,
+    },
+}
+
+fn default_shell() -> String {
+    DEFAULT_SHELL.to_owned()
+}
+
+/// Claude 視窗開回來時接哪一場。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Resume {
+    /// 這個視窗最後在用的那場（核心一直在追）。
+    #[default]
+    Latest,
+    /// 固定接 `session` 那場。
+    Pinned,
+    /// 每次開新的對話。
+    New,
+}
+
+impl Item {
+    pub fn rect(&self) -> (i32, i32, i32, i32) {
+        (self.left, self.top, self.width, self.height)
+    }
+
+    pub fn is_claude(&self) -> bool {
+        matches!(self.kind, ItemKind::Claude { .. })
+    }
+}
+
+impl Workspaces {
+    pub fn load(path: &Path) -> std::io::Result<Self> {
+        crate::config::load_json(path)
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        crate::config::write_atomic(path, &bytes)
+    }
+
+    pub fn item_ids(&self) -> HashSet<&str> {
+        self.list
+            .iter()
+            .flat_map(|w| w.items.iter().map(|i| i.id.as_str()))
+            .collect()
+    }
+}
+
+/// 核心記的：每一項綁著哪個視窗、最後在用哪一場對話。核心寫、設定程式讀（顯示「上次：…」）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct State {
+    pub items: BTreeMap<String, Binding>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Binding {
+    /// 這一項的 Claude 所在的終端機視窗（視窗代碼，關掉前都不會變）。
+    pub window: Option<i64>,
+    pub session: Option<String>,
+}
+
+/// 「存下目前的視窗」掃到的結果：核心寫，設定程式讀出來給使用者勾。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Capture {
+    pub items: Vec<Item>,
+}
+
+/// 這一項開回來時要接哪一場（`None` = 開新的）。
+pub fn resume_target<'a>(item: &'a Item, state: &'a State) -> Option<&'a str> {
+    let ItemKind::Claude {
+        resume, session, ..
+    } = &item.kind
+    else {
+        return None;
+    };
+    match resume {
+        Resume::Pinned => session.as_deref(),
+        Resume::New => None,
+        Resume::Latest => state
+            .items
+            .get(&item.id)
+            .and_then(|b| b.session.as_deref())
+            .or(session.as_deref()),
+    }
+}
+
+/// Claude 的幾項照終端機視窗分組：每組第一項是視窗本身（位置看它），後面是它的分頁，照工作區裡的順序。
+/// `tab_of` 指到不存在、不是 Claude、或本身也是分頁的項目時，當成自己一個視窗。
+pub fn terminal_groups(items: &[&Item]) -> Vec<Vec<usize>> {
+    let owner_of = |i: usize| -> usize {
+        let ItemKind::Claude {
+            tab_of: Some(owner),
+            ..
+        } = &items[i].kind
+        else {
+            return i;
+        };
+        match items.iter().position(|x| &x.id == owner) {
+            Some(o)
+                if o != i && matches!(&items[o].kind, ItemKind::Claude { tab_of: None, .. }) =>
+            {
+                o
+            }
+            _ => i,
+        }
+    };
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in (0..items.len()).filter(|&i| items[i].is_claude()) {
+        let o = owner_of(i);
+        match groups.iter_mut().find(|g| g[0] == o) {
+            Some(g) => g.push(i),
+            None if o == i => groups.push(vec![i]),
+            // 分頁排在它的視窗前面：先把視窗那組開起來。
+            None => groups.push(vec![o, i]),
+        }
+    }
+    groups
+}
+
+/// 一個終端機分頁要跑什麼。
+pub struct Tab<'a> {
+    pub folder: &'a str,
+    pub shell: &'a str,
+    pub args: &'a str,
+    pub session: Option<&'a str>,
+}
+
+/// 開一個新的 Windows Terminal 視窗、裡面依序是這幾個分頁的 `wt.exe` 參數。
+/// 一定要 `-w new`：不然 Windows Terminal 可能照使用者的設定把它併進已經開著的視窗當分頁。
+pub fn terminal_args(tabs: &[Tab], pos: (i32, i32)) -> String {
+    let parts: Vec<String> = tabs
+        .iter()
+        .map(|t| {
+            format!(
+                "new-tab -d {} {}",
+                quote(&wt_dir(t.folder)),
+                shell_command(t)
+            )
+        })
+        .collect();
+    format!(
+        "-w new --pos {},{} {} ; focus-tab -t 0",
+        pos.0,
+        pos.1,
+        parts.join(" ; ")
+    )
+}
+
+fn shell_command(t: &Tab) -> String {
+    let mut claude = CLAUDE_CMD.to_owned();
+    if let Some(id) = t.session {
+        claude.push_str(" --resume ");
+        claude.push_str(id);
+    }
+    let extra = t.args.trim();
+    if !extra.is_empty() {
+        claude.push(' ');
+        claude.push_str(extra);
+    }
+    // 分號在 wt 的參數裡是「下一個子命令」，要跳脫。
+    let claude = claude.replace(';', "\\;");
+    let shell = if t.shell.trim().is_empty() {
+        DEFAULT_SHELL
+    } else {
+        t.shell.trim()
+    };
+    if file_name(shell) == CMD_SHELL {
+        format!("{shell} /k {claude}")
+    } else {
+        format!("{shell} -NoExit -Command {}", quote(&claude))
+    }
+}
+
+/// `"D:\"` 的反斜線會把結尾的引號跳脫掉：資料夾一律去掉結尾的反斜線，磁碟根目錄改寫成 `D:\.`。
+fn wt_dir(folder: &str) -> String {
+    let trimmed = folder.trim().trim_end_matches(['\\', '/']);
+    if trimmed.ends_with(':') {
+        format!("{trimmed}\\.")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn quote(s: &str) -> String {
+    format!("\"{s}\"")
+}
+
+/// 一般程式要怎麼開：Windows Terminal 改從 `wt.exe` 開，其餘照記下的執行檔。
+pub fn launch_exe(exe: &str) -> &str {
+    if TERMINAL_EXES.contains(&file_name(exe).as_str()) {
+        WT_EXE
+    } else {
+        exe
+    }
+}
+
+/// 小寫的檔名（比對執行檔只看檔名：程式更新後常換到有版號的資料夾）。
+pub fn file_name(path: &str) -> String {
+    path.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(path)
+        .to_lowercase()
+}
+
+/// 資料夾比對：不分大小寫、斜線方向、結尾的斜線。
+pub fn same_folder(a: &str, b: &str) -> bool {
+    norm_folder(a) == norm_folder(b)
+}
+
+fn norm_folder(s: &str) -> String {
+    s.trim()
+        .trim_matches('"')
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+/// 檔案總管那一項要開的資料夾（參數就是資料夾）。
+fn explorer_folder(item: &Item) -> Option<&str> {
+    match &item.kind {
+        ItemKind::App { exe, args, .. }
+            if file_name(exe) == EXPLORER_EXE && !args.trim().is_empty() =>
+        {
+            Some(args.trim().trim_matches('"'))
+        }
+        _ => None,
+    }
+}
+
+/// 網頁應用程式視窗的代號（從視窗的 AppUserModelID 讀）：同一支 chrome.exe，Keep 跟一般瀏覽器視窗要分開對。
+pub fn web_app_from_aumid(aumid: &str) -> Option<String> {
+    let rest = &aumid[aumid.find(WEB_APP_AUMID_MARK)? + WEB_APP_AUMID_MARK.len()..];
+    let id: String = rest
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect();
+    (!id.is_empty()).then(|| id.to_lowercase())
+}
+
+/// 啟動參數裡的 `--app-id=`，縮成跟 AppUserModelID 一樣的代號。
+pub fn web_app_from_args(args: &str) -> Option<String> {
+    let rest = &args[args.find(WEB_APP_ARG)? + WEB_APP_ARG.len()..];
+    let id: Vec<char> = rest
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if id.is_empty() {
+        return None;
+    }
+    if id.len() <= WEB_APP_ID_HEAD + WEB_APP_ID_TAIL {
+        return Some(id.into_iter().collect());
+    }
+    Some(
+        id[..WEB_APP_ID_HEAD]
+            .iter()
+            .chain(&id[id.len() - WEB_APP_ID_TAIL..])
+            .collect(),
+    )
+}
+
+/// 有分頁的檔案總管會列出每個分頁的資料夾：挑標題開頭是它名字的那個（正在看的分頁），都不像就第一個。
+pub fn active_tab_folder(folders: &[String], title: &str) -> Option<String> {
+    folders
+        .iter()
+        .find(|f| {
+            let name = f
+                .trim_end_matches(['\\', '/'])
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or(f);
+            !name.is_empty() && title.starts_with(name)
+        })
+        .or(folders.first())
+        .cloned()
+}
+
+/// 一個已經開著的視窗。
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenWindow {
+    pub hwnd: i64,
+    /// 執行檔的完整路徑。
+    pub exe: String,
+    /// 檔案總管視窗正在看的資料夾。
+    pub folder: Option<String>,
+    /// 網頁應用程式的代號（`web_app_from_aumid`）。
+    pub web_app: Option<String>,
+    pub rect: (i32, i32, i32, i32),
+}
+
+/// 一般程式的幾項各對到哪個已經開著的視窗（沒有的就要開）：同一支執行檔才算，
+/// 檔案總管要資料夾一樣、網頁應用程式要是同一個；同一支程式開了好幾個時給位置最近的，一個視窗只給一項。
+pub fn assign_open(items: &[&Item], open: &[OpenWindow]) -> Vec<Option<i64>> {
+    let mut taken: HashSet<i64> = HashSet::new();
+    items
+        .iter()
+        .map(|item| {
+            let ItemKind::App { exe, args, .. } = &item.kind else {
+                return None;
+            };
+            let name = file_name(exe);
+            let folder = explorer_folder(item);
+            let web_app = web_app_from_args(args);
+            let best = open
+                .iter()
+                .filter(|w| {
+                    !taken.contains(&w.hwnd) && file_name(&w.exe) == name && w.web_app == web_app
+                })
+                .filter(|w| match folder {
+                    Some(f) => w.folder.as_deref().is_some_and(|g| same_folder(f, g)),
+                    None => true,
+                })
+                .min_by_key(|w| distance(w.rect, item.rect()))?;
+            taken.insert(best.hwnd);
+            Some(best.hwnd)
+        })
+        .collect()
+}
+
+fn distance(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> i64 {
+    let center = |r: (i32, i32, i32, i32)| {
+        (
+            i64::from(r.0) * 2 + i64::from(r.2),
+            i64::from(r.1) * 2 + i64::from(r.3),
+        )
+    };
+    let (ca, cb) = (center(a), center(b));
+    (ca.0 - cb.0).pow(2) + (ca.1 - cb.1).pow(2)
+}
+
+/// 一個正在跑的 Claude（`~/.claude/sessions/<pid>.json` 加上核心找到的視窗）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunningClaude {
+    pub pid: u32,
+    pub session: String,
+    pub folder: String,
+    /// 啟動時間（毫秒），挑最新的那個用。
+    pub started: i64,
+    pub window: Option<i64>,
+}
+
+/// 依正在跑的 Claude 更新每一項綁的視窗與最後那場；有改到才回傳 `true`（要存檔）。
+///
+/// 同一套工作區裡，一個 Claude 只給一項。順序：
+/// 1. 綁著的那場還在跑 → 跟著它（它可能被拖到別的視窗、或變成分頁）。
+/// 2. 綁的視窗裡有同資料夾的 Claude（關掉重開、`/clear` 換了對話）→ 換成那場，有好幾個挑最新的。
+/// 3. 都沒有 → 認領同資料夾、還沒被認領的 Claude 裡最新的（例如重開機後自己手動開的）。
+///
+/// 固定接某場的項目只做第 1 步，而且比的是它固定的那場。
+/// 不在任何工作區的綁定一併清掉。
+pub fn track(list: &Workspaces, state: &mut State, running: &[RunningClaude]) -> bool {
+    let before = state.clone();
+    let ids = list.item_ids();
+    state.items.retain(|id, _| ids.contains(id.as_str()));
+    for ws in &list.list {
+        let mut claimed: HashSet<u32> = HashSet::new();
+        let claudes: Vec<(&Item, &str, Resume, Option<&str>)> = ws
+            .items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                ItemKind::Claude {
+                    folder,
+                    resume,
+                    session,
+                    ..
+                } => Some((i, folder.as_str(), *resume, session.as_deref())),
+                _ => None,
+            })
+            .collect();
+        let mut pending: Vec<&(&Item, &str, Resume, Option<&str>)> = Vec::new();
+        for c in &claudes {
+            let (item, folder, resume, saved) = *c;
+            let binding = state.items.entry(item.id.clone()).or_default();
+            // 還沒追蹤到的「最後那場」先用存工作區時的那場：同資料夾兩個 Claude 才不會一開始就對調。
+            let sticky: Option<String> = match resume {
+                Resume::Pinned => saved.map(Into::into),
+                Resume::Latest => binding.session.clone().or(saved.map(Into::into)),
+                Resume::New => binding.session.clone(),
+            };
+            let hit = sticky.as_deref().and_then(|s| {
+                running.iter().find(|r| {
+                    r.session == s && same_folder(&r.folder, folder) && !claimed.contains(&r.pid)
+                })
+            });
+            match hit {
+                Some(r) => {
+                    claimed.insert(r.pid);
+                    binding.window = r.window;
+                    if resume != Resume::Pinned {
+                        binding.session = Some(r.session.clone());
+                    }
+                }
+                None if resume != Resume::Pinned => pending.push(c),
+                None => {}
+            }
+        }
+        let newest = |claimed: &HashSet<u32>, folder: &str, window: Option<i64>| {
+            running
+                .iter()
+                .filter(|r| {
+                    !claimed.contains(&r.pid)
+                        && same_folder(&r.folder, folder)
+                        && (window.is_none() || r.window == window)
+                })
+                .max_by_key(|r| r.started)
+                .cloned()
+        };
+        let mut rest = Vec::new();
+        for c in pending {
+            let (item, folder, ..) = *c;
+            let binding = state.items.entry(item.id.clone()).or_default();
+            let Some(w) = binding.window else {
+                rest.push(c);
+                continue;
+            };
+            match newest(&claimed, folder, Some(w)) {
+                Some(r) => {
+                    claimed.insert(r.pid);
+                    binding.session = Some(r.session);
+                }
+                None => rest.push(c),
+            }
+        }
+        for (item, folder, ..) in rest {
+            if let Some(r) = newest(&claimed, folder, None) {
+                claimed.insert(r.pid);
+                let binding = state.items.entry(item.id.clone()).or_default();
+                binding.window = r.window;
+                binding.session = Some(r.session);
+            }
+        }
+    }
+    state
+        .items
+        .retain(|_, b| b.window.is_some() || b.session.is_some());
+    *state != before
+}
+
+/// 這一項現在是不是已經開著（不用再開，只要搬回原位）。
+pub fn is_running(item: &Item, state: &State, running: &[RunningClaude]) -> bool {
+    let target = match &item.kind {
+        ItemKind::Claude {
+            resume: Resume::Pinned,
+            session,
+            ..
+        } => session.as_deref(),
+        ItemKind::Claude { .. } => state.items.get(&item.id).and_then(|b| b.session.as_deref()),
+        ItemKind::App { .. } => return false,
+    };
+    target.is_some_and(|s| running.iter().any(|r| r.session == s))
+}
+
+/// `~/.claude/sessions/<pid>.json` 裡用得到的欄位。
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFile {
+    pub pid: u32,
+    pub session_id: String,
+    pub cwd: String,
+    #[serde(default)]
+    pub started_at: i64,
+}
+
+/// Claude Code 的資料夾（`CLAUDE_CONFIG_DIR` 可以改）。
+pub fn claude_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".claude"))
+}
+
+/// 正在跑的 Claude 各寫一個 `<pid>.json`（程式結束時不一定會刪，要另外確認那個 pid 還活著）。
+pub fn session_files() -> Vec<SessionFile> {
+    let Some(dir) = claude_dir().map(|d| d.join("sessions")) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .filter_map(|t| serde_json::from_str(&t).ok())
+        .collect()
+}
+
+/// 一個資料夾的對話紀錄放在 `projects/<資料夾名>`：英數字以外的字元都換成 `-`。
+pub fn project_dir_name(folder: &str) -> String {
+    folder
+        .trim()
+        .trim_end_matches(['\\', '/'])
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// 一場對話（設定程式挑「固定接這場」時列出來）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: String,
+    pub title: String,
+    /// 最後改動時間（epoch 毫秒）。
+    pub modified: i64,
+}
+
+/// 這個資料夾的對話，新的在前，最多 `MAX_LISTED_SESSIONS` 場。
+pub fn list_sessions(folder: &str) -> Vec<SessionInfo> {
+    let Some(dir) = claude_dir().map(|d| d.join("projects").join(project_dir_name(folder))) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(PathBuf, SystemTime)> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .filter_map(|p| Some((p.clone(), fs::metadata(&p).ok()?.modified().ok()?)))
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
+    files
+        .into_iter()
+        .take(MAX_LISTED_SESSIONS)
+        .filter_map(|(p, at)| {
+            let id = p.file_stem()?.to_str()?.to_owned();
+            let modified = at.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_millis() as i64;
+            Some(SessionInfo {
+                title: session_title(&p).unwrap_or_default(),
+                id,
+                modified,
+            })
+        })
+        .collect()
+}
+
+/// 某一場的標題（設定程式顯示「上次：…」用）。
+pub fn session_title_of(folder: &str, id: &str) -> Option<String> {
+    let path = claude_dir()?
+        .join("projects")
+        .join(project_dir_name(folder))
+        .join(format!("{id}.jsonl"));
+    session_title(&path)
+}
+
+fn session_title(path: &Path) -> Option<String> {
+    let mut f = fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(TITLE_TAIL_BYTES)))
+        .ok()?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).ok()?;
+    title_from_lines(&String::from_utf8_lossy(&bytes))
+}
+
+/// 自己取的名字 > Claude 取的標題 > 最後一句話。
+fn title_from_lines(text: &str) -> Option<String> {
+    const KEYS: [(&str, &str); 3] = [
+        ("\"custom-title\"", "customTitle"),
+        ("\"ai-title\"", "aiTitle"),
+        ("\"last-prompt\"", "lastPrompt"),
+    ];
+    KEYS.iter().find_map(|(marker, field)| {
+        text.lines()
+            .rev()
+            .filter(|l| l.contains(marker))
+            .find_map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).ok()?;
+                let s = v[field].as_str()?.trim();
+                (!s.is_empty()).then(|| s.to_owned())
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn claude(id: &str, folder: &str, resume: Resume, session: Option<&str>) -> Item {
+        Item {
+            id: id.into(),
+            title: id.into(),
+            kind: ItemKind::Claude {
+                folder: folder.into(),
+                resume,
+                session: session.map(Into::into),
+                args: String::new(),
+                shell: DEFAULT_SHELL.into(),
+                tab_of: None,
+            },
+            left: 0,
+            top: 0,
+            width: 800,
+            height: 600,
+            maximized: false,
+        }
+    }
+
+    fn app(id: &str, exe: &str, args: &str, left: i32) -> Item {
+        Item {
+            id: id.into(),
+            title: id.into(),
+            kind: ItemKind::App {
+                exe: exe.into(),
+                args: args.into(),
+                cwd: String::new(),
+            },
+            left,
+            top: 0,
+            width: 800,
+            height: 600,
+            maximized: false,
+        }
+    }
+
+    fn tab_of(mut item: Item, owner: &str) -> Item {
+        if let ItemKind::Claude { tab_of, .. } = &mut item.kind {
+            *tab_of = Some(owner.into());
+        }
+        item
+    }
+
+    fn running(pid: u32, session: &str, folder: &str, started: i64, window: i64) -> RunningClaude {
+        RunningClaude {
+            pid,
+            session: session.into(),
+            folder: folder.into(),
+            started,
+            window: Some(window),
+        }
+    }
+
+    fn one(items: Vec<Item>) -> Workspaces {
+        Workspaces {
+            list: vec![Workspace {
+                id: "w".into(),
+                name: "上班".into(),
+                items,
+            }],
+        }
+    }
+
+    #[test]
+    fn each_tab_resumes_its_own_session_in_a_new_window() {
+        let tabs = [
+            Tab {
+                folder: "D:\\Repos\\shop\\",
+                shell: DEFAULT_SHELL,
+                args: "",
+                session: Some("aaa"),
+            },
+            Tab {
+                folder: "D:\\Repos\\shop",
+                shell: "cmd.exe",
+                args: "--model opus",
+                session: None,
+            },
+        ];
+        assert_eq!(
+            terminal_args(&tabs, (646, 0)),
+            "-w new --pos 646,0 \
+             new-tab -d \"D:\\Repos\\shop\" powershell.exe -NoExit -Command \"claude --resume aaa\" ; \
+             new-tab -d \"D:\\Repos\\shop\" cmd.exe /k claude --model opus ; focus-tab -t 0"
+        );
+    }
+
+    #[test]
+    fn drive_root_and_semicolons_do_not_break_the_wt_command() {
+        let tab = Tab {
+            folder: "D:\\",
+            shell: DEFAULT_SHELL,
+            args: "--append-system-prompt a;b",
+            session: None,
+        };
+        let args = terminal_args(&[tab], (0, 0));
+        assert!(args.contains("-d \"D:\\.\""), "{args}");
+        assert!(args.contains("a\\;b"), "{args}");
+    }
+
+    #[test]
+    fn latest_prefers_the_tracked_session_over_the_one_saved_with_the_workspace() {
+        let item = claude("c", "D:\\a", Resume::Latest, Some("saved"));
+        let mut state = State::default();
+        assert_eq!(resume_target(&item, &state), Some("saved"));
+        state.items.insert(
+            "c".into(),
+            Binding {
+                window: None,
+                session: Some("newer".into()),
+            },
+        );
+        assert_eq!(resume_target(&item, &state), Some("newer"));
+        let pinned = claude("c", "D:\\a", Resume::Pinned, Some("saved"));
+        assert_eq!(resume_target(&pinned, &state), Some("saved"));
+        let fresh = claude("c", "D:\\a", Resume::New, Some("saved"));
+        assert_eq!(resume_target(&fresh, &state), None);
+    }
+
+    #[test]
+    fn tabs_follow_their_window_and_broken_links_open_on_their_own() {
+        let a = claude("a", "D:\\a", Resume::Latest, None);
+        let b = tab_of(claude("b", "D:\\b", Resume::Latest, None), "a");
+        let c = tab_of(claude("c", "D:\\c", Resume::Latest, None), "gone");
+        let d = tab_of(claude("d", "D:\\d", Resume::Latest, None), "b");
+        let x = app("x", "notepad.exe", "", 0);
+        let items = [&x, &a, &b, &c, &d];
+        assert_eq!(terminal_groups(&items), vec![vec![1, 2], vec![3], vec![4]]);
+    }
+
+    #[test]
+    fn open_windows_go_to_the_nearest_item_of_the_same_program() {
+        let left = app("l", "C:\\Chrome\\chrome.exe", "", 0);
+        let right = app("r", "C:\\Chrome\\chrome.exe", "", 2000);
+        let extra = app("e", "C:\\Chrome\\chrome.exe", "", 1000);
+        let open = [
+            OpenWindow {
+                hwnd: 1,
+                exe: "C:\\Other\\Chrome.exe".into(),
+                folder: None,
+                web_app: None,
+                rect: (1900, 0, 800, 600),
+            },
+            OpenWindow {
+                hwnd: 2,
+                exe: "C:\\Chrome\\chrome.exe".into(),
+                folder: None,
+                web_app: None,
+                rect: (10, 0, 800, 600),
+            },
+            OpenWindow {
+                hwnd: 3,
+                exe: "C:\\Chrome\\chrome.exe".into(),
+                folder: None,
+                web_app: web_app_from_aumid("Chrome._crx_eilemenohkicgjd.UserData.Profile1"),
+                rect: (1000, 0, 800, 600),
+            },
+        ];
+        assert_eq!(
+            assign_open(&[&left, &right, &extra], &open),
+            vec![Some(2), Some(1), None]
+        );
+        let keep = app(
+            "k",
+            "C:\\Chrome\\chrome.exe",
+            "--profile-directory=\"Profile 1\" --app-id=eilembjdkfgodjkcjnpgpaenohkicgjd",
+            0,
+        );
+        assert_eq!(assign_open(&[&keep], &open), vec![Some(3)]);
+    }
+
+    #[test]
+    fn explorer_with_tabs_uses_the_tab_named_in_its_title() {
+        let tabs = ["D:\\Repos".to_string(), "D:\\Projects".to_string()];
+        assert_eq!(
+            active_tab_folder(&tabs, "Projects 和 1 個其他索引標籤 - 檔案總管").as_deref(),
+            Some("D:\\Projects")
+        );
+        assert_eq!(
+            active_tab_folder(&tabs, "本機").as_deref(),
+            Some("D:\\Repos")
+        );
+    }
+
+    #[test]
+    fn explorer_windows_must_show_the_same_folder() {
+        let repos = app("r", "C:\\Windows\\explorer.exe", "\"D:\\Repos\"", 0);
+        let open = [OpenWindow {
+            hwnd: 7,
+            exe: "C:\\Windows\\explorer.exe".into(),
+            folder: Some("d:\\repos\\".into()),
+            web_app: None,
+            rect: (5000, 0, 800, 600),
+        }];
+        assert_eq!(assign_open(&[&repos], &open), vec![Some(7)]);
+        let other = app("o", "C:\\Windows\\explorer.exe", "D:\\Other", 0);
+        assert_eq!(assign_open(&[&other], &open), vec![None]);
+    }
+
+    #[test]
+    fn a_new_conversation_in_the_same_window_becomes_the_latest() {
+        let list = one(vec![claude("c", "D:\\a", Resume::Latest, Some("old"))]);
+        let mut state = State::default();
+        assert!(track(
+            &list,
+            &mut state,
+            &[running(1, "old", "D:\\a", 1, 100)]
+        ));
+        assert_eq!(state.items["c"].window, Some(100));
+        // 關掉重開（或 /clear）：同一個視窗、同資料夾，換了一場。
+        assert!(track(
+            &list,
+            &mut state,
+            &[running(2, "new", "d:\\A\\", 2, 100)]
+        ));
+        assert_eq!(state.items["c"].session.as_deref(), Some("new"));
+        assert!(!track(
+            &list,
+            &mut state,
+            &[running(2, "new", "D:\\a", 2, 100)]
+        ));
+    }
+
+    #[test]
+    fn two_claudes_in_one_folder_stay_two_items() {
+        let list = one(vec![
+            claude("x", "D:\\a", Resume::Latest, Some("s1")),
+            claude("y", "D:\\a", Resume::Latest, Some("s2")),
+        ]);
+        let mut state = State::default();
+        let r = [
+            running(1, "s1", "D:\\a", 1, 100),
+            running(2, "s2", "D:\\a", 2, 200),
+        ];
+        track(&list, &mut state, &r);
+        assert_eq!(state.items["x"].session.as_deref(), Some("s1"));
+        assert_eq!(state.items["y"].session.as_deref(), Some("s2"));
+        assert_eq!(state.items["y"].window, Some(200));
+    }
+
+    #[test]
+    fn after_a_reboot_an_unbound_item_adopts_the_newest_claude_in_its_folder() {
+        let list = one(vec![claude("c", "D:\\a", Resume::Latest, Some("old"))]);
+        let mut state = State::default();
+        let r = [
+            running(1, "older", "D:\\a", 1, 100),
+            running(2, "newest", "D:\\a", 5, 200),
+            running(3, "elsewhere", "D:\\b", 9, 300),
+        ];
+        track(&list, &mut state, &r);
+        assert_eq!(state.items["c"].session.as_deref(), Some("newest"));
+        assert_eq!(state.items["c"].window, Some(200));
+    }
+
+    #[test]
+    fn pinned_items_keep_their_session_and_only_follow_its_window() {
+        let list = one(vec![claude("p", "D:\\a", Resume::Pinned, Some("fixed"))]);
+        let mut state = State::default();
+        track(&list, &mut state, &[running(1, "other", "D:\\a", 1, 100)]);
+        assert!(!state.items.contains_key("p"));
+        track(&list, &mut state, &[running(2, "fixed", "D:\\a", 1, 300)]);
+        assert_eq!(state.items["p"].window, Some(300));
+        assert_eq!(state.items["p"].session, None);
+    }
+
+    #[test]
+    fn bindings_of_deleted_items_are_dropped() {
+        let mut state = State::default();
+        state.items.insert(
+            "gone".into(),
+            Binding {
+                window: Some(1),
+                session: Some("s".into()),
+            },
+        );
+        assert!(track(&Workspaces::default(), &mut state, &[]));
+        assert!(state.items.is_empty());
+    }
+
+    #[test]
+    fn tracked_sessions_survive_a_restart() {
+        // 柚伴重開：從檔案讀回來的狀態要接得上同一場。
+        let list = one(vec![claude("c", "D:\\a", Resume::Latest, Some("old"))]);
+        let mut state = State::default();
+        track(&list, &mut state, &[running(1, "new", "D:\\a", 1, 100)]);
+        let reloaded: State =
+            serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(
+            resume_target(&list.list[0].items[0], &reloaded),
+            Some("new")
+        );
+    }
+
+    #[test]
+    fn running_check_uses_the_session_the_item_would_resume() {
+        let item = claude("c", "D:\\a", Resume::Pinned, Some("fixed"));
+        let state = State::default();
+        assert!(!is_running(
+            &item,
+            &state,
+            &[running(1, "x", "D:\\a", 1, 1)]
+        ));
+        assert!(is_running(
+            &item,
+            &state,
+            &[running(1, "fixed", "D:\\a", 1, 1)]
+        ));
+    }
+
+    #[test]
+    fn project_folder_names_match_claude_code() {
+        assert_eq!(
+            project_dir_name("D:\\Projects\\desk-pet"),
+            "D--Projects-desk-pet"
+        );
+    }
+
+    #[test]
+    fn title_prefers_the_custom_name_then_the_ai_title_then_the_last_prompt() {
+        let lines = [
+            r#"{"type":"last-prompt","lastPrompt":"幫我看一下"}"#,
+            r#"{"type":"ai-title","aiTitle":"舊標題"}"#,
+            r#"{"type":"ai-title","aiTitle":"新標題"}"#,
+        ]
+        .join("\n");
+        assert_eq!(title_from_lines(&lines).as_deref(), Some("新標題"));
+        let named = format!(
+            "{lines}\n{}",
+            r#"{"type":"custom-title","customTitle":"youban"}"#
+        );
+        assert_eq!(title_from_lines(&named).as_deref(), Some("youban"));
+        assert_eq!(
+            title_from_lines(r#"{"type":"last-prompt","lastPrompt":"幫我看一下"}"#).as_deref(),
+            Some("幫我看一下")
+        );
+    }
+
+    #[test]
+    fn items_round_trip_through_json() {
+        let list = one(vec![
+            tab_of(claude("c", "D:\\a", Resume::Pinned, Some("s")), "x"),
+            app("a", "C:\\x.exe", "-n", 3),
+        ]);
+        let text = serde_json::to_string(&list).unwrap();
+        assert!(text.contains("\"kind\":\"claude\""), "{text}");
+        assert!(text.contains("\"tabOf\":\"x\""), "{text}");
+        assert_eq!(serde_json::from_str::<Workspaces>(&text).unwrap(), list);
+    }
+}

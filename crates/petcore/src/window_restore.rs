@@ -137,7 +137,7 @@ pub fn should_exclude(exe_lower: &str, title: &str) -> bool {
     SYSTEM_DIRS.iter().any(|d| exe_lower.starts_with(d))
 }
 
-enum Placed {
+pub enum Placed {
     Done,
     /// 系統管理員身分開的視窗，柚伴不是系統管理員就搬不動。
     Denied,
@@ -145,7 +145,7 @@ enum Placed {
 }
 
 /// 把視窗搬到記下的位置（最大化、最小化的先還原）。
-fn place(hwnd: HWND, e: &Entry) -> Placed {
+pub fn place(hwnd: HWND, e: &Entry) -> Placed {
     unsafe {
         if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -441,6 +441,11 @@ pub fn window_exe(hwnd: HWND) -> Option<String> {
 
 /// 目前所有該記的視窗：看得見、沒縮小、有標題、不是系統程式、不是桌寵自己、不是點得穿的透明圖層。
 fn snapshot() -> Vec<(i64, Entry)> {
+    list_windows(false)
+}
+
+/// 同 `snapshot`；`include_minimized` 時連縮小的也算（工作區判斷程式開著沒有）。
+pub fn list_windows(include_minimized: bool) -> Vec<(i64, Entry)> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         let out = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
         out.push(hwnd);
@@ -455,7 +460,7 @@ fn snapshot() -> Vec<(i64, Entry)> {
     for hwnd in hwnds {
         unsafe {
             if !IsWindowVisible(hwnd).as_bool()
-                || IsIconic(hwnd).as_bool()
+                || (!include_minimized && IsIconic(hwnd).as_bool())
                 || is_click_through(hwnd)
             {
                 continue;

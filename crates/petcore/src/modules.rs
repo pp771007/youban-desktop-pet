@@ -24,6 +24,8 @@ pub enum Request {
     Say { text: String },
     /// 去抓天氣（核心在背景抓，抓完寫快取、送 `ModuleEvent::WeatherUpdated`）。正在抓就不會再抓一份。
     FetchWeather,
+    /// 打開設定程式的某一頁。
+    OpenSettings { page: &'static str },
 }
 
 pub struct Ctx<'a> {
@@ -123,6 +125,11 @@ pub enum MenuRow {
         /// (編號, 按鈕上的字)。
         choices: Vec<(u32, String)>,
     },
+    /// 有下一層的一行，滑鼠移上去展開 `children`（`None` 是分隔線）。
+    Sub {
+        item: MenuItem,
+        children: Vec<Option<MenuItem>>,
+    },
 }
 
 impl MenuRow {
@@ -137,6 +144,16 @@ impl MenuRow {
                 label,
                 icon,
                 choices: choices.into_iter().map(|(id, l)| (f(id), l)).collect(),
+            },
+            Self::Sub {
+                item: (id, label, icon),
+                children,
+            } => Self::Sub {
+                item: (f(id), label, icon),
+                children: children
+                    .into_iter()
+                    .map(|c| c.map(|(id, l, i)| (f(id), l, i)))
+                    .collect(),
             },
         }
     }

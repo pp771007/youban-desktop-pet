@@ -57,6 +57,7 @@ pub enum Icon {
     Dice,
     EnterKey,
     AppWindow,
+    LayoutGrid,
 }
 
 impl Icon {
@@ -97,6 +98,7 @@ impl Icon {
             Icon::Dice => include_str!("../../petsettings/ui/icons/dice.svg"),
             Icon::EnterKey => include_str!("../../petsettings/ui/icons/enter-key.svg"),
             Icon::AppWindow => include_str!("../../petsettings/ui/icons/app-window.svg"),
+            Icon::LayoutGrid => include_str!("../../petsettings/ui/icons/layout-grid.svg"),
         }
     }
 }

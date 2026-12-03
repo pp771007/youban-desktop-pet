@@ -42,6 +42,7 @@ mod updater;
 mod weather_module;
 mod weather_sync;
 mod window_restore;
+mod workspace_module;
 
 use petkit::reminders::Style;
 use windows::Win32::Foundation::{

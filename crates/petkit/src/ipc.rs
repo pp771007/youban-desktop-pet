@@ -63,6 +63,10 @@ pub const CMD_SAVE_LAYOUT: &str = "saveLayout";
 pub const CMD_RESTORE_LAYOUT: &str = "restoreLayout";
 /// 改一個視窗記下的位置並馬上搬過去 `{"id", "left", "top", "width", "height"}`（`id` 是視窗代碼）。
 pub const CMD_EDIT_WINDOW: &str = "editWindow";
+/// 開一套工作區 `{"id", "items"?}`（`items` 有給就只開那幾項的 id）。
+pub const CMD_OPEN_WORKSPACE: &str = "openWorkspace";
+/// 掃目前畫面上的視窗，寫到 `paths::workspace_capture_file` 給設定程式勾。
+pub const CMD_CAPTURE_WINDOWS: &str = "captureWindows";
 pub const CMD_TEST_REMINDER: &str = "testReminder";
 pub const CMD_SWITCH_PET: &str = "switchPet";
 pub const CMD_OPEN_SETTINGS: &str = "openSettings";
