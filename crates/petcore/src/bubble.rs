@@ -895,7 +895,7 @@ impl CardPainter {
                 }
                 y = ty.max(tile_rect.bottom);
                 match tone {
-                    Tone::Success => (Icon::CircleCheck, Tint::Success),
+                    Tone::Success => (Icon::Check, Tint::Success),
                     Tone::Warning => (Icon::Alert, Tint::Warning),
                 }
             }
@@ -1496,7 +1496,7 @@ fn row_parts(card: &Card) -> (Icon, String, String, bool) {
             String::new(),
             false,
         ),
-        Card::Info { title, .. } => (Icon::CircleCheck, title.clone(), String::new(), false),
+        Card::Info { title, .. } => (Icon::Check, title.clone(), String::new(), false),
         Card::Speech { text } => (Icon::MessageDots, text.clone(), String::new(), false),
     }
 }

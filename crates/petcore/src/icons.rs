@@ -23,7 +23,6 @@ pub enum Icon {
     BellRing,
     Bell,
     History,
-    CircleCheck,
     Alert,
     Download,
     Heart,
@@ -34,6 +33,8 @@ pub enum Icon {
     RotateCcw,
     Settings,
     Power,
+    /// 使用者的狀態檔裡可能寫的是 `CircleCheck`（跟打勾合併前的圓框打勾）：拿掉 `alias` 那張卡重開就讀不回來。
+    #[serde(alias = "CircleCheck")]
     Check,
     ChevronRight,
     Clock,
@@ -64,7 +65,6 @@ impl Icon {
             Icon::BellRing => include_str!("../../petsettings/ui/icons/bell-ring.svg"),
             Icon::Bell => include_str!("../../petsettings/ui/icons/bell.svg"),
             Icon::History => include_str!("../../petsettings/ui/icons/history.svg"),
-            Icon::CircleCheck => include_str!("../../petsettings/ui/icons/circle-check.svg"),
             Icon::Alert => include_str!("../../petsettings/ui/icons/triangle-alert.svg"),
             Icon::Download => include_str!("../../petsettings/ui/icons/download.svg"),
             Icon::Eye => include_str!("../../petsettings/ui/icons/eye.svg"),

@@ -3787,6 +3787,8 @@ mod tests {
         assert!(matches!(&state.cards[0].card, Card::Confirm { title, .. } if title == "休息一下"));
         let styles: Vec<Style> = serde_json::from_str(r#"["card", "auto"]"#).unwrap();
         assert_eq!(styles, [Style::Confirm, Style::Notice]);
+        let icon: crate::icons::Icon = serde_json::from_str(r#""CircleCheck""#).unwrap();
+        assert_eq!(icon, crate::icons::Icon::Check);
     }
 
     #[test]
