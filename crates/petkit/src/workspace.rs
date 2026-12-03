@@ -21,7 +21,7 @@ const TITLE_TAIL_BYTES: u64 = 512 * 1024;
 /// 沒有改過名字的 Claude 預設在 PowerShell 裡跑（跟從檔案總管「在終端機中開啟」一樣）。
 pub const DEFAULT_SHELL: &str = "powershell.exe";
 const CMD_SHELL: &str = "cmd.exe";
-const CLAUDE_CMD: &str = "claude";
+pub const CLAUDE_CMD: &str = "claude";
 const RESUME_OPTION: &str = "--resume";
 /// 開回來時拿掉的 Claude 選項：跟「接哪一場」打架的（`--resume`、`--continue`…），
 /// 和不是在這個視窗裡對話的（`--print`、`--worktree` 另開一個資料夾、`--cloud`…）。

@@ -86,6 +86,8 @@ const state = {
   /** 工作區（`petkit::workspace::Workspaces`）與每一項開回來的樣子（`workspace_hints`：Claude 接哪一場、命令列從哪個資料夾開）。 */
   workspaces: { list: [] },
   workspaceHints: { sessions: {}, folders: {} },
+  /** 項目 id → 那支程式自己的圖示（`workspace_icons`）；拿不到的用通用小圖示。 */
+  workspaceIcons: {},
   /** 各工作區勾了哪幾項（工作區 id → Set）：只在畫面上，不存檔。 */
   workspaceChecked: {},
   autostart: null,
@@ -1388,11 +1390,27 @@ const sessionLabel = (s) => s.title || s.id.slice(0, SESSION_ID_SHOWN);
 
 async function refreshWorkspaces() {
   [state.workspaces, state.workspaceHints] = await Promise.all([invoke('load_workspaces'), invoke('workspace_hints')]);
+  loadWorkspaceIcons();
 }
 
 async function saveWorkspaces() {
   await invoke('save_workspaces', { list: state.workspaces });
   state.workspaceHints = await invoke('workspace_hints');
+  loadWorkspaceIcons();
+}
+
+/** 讀好了再重畫，不擋著頁面（第一次讀要從每支程式拿圖示）。 */
+async function loadWorkspaceIcons() {
+  const items = state.workspaces.list.flatMap((w) => w.items);
+  Object.assign(state.workspaceIcons, await invoke('workspace_icons', { items }));
+  render();
+}
+
+function itemIcon(item) {
+  const src = state.workspaceIcons[item.id];
+  return src
+    ? h('span', { class: 'row-dot app-icon' }, h('img', { src, alt: '' }))
+    : h('span', { class: 'row-dot' }, icon(KIND_ICON[item.kind]));
 }
 
 /** Claude 與命令列開在終端機裡，可以當別項的分頁。 */
@@ -1462,7 +1480,7 @@ function workspaceRow(ws, item, checked) {
   return h('div', { class: `list-row clickable${isTab(ws, item) ? ' ws-tab' : ''}`, onclick: () => openItemEdit(ws, item, false) },
     h('label', { class: 'check', onclick: (e) => e.stopPropagation() },
       h('input', { type: 'checkbox', checked: checked.has(item.id), 'aria-label': `選 ${item.title}`, onchange: (e) => { if (e.target.checked) checked.add(item.id); else checked.delete(item.id); render(); } })),
-    h('span', { class: 'row-dot' }, icon(KIND_ICON[item.kind])),
+    itemIcon(item),
     h('div', { class: 'row-main' },
       h('div', { class: 'row-title' }, item.title),
       h('div', { class: 'row-meta' }, h('span', { class: 'ws-meta' }, itemMeta(item)))),
@@ -1491,6 +1509,7 @@ async function openCapture(ws) {
     toast(String(e));
     return;
   }
+  Object.assign(state.workspaceIcons, await invoke('workspace_icons', { items: found }));
   const picked = new Set(found.filter((c) => !ws || !alreadyIn(ws, c)).map((c) => c.id));
   let name = '';
   openDrawer((drawer) => {
@@ -1514,7 +1533,7 @@ async function openCapture(ws) {
         found.length
           ? h('div', { class: 'card list' }, found.map((c) => h('label', { class: 'list-row clickable' },
             h('span', { class: 'check' }, h('input', { type: 'checkbox', checked: picked.has(c.id), onchange: (e) => { if (e.target.checked) picked.add(c.id); else picked.delete(c.id); refresh(); } })),
-            h('span', { class: 'row-dot' }, icon(KIND_ICON[c.kind])),
+            itemIcon(c),
             h('div', { class: 'row-main' },
               h('div', { class: 'row-title' }, c.title),
               h('div', { class: 'row-meta' }, h('span', { class: 'ws-meta' }, isTerminal(c) ? c.folder : baseName(c.exe)))))))

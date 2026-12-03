@@ -362,6 +362,9 @@ button, input, select { font: inherit; color: inherit; }
   color: var(--color-accent);
 }
 .row-dot.muted { background: var(--color-surface-sunken); color: var(--color-text-muted); }
+/* 程式自己的圖示（工作區）：本身就有顏色，底改成中性的。 */
+.row-dot.app-icon { background: var(--color-surface-sunken); }
+.row-dot.app-icon img { width: 26px; height: 26px; }
 
 .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row-when { font-size: calc(var(--font-size-title) * 1px); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.25; }

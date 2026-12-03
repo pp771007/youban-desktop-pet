@@ -19,9 +19,7 @@ use windows::Win32::Foundation::{
     CloseHandle, FILETIME, HANDLE, HLOCAL, HWND, LPARAM, LocalFree, PROPERTYKEY,
 };
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToBSTR};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CoCreateInstance, IDispatch, IPersistFile, STGM_READ,
-};
+use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance, IDispatch};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -33,9 +31,8 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    CommandLineToArgvW, IShellLinkW, IShellWindows, IWebBrowser2, PathCreateFromUrlW,
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    ShellExecuteExW, ShellLink, ShellWindows,
+    CommandLineToArgvW, IShellWindows, IWebBrowser2, PathCreateFromUrlW, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetWindow, GetWindowThreadProcessId,
@@ -75,10 +72,6 @@ const CONSOLE_CLASSES: [&str; 2] = ["PseudoConsoleWindow", CLASSIC_CONSOLE_CLASS
 const CLASSIC_CONSOLE_CLASS: &str = "ConsoleWindowClass";
 /// Windows Terminal 的視窗。VS Code 這類程式裡的終端機也有 `PseudoConsoleWindow`，但不算終端機視窗。
 const TERMINAL_CLASS: &str = "CASCADIA_HOSTING_WINDOW_CLASS";
-const START_MENU_PROGRAMS: &str = "Microsoft\\Windows\\Start Menu\\Programs";
-/// 「開始」選單裡 Chrome 的捷徑放在「Chrome 應用程式」資料夾，往下找兩層就夠。
-const SHORTCUT_SEARCH_DEPTH: usize = 2;
-const SHORTCUT_ARGS_MAX: usize = 2048;
 /// 往上找幾層父行程去找主控台（claude ← shell ← 終端機，多留兩層給 npx、cmd /c 之類的包裝）。
 const PARENT_DEPTH: usize = 4;
 /// `~/.claude/sessions` 裡的啟動時間跟行程真正的建立時間差在這之內，才算同一個行程（pid 會被重用）。
@@ -251,7 +244,8 @@ impl WorkspaceModule {
             let args = match folder {
                 Some(f) => format!("\"{f}\""),
                 None => window_web_app(*hwnd)
-                    .and_then(|key| web_app_shortcut_args(&key))
+                    .and_then(|key| petkit::shortcut::web_app_shortcut(&key))
+                    .map(|s| s.args)
                     .unwrap_or_default(),
             };
             items.push(item_at(
@@ -1001,56 +995,6 @@ fn window_web_app(hwnd: i64) -> Option<String> {
         let text = PropVariantToBSTR(&value).ok().map(|b| b.to_string());
         let _ = PropVariantClear(&mut value);
         workspace::web_app_from_aumid(&text?)
-    }
-}
-
-/// 網頁應用程式的完整啟動參數：Chrome 裝網頁應用程式時會在「開始」選單（或桌面）放一個捷徑，參數裡有完整的 app id 與設定檔。
-fn web_app_shortcut_args(key: &str) -> Option<String> {
-    let appdata = std::env::var_os("APPDATA").map(PathBuf::from)?;
-    let mut dirs = vec![appdata.join(START_MENU_PROGRAMS)];
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        dirs.push(PathBuf::from(home).join("Desktop"));
-    }
-    let mut stack: Vec<(PathBuf, usize)> = dirs.into_iter().map(|d| (d, 0)).collect();
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if depth < SHORTCUT_SEARCH_DEPTH {
-                    stack.push((path, depth + 1));
-                }
-                continue;
-            }
-            if !path
-                .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("lnk"))
-            {
-                continue;
-            }
-            if let Some(args) = shortcut_args(&path)
-                && workspace::web_app_from_args(&args).as_deref() == Some(key)
-            {
-                return Some(args.trim().to_owned());
-            }
-        }
-    }
-    None
-}
-
-fn shortcut_args(path: &std::path::Path) -> Option<String> {
-    unsafe {
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-        link.cast::<IPersistFile>()
-            .ok()?
-            .Load(&HSTRING::from(path), STGM_READ)
-            .ok()?;
-        let mut buf = [0u16; SHORTCUT_ARGS_MAX];
-        link.GetArguments(&mut buf).ok()?;
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Some(String::from_utf16_lossy(&buf[..len]))
     }
 }
 

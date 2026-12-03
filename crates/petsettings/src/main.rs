@@ -4,6 +4,7 @@
 // 跟核心一樣不開主控台：核心沒有主控台時，開出來的設定程式會自己跳一個新的黑窗。
 #![windows_subsystem = "windows"]
 
+mod app_icons;
 mod importer;
 mod locate;
 mod watch;
@@ -848,6 +849,7 @@ fn main() {
             workspaces::load_workspaces,
             workspaces::save_workspaces,
             workspaces::workspace_hints,
+            app_icons::workspace_icons,
             workspaces::capture_windows,
             workspaces::claude_sessions,
             workspaces::pick_path,
