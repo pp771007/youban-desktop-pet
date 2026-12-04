@@ -1591,11 +1591,12 @@ async function openCapture(ws) {
       draw();
     };
     // 分頁縮排在同一次掃到的視窗底下（那個視窗本來就在這套裡也一樣，看得出新分頁會加進去）。
+    // 已加入的畫成勾好、不能改：灰色的勾、橘色的勾（這次要加）、空框（不加）三種一眼分得開，空的停用框跟空框太像。
     const row = (c) => {
       const off = taken.has(c.id);
       const tab = isTerminal(c) && c.tabOf && found.some((o) => o.id === c.tabOf);
       return h(off ? 'div' : 'label', { class: `list-row${off ? ' off' : ' clickable'}${tab ? ' ws-tab' : ''}` },
-        h('span', { class: 'check' }, h('input', { type: 'checkbox', checked: picked.has(c.id), disabled: off, 'aria-label': `選 ${c.title}`, onchange: (e) => toggle(c.id, e.target.checked) })),
+        h('span', { class: 'check' }, h('input', { type: 'checkbox', checked: off || picked.has(c.id), disabled: off, 'aria-label': `選 ${c.title}`, onchange: (e) => toggle(c.id, e.target.checked) })),
         itemIcon(c),
         h('div', { class: 'row-main' },
           h('div', { class: 'row-title' }, c.title),

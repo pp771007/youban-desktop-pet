@@ -701,7 +701,7 @@ for (const scheme of ['light', 'dark']) {
     check(await captureAll.evaluate((e) => e.indeterminate) && (await page.locator('#capture-save').innerText()).trim() === '加入 1 項', 'picking some shows select all as partly picked');
     if (shotDir) await page.locator('.drawer').screenshot({ path: path.join(shotDir, 'workspace-capture-light.png') });
     await captureAll.click();
-    check(await captureBox('小算盤').isChecked() && !(await captureBox('記事本').isChecked()), 'select all picks only the windows not in the workspace');
+    check(await captureBox('小算盤').isChecked() && (await page.locator('#capture-save').innerText()).trim() === '加入 2 項', 'select all picks only the windows not in the workspace');
     await page.locator('#capture-save').click();
     await drawerGone();
     const added = await page.evaluate(() => window.__mock.workspaces.list[0].items.map((i) => `${i.id}:${i.tabOf ?? ''}`).join());
