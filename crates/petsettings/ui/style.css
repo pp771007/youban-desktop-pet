@@ -214,6 +214,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn-ghost { background: transparent; color: var(--color-text-muted); }
 .btn-ghost:hover:not(:disabled) { background: var(--color-surface-sunken); color: var(--color-text); }
 .btn-ghost:active:not(:disabled) { transform: none; }
+.btn-ghost[aria-expanded="true"] { background: var(--color-surface-sunken); color: var(--color-text); }
 .btn-danger { background: transparent; color: var(--color-danger); }
 .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--color-danger) 12%, transparent); }
 /* 字用頁面底色：淺色主題是米白、深色主題是深棕（深色的紅偏淺，白字會看不清楚）。 */
@@ -858,7 +859,41 @@ button, input, select { font: inherit; color: inherit; }
   font-weight: 700;
 }
 .list-head .spacer { flex: 1; }
-.list-row.ws-add { gap: calc(var(--space-2) * 1px); padding-top: calc(var(--space-3) * 1px); padding-bottom: calc(var(--space-3) * 1px); }
+.list-head { gap: calc(var(--space-2) * 1px); }
+
+/* 按鈕往下展開的小選單（`menuButton`）：浮在畫面上，跟確認框同一層陰影。 */
+.menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--space-1) * 1px);
+  border: var(--outline) solid var(--color-border);
+  border-radius: calc(var(--radius-md) * 1px);
+  background: var(--color-surface-raised);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--color-shadow) 22%, transparent);
+  animation: pop calc(var(--motion-fast) * 1ms) ease-out;
+  transform-origin: top right;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space-3) * 1px);
+  height: 38px;
+  padding: 0 calc(var(--space-3) * 1px);
+  border: 0;
+  border-radius: calc(var(--radius-sm) * 1px);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.menu-item .icon { color: var(--color-accent); }
+.menu-item:focus { outline: none; background: color-mix(in srgb, var(--color-accent-soft) 70%, transparent); }
+.menu-item:focus-visible { outline-offset: -2px; }
 .ws-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .input-row { display: flex; gap: calc(var(--space-2) * 1px); }
 .input-row .input { flex: 1; min-width: 0; }

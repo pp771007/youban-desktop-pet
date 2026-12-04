@@ -747,6 +747,27 @@ for (const scheme of ['light', 'dark']) {
     await workAll.uncheck();
     check(!(await work.getByRole('button', { name: /^刪除/ }).count()), 'clearing select all hides delete');
 
+    // 加東西的按鈕在清單最上面那一列；手動新增收在「新增」選單裡，滑鼠、鍵盤都能用
+    const addMenu = work.locator('.list-head').getByRole('button', { name: '新增' });
+    check(await work.locator('.list-head').getByRole('button', { name: '加入目前的視窗' }).isVisible(), 'adding current windows is at the top of the list');
+    await addMenu.click();
+    const menuItems = page.getByRole('menu', { name: '新增' }).getByRole('menuitem');
+    check((await menuItems.allInnerTexts()).join() === '程式,Claude,命令列' && await addMenu.getAttribute('aria-expanded') === 'true', 'the add menu lists program, Claude and command line');
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'workspace-add-menu-light.png') });
+    await page.keyboard.press('Escape');
+    check(!(await page.getByRole('menu').count()) && await addMenu.evaluate((b) => b === document.activeElement), 'Esc closes the menu and goes back to its button');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    check(await page.evaluate(() => document.activeElement.textContent) === 'Claude', 'arrow keys open the menu and move through it');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.drawer.open');
+    check(await page.locator('.drawer h2').innerText() === '新增 Claude' && !(await page.getByRole('menu').count()), 'picking from the menu opens a new item of that kind');
+    await page.locator('.drawer').getByRole('button', { name: '取消' }).click();
+    await drawerGone();
+    await addMenu.click();
+    await page.locator('.page-head').click();
+    check(!(await page.getByRole('menu').count()), 'clicking elsewhere closes the menu');
+
     // 刪掉一套要先確認
     await page.locator('.section', { hasText: '下班' }).getByRole('button', { name: '編輯' }).click();
     await page.waitForSelector('.drawer.open');

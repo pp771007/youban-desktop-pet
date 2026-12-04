@@ -1380,6 +1380,10 @@ const NEW_ITEM_RECT = { left: 100, top: 100, width: 1200, height: 800 };
 const DEFAULT_SHELL = 'powershell.exe';
 const SHELL_CHOICES = [['powershell.exe', 'PowerShell'], ['pwsh.exe', 'PowerShell 7'], ['cmd.exe', '命令提示字元']];
 const KIND_ICON = { app: 'app-window', claude: 'message-dots', shell: 'terminal' };
+/** 「新增」選單裡的三種，照這個順序。 */
+const ITEM_KINDS = [['app', '程式'], ['claude', 'Claude'], ['shell', '命令列']];
+/** 選單跟按鈕之間留多少（像素）。 */
+const MENU_GAP_PX = 6;
 /** 對話清單上的編號只顯示前幾碼（沒有標題的對話用它認）。 */
 const SESSION_ID_SHOWN = 8;
 /** 一次刪好幾項時，確認框列出前幾項的名字。 */
@@ -1496,17 +1500,70 @@ function workspaceSection(ws) {
       h('div', { class: 'section-actions' },
         h('button', { class: 'btn btn-ghost btn-small', onclick: () => openWorkspaceEdit(ws) }, icon('settings'), '編輯'),
         h('button', { class: 'btn btn-primary btn-small', disabled: !state.coreRunning || !ws.items.length, onclick: open }, icon('play'), some ? `開啟 ${checked.size} 項` : '全部開啟'))),
+    // 清單最上面一列：左邊全選，右邊加東西（清單再長都不用捲到底）；勾了之後刪除出現在加入的左邊。
     h('div', { class: 'card list' },
-      ws.items.length ? h('div', { class: 'list-row list-head' },
-        selectAll(ws.items.map((i) => i.id), checked, render),
+      h('div', { class: 'list-row list-head' },
+        ws.items.length ? selectAll(ws.items.map((i) => i.id), checked, render) : null,
         h('span', { class: 'spacer' }),
-        checked.size ? h('button', { class: 'btn btn-danger btn-small', onclick: () => removeChecked(ws, checked) }, icon('trash-2'), `刪除 ${checked.size} 項`) : null) : null,
-      displayOrder(ws).map((item) => workspaceRow(ws, item, checked)),
-      h('div', { class: 'list-row ws-add' },
+        checked.size ? h('button', { class: 'btn btn-danger btn-small', onclick: () => removeChecked(ws, checked) }, icon('trash-2'), `刪除 ${checked.size} 項`) : null,
         h('button', { class: 'btn btn-ghost btn-small', disabled: !state.coreRunning, onclick: () => openCapture(ws) }, icon('app-window'), '加入目前的視窗'),
-        h('button', { class: 'btn btn-ghost btn-small', onclick: () => openItemEdit(ws, newWorkspaceItem('app'), true) }, icon('plus'), '程式'),
-        h('button', { class: 'btn btn-ghost btn-small', onclick: () => openItemEdit(ws, newWorkspaceItem('claude'), true) }, icon('plus'), 'Claude'),
-        h('button', { class: 'btn btn-ghost btn-small', onclick: () => openItemEdit(ws, newWorkspaceItem('shell'), true) }, icon('plus'), '命令列'))));
+        menuButton('新增', 'plus', ITEM_KINDS.map(([kind, label]) => [KIND_ICON[kind], label, () => openItemEdit(ws, newWorkspaceItem(kind), true)]))),
+      displayOrder(ws).map((item) => workspaceRow(ws, item, checked))));
+}
+
+/** 關掉目前打開的選單（重畫前叫：按鈕被換掉了，選單不能留在畫面上）。 */
+let closeOpenMenu = null;
+
+/** 往下展開一個小選單的按鈕（`items`：[圖示, 字, 按了做什麼]）。
+ * 選單掛在 body、照按鈕的位置擺：清單卡片會把超出去的部分裁掉。
+ * 鍵盤：Enter／空白鍵／↓ 打開停在第一項（↑ 停在最後一項），↑↓ 換項，Esc 關掉回到按鈕，Tab 也關掉；點外面、捲動就關掉。 */
+function menuButton(label, iconName, items) {
+  const button = h('button', { type: 'button', class: 'btn btn-ghost btn-small', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon(iconName), label, icon('chevron-down'));
+  let menu = null;
+  const onOutside = (e) => { if (!menu.contains(e.target) && !button.contains(e.target)) close(false); };
+  const onMove = () => close(false);
+  function close(refocus) {
+    if (!menu) return;
+    menu.remove();
+    menu = null;
+    closeOpenMenu = null;
+    button.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onOutside, true);
+    window.removeEventListener('scroll', onMove, true);
+    window.removeEventListener('resize', onMove);
+    if (refocus) button.focus();
+  }
+  const open = (last) => {
+    closeOpenMenu?.(false);
+    // 滑鼠移到哪一項焦點就跟過去：滑鼠指著一項、鍵盤又停在另一項時，畫面上不會同時亮兩項。
+    const entries = items.map(([name, text, act]) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item', tabindex: '-1', onmouseenter: (e) => e.currentTarget.focus({ preventScroll: true }), onclick: () => { close(false); act(); } }, icon(name), text));
+    const move = (step) => {
+      const i = entries.indexOf(document.activeElement);
+      entries[(i + step + entries.length) % entries.length].focus();
+    };
+    const r = button.getBoundingClientRect();
+    menu = h('div', { class: 'menu', role: 'menu', 'aria-label': label, style: `top:${r.bottom + MENU_GAP_PX}px; right:${window.innerWidth - r.right}px`, onkeydown: (e) => {
+      const keys = { ArrowDown: () => move(1), ArrowUp: () => move(-1), Home: () => entries[0].focus(), End: () => entries.at(-1).focus(), Escape: () => close(true), Tab: () => close(true) };
+      if (!keys[e.key]) return;
+      e.preventDefault();
+      e.stopPropagation();
+      keys[e.key]();
+    } }, entries);
+    document.body.append(menu);
+    closeOpenMenu = close;
+    button.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', onOutside, true);
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    (last ? entries.at(-1) : entries[0]).focus();
+  };
+  button.addEventListener('click', () => (menu ? close(true) : open(false)));
+  button.addEventListener('keydown', (e) => {
+    if (menu || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    e.preventDefault();
+    open(e.key === 'ArrowUp');
+  });
+  return button;
 }
 
 function workspaceRow(ws, item, checked) {
@@ -2178,6 +2235,7 @@ function render() {
   for (const [key, , pageId] of FEATURES) {
     document.querySelector(`.nav-item[data-page="${pageId}"]`).classList.toggle('off', !state.config.features[key]);
   }
+  closeOpenMenu?.(false);
   const page = document.getElementById('page');
   keepFocus(page, () => {
     page.replaceChildren();
