@@ -45,8 +45,13 @@ const LOCALE: &str = "zh-tw";
 /// 清單型的卡（錯過的提醒、提示清單）最多列幾則，其餘收成「還有 N 則」。
 pub const LIST_MAX_ROWS: usize = 4;
 /// 講話泡泡：文字最寬多少、最多幾行（超過用刪節號）。
-const SPEECH_MAX_TEXT_DIP: f32 = 220.0;
+const SPEECH_MAX_TEXT_DIP: f32 = 240.0;
 const SPEECH_MAX_LINES: f32 = 3.0;
+/// 講話泡泡的外框（桌寵的強調色）粗細，與彎彎的尾巴有多寬、多長。
+/// 比框的尾巴大一點：泡泡沒有圖示和按鈕，尾巴是它跟「系統跳出來的框」最不一樣的地方。
+const SPEECH_OUTLINE_DIP: f32 = 2.0;
+const SPEECH_TAIL_WIDTH_DIP: f32 = 24.0;
+const SPEECH_TAIL_HEIGHT_DIP: f32 = 12.0;
 /// 排平均時每次縮窄多少。
 const SPEECH_BALANCE_STEP_DIP: f32 = 6.0;
 const CARD_TIME_FORMAT: &str = "%H:%M";
@@ -356,6 +361,8 @@ struct Formats {
     title: IDWriteTextFormat,
     button: IDWriteTextFormat,
     badge: IDWriteTextFormat,
+    /// 講話泡泡：比框裡的內文大一級、不加粗。
+    speech: IDWriteTextFormat,
 }
 
 #[derive(Clone, Copy)]
@@ -385,6 +392,10 @@ struct Layout {
     /// 上面那區的「+N」：只給看，不是按鈕。
     counts: Vec<(D2D_RECT_F, String)>,
     tail_x: f32,
+    /// 尾巴多長（實體像素）：講話泡泡的比框的長。
+    tail_h: f32,
+    /// 講話泡泡：本體連尾巴畫成一個形狀，外框用強調色。
+    speech: bool,
     /// 卡片寬度（講話泡泡跟著字數變，其他固定）。
     card_w: f32,
     /// 找按鈕時從前面找起：小按鈕（✕、✓、+N）排在蓋住它的大區塊前面。
@@ -467,6 +478,7 @@ impl CardPainter {
                 title: make(theme::FONT_SIZE_TITLE, true, false)?,
                 button: make(theme::FONT_SIZE_BODY, true, true)?,
                 badge: make(theme::FONT_SIZE_CAPTION, true, true)?,
+                speech: make(theme::FONT_SIZE_SUBTITLE, false, false)?,
             });
         }
         Ok(self.formats.as_ref().expect("just set"))
@@ -646,6 +658,8 @@ impl CardPainter {
             edges,
             counts,
             tail_x,
+            tail_h: TAIL_HEIGHT_DIP * s,
+            speech: false,
             card_w,
             buttons,
         });
@@ -1062,9 +1076,9 @@ impl CardPainter {
     /// 講話泡泡：一段字置中，左右留白比上下多一點，寬度貼著字。
     fn layout_speech(&mut self, text: &str, s: f32, tail_frac: f32) -> Result<()> {
         let margin = (theme::SHADOW_POPUP_BLUR * s).ceil();
-        let (pad_x, pad_y) = (theme::SPACE_3 * s, theme::SPACE_2 * s);
+        let (pad_x, pad_y) = (theme::SPACE_4 * s, theme::SPACE_3 * s);
         self.formats(s)?;
-        let body = self.formats.as_ref().expect("formats ready").body.clone();
+        let body = self.formats.as_ref().expect("formats ready").speech.clone();
         let max_w = SPEECH_MAX_TEXT_DIP * s;
         let (mut layout, mut w, mut h) = self.text(text, &body, max_w, Some(SPEECH_MAX_LINES))?;
         // 換行時把每行排平均：一直縮窄到行數會多一行為止，不要第二行只剩兩個字。
@@ -1087,18 +1101,19 @@ impl CardPainter {
             }
         }
         // 太短的字（「嗯？」）也要寬到放得下兩個圓角和中間的尾巴。
-        let min_w = 2.0 * (theme::RADIUS_LG + TAIL_WIDTH_DIP) * s;
+        let min_w = 2.0 * (theme::RADIUS_LG + SPEECH_TAIL_WIDTH_DIP) * s;
         let card_w = (w + 2.0 * pad_x).max(min_w).ceil();
         let at = Vector2 {
             X: margin + (card_w - w) / 2.0,
             Y: margin + pad_y,
         };
         let bottom = margin + pad_y + h + pad_y;
-        let corner = theme::RADIUS_LG * s + TAIL_WIDTH_DIP * s / 2.0;
+        let corner = theme::RADIUS_LG * s + SPEECH_TAIL_WIDTH_DIP * s / 2.0;
         let tail_x = (margin + card_w * tail_frac).clamp(margin + corner, margin + card_w - corner);
+        let tail_h = SPEECH_TAIL_HEIGHT_DIP * s;
         self.layout = Some(Layout {
             width: (card_w + 2.0 * margin).ceil() as i32,
-            height: (bottom + TAIL_HEIGHT_DIP * s + margin).ceil() as i32,
+            height: (bottom + tail_h + margin).ceil() as i32,
             blocks: vec![Block {
                 zone: Zone::Front,
                 rect: D2D_RECT_F {
@@ -1114,6 +1129,8 @@ impl CardPainter {
             edges: Vec::new(),
             counts: Vec::new(),
             tail_x,
+            tail_h,
+            speech: true,
             card_w,
             buttons: Vec::new(),
         });
@@ -1121,11 +1138,11 @@ impl CardPainter {
     }
 
     /// 尾巴尖端在視窗裡的位置。
-    fn tail_tip(&self, s: f32) -> Vector2 {
+    fn tail_tip(&self) -> Vector2 {
         let l = self.layout.as_ref().expect("layout first");
         Vector2 {
             X: l.tail_x,
-            Y: l.last().rect.bottom + TAIL_HEIGHT_DIP * s,
+            Y: l.last().rect.bottom + l.tail_h,
         }
     }
 
@@ -1154,7 +1171,7 @@ impl CardPainter {
         appear: [f32; ZONES],
         progress: f32,
     ) -> Result<()> {
-        let tip = self.tail_tip(s);
+        let tip = self.tail_tip();
         let Self {
             canvas,
             gfx,
@@ -1230,11 +1247,35 @@ impl CardPainter {
                         (false, true) => palette.border_strong,
                         _ => palette.border,
                     });
-                brush.SetColor(&palette.surface_raised.d2d());
-                rt.FillRoundedRectangle(&card, &*brush);
-                brush.SetColor(&outline.d2d());
-                rt.DrawRoundedRectangle(&card, &*brush, s, None);
-                if bi == last {
+                if l.speech {
+                    // 本體連尾巴是同一個形狀，外框一筆畫完，接縫不用補。
+                    let shape = speech_path(
+                        gfx,
+                        block.rect,
+                        radius,
+                        l.tail_x,
+                        SPEECH_TAIL_WIDTH_DIP * s,
+                        l.tail_h,
+                    )?;
+                    brush.SetColor(&palette.surface_raised.d2d());
+                    rt.FillGeometry(&shape, &*brush, None);
+                    // 圓角接頭：尾巴尖端是銳角，預設的尖角接頭會在尖端多戳出一截。
+                    let round = gfx.d2d.CreateStrokeStyle(
+                        &D2D1_STROKE_STYLE_PROPERTIES {
+                            lineJoin: D2D1_LINE_JOIN_ROUND,
+                            ..Default::default()
+                        },
+                        None,
+                    )?;
+                    brush.SetColor(&palette.accent.d2d());
+                    rt.DrawGeometry(&shape, &*brush, SPEECH_OUTLINE_DIP * s, &round);
+                } else {
+                    brush.SetColor(&palette.surface_raised.d2d());
+                    rt.FillRoundedRectangle(&card, &*brush);
+                    brush.SetColor(&outline.d2d());
+                    rt.DrawRoundedRectangle(&card, &*brush, s, None);
+                }
+                if bi == last && !l.speech {
                     brush.SetColor(&palette.surface_raised.d2d());
                     rt.FillGeometry(&tail_path, &*brush, None);
                     brush.SetColor(&outline.d2d());
@@ -1571,6 +1612,66 @@ fn tail_path(gfx: &Gfx, l: &Layout, s: f32) -> Result<ID2D1PathGeometry> {
             Y: top,
         });
         sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.Close()?;
+        Ok(path)
+    }
+}
+
+/// 講話泡泡的外形：圓角矩形，底邊 `tail_x` 那裡長出一條往內彎的尾巴（兩側是凹的弧線，
+/// 收到尖端），順時針一圈。`tail_x` 要離左右兩端至少「圓角＋半個尾巴寬」（排版時夾好了）。
+fn speech_path(
+    gfx: &Gfx,
+    rect: D2D_RECT_F,
+    radius: f32,
+    tail_x: f32,
+    tail_w: f32,
+    tail_h: f32,
+) -> Result<ID2D1PathGeometry> {
+    let D2D_RECT_F {
+        left,
+        top,
+        right,
+        bottom,
+    } = rect;
+    let half = tail_w / 2.0;
+    let tip_y = bottom + tail_h;
+    let p = |x: f32, y: f32| Vector2 { X: x, Y: y };
+    let corner = |to: Vector2| D2D1_ARC_SEGMENT {
+        point: to,
+        size: D2D_SIZE_F {
+            width: radius,
+            height: radius,
+        },
+        rotationAngle: 0.0,
+        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+        arcSize: D2D1_ARC_SIZE_SMALL,
+    };
+    // 尾巴兩側的控制點：先貼著底邊往中間走，再往下收到尖端，弧線就是往內凹的。
+    let (along, inward, down) = (0.35, 0.15, 0.55);
+    unsafe {
+        let path = gfx.d2d.CreatePathGeometry()?;
+        let sink = path.Open()?;
+        sink.BeginFigure(p(left + radius, top), D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLine(p(right - radius, top));
+        sink.AddArc(&corner(p(right, top + radius)));
+        sink.AddLine(p(right, bottom - radius));
+        sink.AddArc(&corner(p(right - radius, bottom)));
+        sink.AddLine(p(tail_x + half, bottom));
+        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+            point1: p(tail_x + half * along, bottom),
+            point2: p(tail_x + half * inward, bottom + tail_h * down),
+            point3: p(tail_x, tip_y),
+        });
+        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+            point1: p(tail_x - half * inward, bottom + tail_h * down),
+            point2: p(tail_x - half * along, bottom),
+            point3: p(tail_x - half, bottom),
+        });
+        sink.AddLine(p(left + radius, bottom));
+        sink.AddArc(&corner(p(left, bottom - radius)));
+        sink.AddLine(p(left, top + radius));
+        sink.AddArc(&corner(p(left + radius, top)));
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
         sink.Close()?;
         Ok(path)
     }
