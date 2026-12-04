@@ -33,8 +33,9 @@ const BUTTON_EDGE_DIP: f32 = 1.5;
 const BUTTONS_PER_ROW: usize = 3;
 /// 「稍後」展開後回到「完成／稍後」的那個字。
 const SNOOZE_BACK: &str = "返回";
-const TAIL_WIDTH_DIP: f32 = 20.0;
-const TAIL_HEIGHT_DIP: f32 = 10.0;
+/// 尾巴（框和講話泡泡同一種）多寬、多長。
+const TAIL_WIDTH_DIP: f32 = 24.0;
+const TAIL_HEIGHT_DIP: f32 = 12.0;
 /// 尾巴尖端離桌寵頭頂的距離。
 const TAIL_GAP_DIP: f32 = 2.0;
 const TITLE_MAX_LINES: f32 = 2.0;
@@ -47,11 +48,9 @@ pub const LIST_MAX_ROWS: usize = 4;
 /// 講話泡泡：文字最寬多少、最多幾行（超過用刪節號）。
 const SPEECH_MAX_TEXT_DIP: f32 = 240.0;
 const SPEECH_MAX_LINES: f32 = 3.0;
-/// 講話泡泡的外框（桌寵的強調色）粗細，與彎彎的尾巴有多寬、多長。
-/// 比框的尾巴大一點：泡泡沒有圖示和按鈕，尾巴是它跟「系統跳出來的框」最不一樣的地方。
-const SPEECH_OUTLINE_DIP: f32 = 2.0;
-const SPEECH_TAIL_WIDTH_DIP: f32 = 24.0;
-const SPEECH_TAIL_HEIGHT_DIP: f32 = 12.0;
+/// 框與講話泡泡的外框（桌寵的強調色）粗細；點得下去的框滑過、按下時加粗。
+const OUTLINE_DIP: f32 = 2.0;
+const OUTLINE_HOVER_DIP: f32 = 3.0;
 /// 排平均時每次縮窄多少。
 const SPEECH_BALANCE_STEP_DIP: f32 = 6.0;
 const CARD_TIME_FORMAT: &str = "%H:%M";
@@ -392,10 +391,6 @@ struct Layout {
     /// 上面那區的「+N」：只給看，不是按鈕。
     counts: Vec<(D2D_RECT_F, String)>,
     tail_x: f32,
-    /// 尾巴多長（實體像素）：講話泡泡的比框的長。
-    tail_h: f32,
-    /// 講話泡泡：本體連尾巴畫成一個形狀，外框用強調色。
-    speech: bool,
     /// 卡片寬度（講話泡泡跟著字數變，其他固定）。
     card_w: f32,
     /// 找按鈕時從前面找起：小按鈕（✕、✓、+N）排在蓋住它的大區塊前面。
@@ -658,8 +653,6 @@ impl CardPainter {
             edges,
             counts,
             tail_x,
-            tail_h: TAIL_HEIGHT_DIP * s,
-            speech: false,
             card_w,
             buttons,
         });
@@ -1101,19 +1094,18 @@ impl CardPainter {
             }
         }
         // 太短的字（「嗯？」）也要寬到放得下兩個圓角和中間的尾巴。
-        let min_w = 2.0 * (theme::RADIUS_LG + SPEECH_TAIL_WIDTH_DIP) * s;
+        let min_w = 2.0 * (theme::RADIUS_LG + TAIL_WIDTH_DIP) * s;
         let card_w = (w + 2.0 * pad_x).max(min_w).ceil();
         let at = Vector2 {
             X: margin + (card_w - w) / 2.0,
             Y: margin + pad_y,
         };
         let bottom = margin + pad_y + h + pad_y;
-        let corner = theme::RADIUS_LG * s + SPEECH_TAIL_WIDTH_DIP * s / 2.0;
+        let corner = theme::RADIUS_LG * s + TAIL_WIDTH_DIP * s / 2.0;
         let tail_x = (margin + card_w * tail_frac).clamp(margin + corner, margin + card_w - corner);
-        let tail_h = SPEECH_TAIL_HEIGHT_DIP * s;
         self.layout = Some(Layout {
             width: (card_w + 2.0 * margin).ceil() as i32,
-            height: (bottom + tail_h + margin).ceil() as i32,
+            height: (bottom + TAIL_HEIGHT_DIP * s + margin).ceil() as i32,
             blocks: vec![Block {
                 zone: Zone::Front,
                 rect: D2D_RECT_F {
@@ -1129,8 +1121,6 @@ impl CardPainter {
             edges: Vec::new(),
             counts: Vec::new(),
             tail_x,
-            tail_h,
-            speech: true,
             card_w,
             buttons: Vec::new(),
         });
@@ -1138,11 +1128,11 @@ impl CardPainter {
     }
 
     /// 尾巴尖端在視窗裡的位置。
-    fn tail_tip(&self) -> Vector2 {
+    fn tail_tip(&self, s: f32) -> Vector2 {
         let l = self.layout.as_ref().expect("layout first");
         Vector2 {
             X: l.tail_x,
-            Y: l.last().rect.bottom + l.tail_h,
+            Y: l.last().rect.bottom + TAIL_HEIGHT_DIP * s,
         }
     }
 
@@ -1171,7 +1161,7 @@ impl CardPainter {
         appear: [f32; ZONES],
         progress: f32,
     ) -> Result<()> {
-        let tip = self.tail_tip();
+        let tip = self.tail_tip(s);
         let Self {
             canvas,
             gfx,
@@ -1187,7 +1177,17 @@ impl CardPainter {
         canvas.ensure_size(l.width, l.height)?;
         let rt = &canvas.rt;
         let radius = theme::RADIUS_LG * s;
-        let tail_path = tail_path(gfx, l, s)?;
+        let (outline_w, outline_hover_w) = (OUTLINE_DIP * s, OUTLINE_HOVER_DIP * s);
+        // 圓角接頭：尾巴尖端是銳角，預設的尖角接頭會在尖端多戳出一截。
+        let round = unsafe {
+            gfx.d2d.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    ..Default::default()
+                },
+                None,
+            )?
+        };
         let last = l.blocks.len() - 1;
         // 每一塊從自己的底邊中間彈出來；帶尾巴的那塊從尾巴尖端。
         let anchor = |b: &Block, i: usize| {
@@ -1227,71 +1227,44 @@ impl CardPainter {
                         };
                         brush.SetColor(&palette.surface_raised.d2d());
                         rt.FillRoundedRectangle(&r, &*brush);
-                        brush.SetColor(&palette.border.d2d());
-                        rt.DrawRoundedRectangle(&r, &*brush, s, None);
+                        brush.SetColor(&palette.accent.d2d());
+                        rt.DrawRoundedRectangle(&r, &*brush, outline_w, None);
                     }
                 }
                 popup_shadow(rt, brush, block.rect, radius, s, palette);
-                let card = D2D1_ROUNDED_RECT {
-                    rect: block.rect,
-                    radiusX: radius,
-                    radiusY: radius,
-                };
-                // 點得下去的框：滑過時外框變深，按下時變主題色。
-                let outline = l
+                // 點得下去的框：滑過時外框加粗，按下時再換深一階的顏色（外框本來就是主題色，只換深淺看不出來）。
+                let (outline, outline_w) = l
                     .buttons
                     .iter()
                     .position(|b| b.look == Look::Card && b.press.zone() == block.zone)
-                    .map_or(palette.border, |i| match state(i) {
-                        (true, _) => palette.accent,
-                        (false, true) => palette.border_strong,
-                        _ => palette.border,
+                    .map_or((palette.accent, outline_w), |i| match state(i) {
+                        (true, _) => (palette.accent_pressed, outline_hover_w),
+                        (false, true) => (palette.accent_hover, outline_hover_w),
+                        _ => (palette.accent, outline_w),
                     });
-                if l.speech {
+                brush.SetColor(&palette.surface_raised.d2d());
+                if bi == last {
                     // 本體連尾巴是同一個形狀，外框一筆畫完，接縫不用補。
-                    let shape = speech_path(
+                    let shape = bubble_path(
                         gfx,
                         block.rect,
                         radius,
                         l.tail_x,
-                        SPEECH_TAIL_WIDTH_DIP * s,
-                        l.tail_h,
+                        TAIL_WIDTH_DIP * s,
+                        TAIL_HEIGHT_DIP * s,
                     )?;
-                    brush.SetColor(&palette.surface_raised.d2d());
                     rt.FillGeometry(&shape, &*brush, None);
-                    // 圓角接頭：尾巴尖端是銳角，預設的尖角接頭會在尖端多戳出一截。
-                    let round = gfx.d2d.CreateStrokeStyle(
-                        &D2D1_STROKE_STYLE_PROPERTIES {
-                            lineJoin: D2D1_LINE_JOIN_ROUND,
-                            ..Default::default()
-                        },
-                        None,
-                    )?;
-                    brush.SetColor(&palette.accent.d2d());
-                    rt.DrawGeometry(&shape, &*brush, SPEECH_OUTLINE_DIP * s, &round);
+                    brush.SetColor(&outline.d2d());
+                    rt.DrawGeometry(&shape, &*brush, outline_w, &round);
                 } else {
-                    brush.SetColor(&palette.surface_raised.d2d());
+                    let card = D2D1_ROUNDED_RECT {
+                        rect: block.rect,
+                        radiusX: radius,
+                        radiusY: radius,
+                    };
                     rt.FillRoundedRectangle(&card, &*brush);
                     brush.SetColor(&outline.d2d());
-                    rt.DrawRoundedRectangle(&card, &*brush, s, None);
-                }
-                if bi == last && !l.speech {
-                    brush.SetColor(&palette.surface_raised.d2d());
-                    rt.FillGeometry(&tail_path, &*brush, None);
-                    brush.SetColor(&outline.d2d());
-                    rt.DrawGeometry(&tail_path, &*brush, s, None);
-                    // 蓋掉尾巴與卡片接縫處的那段邊框。
-                    brush.SetColor(&palette.surface_raised.d2d());
-                    let tw = TAIL_WIDTH_DIP * s / 2.0 - s;
-                    rt.FillRectangle(
-                        &D2D_RECT_F {
-                            left: l.tail_x - tw,
-                            top: block.rect.bottom - s * 1.5,
-                            right: l.tail_x + tw,
-                            bottom: block.rect.bottom + s * 0.5,
-                        },
-                        &*brush,
-                    );
+                    rt.DrawRoundedRectangle(&card, &*brush, outline_w, None);
                 }
                 // 清單列滑過的底色在字的下面。
                 for (i, b) in l.buttons.iter().enumerate() {
@@ -1589,37 +1562,9 @@ fn row_parts(card: &Card) -> (Icon, String, String, bool) {
     }
 }
 
-fn tail_path(gfx: &Gfx, l: &Layout, s: f32) -> Result<ID2D1PathGeometry> {
-    let half = TAIL_WIDTH_DIP * s / 2.0;
-    let bottom = l.last().rect.bottom;
-    let top = bottom - s * 0.5;
-    unsafe {
-        let path = gfx.d2d.CreatePathGeometry()?;
-        let sink = path.Open()?;
-        sink.BeginFigure(
-            Vector2 {
-                X: l.tail_x - half,
-                Y: top,
-            },
-            D2D1_FIGURE_BEGIN_FILLED,
-        );
-        sink.AddLine(Vector2 {
-            X: l.tail_x,
-            Y: bottom + TAIL_HEIGHT_DIP * s,
-        });
-        sink.AddLine(Vector2 {
-            X: l.tail_x + half,
-            Y: top,
-        });
-        sink.EndFigure(D2D1_FIGURE_END_OPEN);
-        sink.Close()?;
-        Ok(path)
-    }
-}
-
-/// 講話泡泡的外形：圓角矩形，底邊 `tail_x` 那裡長出一條往內彎的尾巴（兩側是凹的弧線，
+/// 框與講話泡泡的外形：圓角矩形，底邊 `tail_x` 那裡長出一條往內彎的尾巴（兩側是凹的弧線，
 /// 收到尖端），順時針一圈。`tail_x` 要離左右兩端至少「圓角＋半個尾巴寬」（排版時夾好了）。
-fn speech_path(
+fn bubble_path(
     gfx: &Gfx,
     rect: D2D_RECT_F,
     radius: f32,
