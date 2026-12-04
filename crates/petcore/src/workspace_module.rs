@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime};
 use petkit::config::write_atomic;
 use petkit::ipc::{CMD_CAPTURE_WINDOWS, CMD_OPEN_WORKSPACE};
 use petkit::workspace::{
-    self, Binding, Capture, ClaudeRun, Item, ItemKind, Launch, OpenWindow, Resume, RunningClaude,
-    RunningShell, ShellProcess, State, Tab, Workspace, Workspaces,
+    self, Binding, Capture, ClaudeRun, Item, ItemKind, Launch, OpenWindow, Process, Resume,
+    RunningClaude, RunningShell, State, Tab, Workspace, Workspaces,
 };
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
 use windows::Win32::Foundation::{
@@ -169,10 +169,13 @@ impl WorkspaceModule {
     /// 掃目前畫面上的視窗，寫給設定程式讓使用者勾。
     /// 終端機視窗（含舊式的命令提示字元視窗）拆成每個分頁一項：跑 Claude 的、沒跑的命令列，照開的先後排。
     fn capture(&mut self) {
+        // 先認領一次：工作區裡的每一項綁著哪個 Claude、哪個命令列要是現在的，才認得出掃到的哪些已經在裡面。
+        self.track();
         let scan = Scan::now();
         let windows = window_restore::list_windows(false);
         let folders = explorer_folders();
         let mut items = Vec::new();
+        let mut same = HashMap::new();
         self.captured.clear();
         for (hwnd, e) in &windows {
             let maximized = unsafe { IsZoomed(HWND(*hwnd as _)) }.as_bool();
@@ -198,6 +201,7 @@ impl WorkspaceModule {
                     Binding {
                         window: Some(*hwnd),
                         session: Some(r.session.clone()),
+                        claude: Some(r.process()),
                         ..Binding::default()
                     },
                 ));
@@ -213,7 +217,7 @@ impl WorkspaceModule {
                     },
                     Binding {
                         window: Some(*hwnd),
-                        shell: Some(ShellProcess {
+                        shell: Some(Process {
                             pid: s.pid,
                             started: s.started,
                         }),
@@ -232,6 +236,12 @@ impl WorkspaceModule {
                         &mut kind
                     {
                         *tab_of = (i > 0).then(|| owner.clone());
+                    }
+                    if let Some(p) = binding.claude.or(binding.shell) {
+                        let ids = Capture::bound_to(&self.state, p);
+                        if !ids.is_empty() {
+                            same.insert(id.clone(), ids);
+                        }
                     }
                     self.captured.insert(id.clone(), binding);
                     items.push(item_at(id, title, kind, e, maximized));
@@ -260,7 +270,8 @@ impl WorkspaceModule {
                 maximized,
             ));
         }
-        let bytes = serde_json::to_vec_pretty(&Capture { items }).expect("capture serializes");
+        let bytes =
+            serde_json::to_vec_pretty(&Capture { items, same }).expect("capture serializes");
         if let Err(e) = write_atomic(&self.paths.capture, &bytes) {
             log!("save window capture failed: {e}");
         }

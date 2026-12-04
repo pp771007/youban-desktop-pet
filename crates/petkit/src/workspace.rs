@@ -249,18 +249,20 @@ pub struct Binding {
     /// 這一項的 Claude 或命令列所在的終端機視窗（視窗代碼，關掉前都不會變）。
     pub window: Option<i64>,
     pub session: Option<String>,
+    /// 這一項認領到、正在跑的 Claude（沒在跑是 `None`）。「加入目前的視窗」靠它認出已經在工作區裡的。
+    pub claude: Option<Process>,
     /// 命令列綁著的那個行程。
-    pub shell: Option<ShellProcess>,
+    pub shell: Option<Process>,
     /// 命令列最後在哪個資料夾（cmd 用 `cd` 換過就跟著換）。
     pub folder: Option<String>,
     /// 記 `folder` 時這一項設定的資料夾：使用者在設定裡改了資料夾，追蹤到的就不算數。
     pub folder_from: Option<String>,
 }
 
-/// pid 會被重複使用：連建立時間一起比才確定是同一個行程。
+/// 一個行程。pid 會被重複使用：連建立時間一起比才確定是同一個。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ShellProcess {
+pub struct Process {
     pub pid: u32,
     pub started: i64,
 }
@@ -270,6 +272,23 @@ pub struct ShellProcess {
 #[serde(default, rename_all = "camelCase")]
 pub struct Capture {
     pub items: Vec<Item>,
+    /// 掃到的一項 → 工作區裡就是它的那幾項（同一個 Claude 或命令列行程，`Binding` 認領的）。
+    /// 「加入目前的視窗」不讓重複加，新分頁也靠它找到要加進哪個視窗。
+    pub same: HashMap<String, Vec<String>>,
+}
+
+impl Capture {
+    /// 工作區裡綁著這個行程的項目。
+    pub fn bound_to(state: &State, process: Process) -> Vec<String> {
+        let mut ids: Vec<String> = state
+            .items
+            .iter()
+            .filter(|(_, b)| b.claude == Some(process) || b.shell == Some(process))
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
 }
 
 /// 這一項開回來時要接哪一場（`None` = 開新的）。
@@ -677,6 +696,15 @@ pub struct RunningClaude {
     pub window: Option<i64>,
 }
 
+impl RunningClaude {
+    pub fn process(&self) -> Process {
+        Process {
+            pid: self.pid,
+            started: self.started,
+        }
+    }
+}
+
 /// 一個沒在跑 Claude 的命令列：終端機分頁（或舊式主控台視窗）裡的第一支程式。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunningShell {
@@ -727,6 +755,7 @@ pub fn track(
         for c in &claudes {
             let (item, folder, resume, saved) = *c;
             let binding = state.items.entry(item.id.clone()).or_default();
+            binding.claude = None;
             // 還沒追蹤到的「最後那場」先用存工作區時的那場：同資料夾兩個 Claude 才不會一開始就對調。
             let sticky: Option<String> = match resume {
                 Resume::Pinned => saved.map(Into::into),
@@ -742,6 +771,7 @@ pub fn track(
                 Some(r) => {
                     claimed.insert(r.pid);
                     binding.window = r.window;
+                    binding.claude = Some(r.process());
                     if resume != Resume::Pinned && r.saved {
                         binding.session = Some(r.session.clone());
                     }
@@ -772,6 +802,7 @@ pub fn track(
             match newest(&claimed, folder, Some(w)) {
                 Some(r) => {
                     claimed.insert(r.pid);
+                    binding.claude = Some(r.process());
                     if r.saved {
                         binding.session = Some(r.session);
                     }
@@ -784,6 +815,7 @@ pub fn track(
                 claimed.insert(r.pid);
                 let binding = state.items.entry(item.id.clone()).or_default();
                 binding.window = r.window;
+                binding.claude = Some(r.process());
                 if r.saved {
                     binding.session = Some(r.session);
                 }
@@ -853,7 +885,7 @@ fn bind_shell(state: &mut State, item: &Item, r: &RunningShell) {
         return;
     };
     let b = state.items.entry(item.id.clone()).or_default();
-    b.shell = Some(ShellProcess {
+    b.shell = Some(Process {
         pid: r.pid,
         started: r.started,
     });
@@ -1451,10 +1483,7 @@ mod tests {
                 open_shell(3, "cmd.exe", "D:\\a", 5, 200),
             ],
         );
-        assert_eq!(
-            state.items["s"].shell,
-            Some(ShellProcess { pid: 3, started: 5 })
-        );
+        assert_eq!(state.items["s"].shell, Some(Process { pid: 3, started: 5 }));
         assert_eq!(state.items["s"].window, Some(200));
     }
 
@@ -1499,6 +1528,25 @@ mod tests {
             "a tracked conversation without a transcript falls back to the saved one"
         );
         assert_eq!(resume_target(&item, &state, |_, _| false), None);
+    }
+
+    #[test]
+    fn a_running_claude_of_the_workspace_is_known_when_capturing() {
+        let list = one(vec![claude("c", "D:\\a", Resume::Latest, Some("s"))]);
+        let mut state = State::default();
+        let r = running(7, "s", "D:\\a", 3, 100);
+        let other = running(8, "t", "D:\\a", 4, 100);
+        track(&list, &mut state, &[r.clone(), other.clone()], &[]);
+        assert_eq!(Capture::bound_to(&state, r.process()), ["c"]);
+        assert!(
+            Capture::bound_to(&state, other.process()).is_empty(),
+            "another Claude in the same folder and window is not in the workspace"
+        );
+        track(&list, &mut state, &[], &[]);
+        assert!(
+            Capture::bound_to(&state, r.process()).is_empty(),
+            "a Claude that was closed is not in the workspace any more"
+        );
     }
 
     #[test]

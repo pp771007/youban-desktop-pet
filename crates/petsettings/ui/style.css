@@ -849,6 +849,15 @@ button, input, select { font: inherit; color: inherit; }
 
 /* 工作區：分頁縮排在它的視窗底下；最後一列是新增的幾顆按鈕；說明那行太長就截斷。 */
 .list-row.ws-tab { padding-left: calc(var(--space-5) * 1px + 28px); }
+/* 勾選清單最上面的「全選」那一列：比一般列矮、字淡；勾了之後右邊才出現的按鈕放得下，出現時這一列不會跳。 */
+.list-row.list-head {
+  min-height: calc(34px + var(--space-2) * 2px);
+  padding-top: calc(var(--space-2) * 1px);
+  padding-bottom: calc(var(--space-2) * 1px);
+  color: var(--color-text-muted);
+  font-weight: 700;
+}
+.list-head .spacer { flex: 1; }
 .list-row.ws-add { gap: calc(var(--space-2) * 1px); padding-top: calc(var(--space-3) * 1px); padding-bottom: calc(var(--space-3) * 1px); }
 .ws-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .input-row { display: flex; gap: calc(var(--space-2) * 1px); }

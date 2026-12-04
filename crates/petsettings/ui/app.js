@@ -1382,6 +1382,8 @@ const SHELL_CHOICES = [['powershell.exe', 'PowerShell'], ['pwsh.exe', 'PowerShel
 const KIND_ICON = { app: 'app-window', claude: 'message-dots', shell: 'terminal' };
 /** 對話清單上的編號只顯示前幾碼（沒有標題的對話用它認）。 */
 const SESSION_ID_SHOWN = 8;
+/** 一次刪好幾項時，確認框列出前幾項的名字。 */
+const CONFIRM_NAMES_SHOWN = 3;
 
 const newId = () => (crypto.randomUUID && crypto.randomUUID()) || `${Date.now()}${Math.random()}`;
 const baseName = (p) => (p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
@@ -1450,6 +1452,33 @@ function renderWorkspaces(page) {
   for (const ws of state.workspaces.list) page.append(workspaceSection(ws));
 }
 
+/** 勾選清單最上面那一列的「全選」：全勾、全不勾、勾了一部分（顯示成一條橫線）；點下去全勾，全勾時點下去全取消。 */
+function selectAll(ids, picked, onChange) {
+  const n = ids.filter((id) => picked.has(id)).length;
+  const input = h('input', { type: 'checkbox', checked: n > 0 && n === ids.length, disabled: !ids.length, onchange: (e) => {
+    for (const id of ids) {
+      if (e.target.checked) picked.add(id);
+      else picked.delete(id);
+    }
+    onChange();
+  } });
+  input.indeterminate = n > 0 && n < ids.length;
+  return h('label', { class: 'check' }, input, '全選');
+}
+
+/** 這一套勾的那幾項：從這套拿掉（程式本身不動），它們的分頁變成自己一個視窗。 */
+async function removeChecked(ws, checked) {
+  const names = ws.items.filter((i) => checked.has(i.id)).map((i) => i.title);
+  const shown = names.slice(0, CONFIRM_NAMES_SHOWN).join('、') + (names.length > CONFIRM_NAMES_SHOWN ? '…' : '');
+  if (!await confirmDialog({ title: `刪除 ${names.length} 項？`, detail: shown, confirm: '刪除' })) return;
+  ws.items = ws.items.filter((i) => !checked.has(i.id));
+  for (const i of ws.items) if (checked.has(i.tabOf)) i.tabOf = null;
+  checked.clear();
+  await saveWorkspaces();
+  render();
+  toast(`已刪除 ${names.length} 項`);
+}
+
 function workspaceSection(ws) {
   state.workspaceChecked[ws.id] ??= new Set();
   const checked = state.workspaceChecked[ws.id];
@@ -1468,6 +1497,10 @@ function workspaceSection(ws) {
         h('button', { class: 'btn btn-ghost btn-small', onclick: () => openWorkspaceEdit(ws) }, icon('settings'), '編輯'),
         h('button', { class: 'btn btn-primary btn-small', disabled: !state.coreRunning || !ws.items.length, onclick: open }, icon('play'), some ? `開啟 ${checked.size} 項` : '全部開啟'))),
     h('div', { class: 'card list' },
+      ws.items.length ? h('div', { class: 'list-row list-head' },
+        selectAll(ws.items.map((i) => i.id), checked, render),
+        h('span', { class: 'spacer' }),
+        checked.size ? h('button', { class: 'btn btn-danger btn-small', onclick: () => removeChecked(ws, checked) }, icon('trash-2'), `刪除 ${checked.size} 項`) : null) : null,
       displayOrder(ws).map((item) => workspaceRow(ws, item, checked)),
       h('div', { class: 'list-row ws-add' },
         h('button', { class: 'btn btn-ghost btn-small', disabled: !state.coreRunning, onclick: () => openCapture(ws) }, icon('app-window'), '加入目前的視窗'),
@@ -1495,53 +1528,103 @@ function newWorkspaceItem(kind) {
   return { ...base, kind, folder: '', resume: 'latest', session: null, args: '', shell: DEFAULT_SHELL, tabOf: null };
 }
 
-/** 掃到的視窗是不是這套裡已經有的（「加入目前的視窗」預設不勾這些）。 */
-const alreadyIn = (ws, c) => ws.items.some((i) => i.kind === c.kind && (isTerminal(c)
-  ? sameFolder(i.folder, c.folder)
-  : baseName(i.exe).toLowerCase() === baseName(c.exe).toLowerCase() && i.args === c.args));
+/** 掃到的視窗是不是這套裡已經有的（「加入目前的視窗」不能再勾）。Claude、命令列看核心認出的同一個行程（`same`），
+ * 同資料夾的另一個 Claude 不算；一般程式看同一支程式、同樣的參數。 */
+const alreadyIn = (ws, c, same) => (isTerminal(c)
+  ? (same[c.id] ?? []).some((id) => ws.items.some((i) => i.id === id))
+  : ws.items.some((i) => i.kind === c.kind && baseName(i.exe).toLowerCase() === baseName(c.exe).toLowerCase() && i.args === c.args));
+
+/** 掃到的分頁跟著它的視窗：那個視窗已經在這套裡 → 加進它；不然選到的第一項當視窗，其他當它的分頁。
+ * 掃到的分頁 `tabOf` 指到的是同一次掃到的第一個分頁（不一定有選，也可能本來就在這套裡），所以要換成這套裡的項目。 */
+function placeTabs(ws, chosen, found, same) {
+  const windowOf = (c) => c.tabOf ?? c.id;
+  const windowInWs = (key) => {
+    for (const c of found.filter((x) => isTerminal(x) && windowOf(x) === key)) {
+      const item = ws?.items.find((i) => (same[c.id] ?? []).includes(i.id));
+      if (item) return isTab(ws, item) ? item.tabOf : item.id;
+    }
+    return null;
+  };
+  const owner = new Map();
+  return chosen.map((c) => {
+    if (!isTerminal(c)) return c;
+    const key = windowOf(c);
+    if (!owner.has(key)) owner.set(key, windowInWs(key));
+    if (!owner.get(key)) {
+      owner.set(key, c.id);
+      return { ...c, tabOf: null };
+    }
+    return { ...c, tabOf: owner.get(key) };
+  });
+}
 
 /** 存下目前的視窗（`ws` 是 null）或加進某一套：叫核心掃一次，勾要的。 */
 async function openCapture(ws) {
-  let found;
+  let capture;
   try {
-    found = await invoke('capture_windows');
+    capture = await invoke('capture_windows');
   } catch (e) {
     toast(String(e));
     return;
   }
+  const { items: found, same } = capture;
   Object.assign(state.workspaceIcons, await invoke('workspace_icons', { items: found }));
-  const picked = new Set(found.filter((c) => !ws || !alreadyIn(ws, c)).map((c) => c.id));
+  const taken = new Set(ws ? found.filter((c) => alreadyIn(ws, c, same)).map((c) => c.id) : []);
+  const free = found.filter((c) => !taken.has(c.id)).map((c) => c.id);
+  const picked = new Set(free);
   let name = '';
   openDrawer((drawer) => {
     const valid = () => picked.size > 0 && (ws || name.trim());
-    const refresh = () => { drawer.querySelector('#capture-save').disabled = !valid(); };
     const save = async () => {
-      const chosen = found.filter((c) => picked.has(c.id));
+      const chosen = placeTabs(ws, found.filter((c) => picked.has(c.id)), found, same);
       if (ws) ws.items.push(...chosen);
       else state.workspaces.list.push({ id: newId(), name: name.trim(), items: chosen });
       await saveWorkspaces();
       closeEditor();
       render();
-      toast(ws ? '已加入' : '已存下');
+      toast(ws ? `已加入 ${chosen.length} 項` : '已存下');
     };
-    drawer.replaceChildren(
-      h('div', { class: 'drawer-head' },
-        h('h2', {}, ws ? `加入「${ws.name}」` : '存下目前的視窗'),
-        h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '關閉', onclick: closeEditor }, icon('x'))),
-      h('div', { class: 'drawer-body' },
-        ws ? null : field('名稱', h('input', { id: 'ws-name', class: 'input', maxlength: NAME_MAX, placeholder: '上班', oninput: (e) => { name = e.target.value; refresh(); } }), 'ws-name'),
-        found.length
-          ? h('div', { class: 'card list' }, found.map((c) => h('label', { class: 'list-row clickable' },
-            h('span', { class: 'check' }, h('input', { type: 'checkbox', checked: picked.has(c.id), onchange: (e) => { if (e.target.checked) picked.add(c.id); else picked.delete(c.id); refresh(); } })),
-            itemIcon(c),
-            h('div', { class: 'row-main' },
-              h('div', { class: 'row-title' }, c.title),
-              h('div', { class: 'row-meta' }, h('span', { class: 'ws-meta' }, isTerminal(c) ? c.folder : baseName(c.exe)))))))
-          : h('div', { class: 'card empty' }, h('div', { class: 'empty-title' }, '現在沒有開著的視窗'))),
-      h('div', { class: 'drawer-foot' },
-        h('span', { class: 'spacer' }),
-        h('button', { class: 'btn btn-ghost', onclick: closeEditor }, '取消'),
-        h('button', { id: 'capture-save', class: 'btn btn-primary', disabled: !valid(), onclick: save }, icon('save'), ws ? '加入' : '存下')));
+    const saveLabel = () => (picked.size ? `${ws ? '加入' : '存下'} ${picked.size} 項` : ws ? '加入' : '存下');
+    const toggle = (id, on) => {
+      if (on) picked.add(id);
+      else picked.delete(id);
+      draw();
+    };
+    // 分頁縮排在同一次掃到的視窗底下（那個視窗本來就在這套裡也一樣，看得出新分頁會加進去）。
+    const row = (c) => {
+      const off = taken.has(c.id);
+      const tab = isTerminal(c) && c.tabOf && found.some((o) => o.id === c.tabOf);
+      return h(off ? 'div' : 'label', { class: `list-row${off ? ' off' : ' clickable'}${tab ? ' ws-tab' : ''}` },
+        h('span', { class: 'check' }, h('input', { type: 'checkbox', checked: picked.has(c.id), disabled: off, 'aria-label': `選 ${c.title}`, onchange: (e) => toggle(c.id, e.target.checked) })),
+        itemIcon(c),
+        h('div', { class: 'row-main' },
+          h('div', { class: 'row-title' }, c.title),
+          h('div', { class: 'row-meta' }, h('span', { class: 'ws-meta' }, isTerminal(c) ? c.folder : baseName(c.exe)))),
+        off ? h('span', { class: 'tag' }, '已加入') : tab ? h('span', { class: 'tag' }, '分頁') : null);
+    };
+    const draw = () => keepFocus(drawer, () => {
+      const scroll = drawer.querySelector('.drawer-body')?.scrollTop ?? 0;
+      drawer.replaceChildren(
+        h('div', { class: 'drawer-head' },
+          h('h2', {}, ws ? `加入「${ws.name}」` : '存下目前的視窗'),
+          h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '關閉', onclick: closeEditor }, icon('x'))),
+        h('div', { class: 'drawer-body' },
+          ws ? null : field('名稱', h('input', { id: 'ws-name', class: 'input', maxlength: NAME_MAX, placeholder: '上班', value: name, oninput: (e) => {
+            name = e.target.value;
+            drawer.querySelector('#capture-save').disabled = !valid();
+          } }), 'ws-name'),
+          found.length
+            ? h('div', { class: 'card list' },
+              h('div', { class: 'list-row list-head' }, selectAll(free, picked, draw)),
+              found.map(row))
+            : h('div', { class: 'card empty' }, h('div', { class: 'empty-title' }, '現在沒有開著的視窗'))),
+        h('div', { class: 'drawer-foot' },
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn btn-ghost', onclick: closeEditor }, '取消'),
+          h('button', { id: 'capture-save', class: 'btn btn-primary', disabled: !valid(), onclick: save }, icon('save'), saveLabel())));
+      drawer.querySelector('.drawer-body').scrollTop = scroll;
+    });
+    draw();
     setTimeout(() => drawer.querySelector('#ws-name')?.focus(), 50);
   });
 }
@@ -1614,7 +1697,7 @@ async function openItemEdit(ws, original, isNew) {
     const grab = async () => {
       let found;
       try {
-        found = await invoke('capture_windows');
+        found = (await invoke('capture_windows')).items;
       } catch (e) {
         toast(String(e));
         return;
@@ -2071,6 +2154,20 @@ const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWin
 /** 不在側欄上的頁面算在哪一個分類底下。 */
 const NAV_PARENT = { 'pet-edit': 'pets' };
 
+/** 控制項的名字：id，沒有就 aria-label，再沒有就它（或包著它的 label）上面的字。 */
+const focusKey = (el) => el.id || el.getAttribute('aria-label') || (el.closest('label') ?? el).textContent.trim();
+
+/** 重畫一塊畫面，鍵盤焦點留在同一個控制項上：用空白鍵勾一下、切一下之後，焦點不會掉到頁面最上面。
+ * 同名的照順序對（兩套工作區裡都有「選 my-app」）。 */
+function keepFocus(container, redraw) {
+  const el = document.activeElement;
+  const key = el && container.contains(el) ? focusKey(el) : '';
+  const same = () => [...container.querySelectorAll(el.tagName)].filter((x) => focusKey(x) === key);
+  const nth = key ? same().indexOf(el) : -1;
+  redraw();
+  if (key) same()[nth]?.focus({ preventScroll: true });
+}
+
 function render() {
   document.documentElement.dataset.theme = state.config.colorScheme;
   const nav = NAV_PARENT[state.page] || state.page;
@@ -2081,8 +2178,10 @@ function render() {
     document.querySelector(`.nav-item[data-page="${pageId}"]`).classList.toggle('off', !state.config.features[key]);
   }
   const page = document.getElementById('page');
-  page.replaceChildren();
-  PAGES[state.page](page);
+  keepFocus(page, () => {
+    page.replaceChildren();
+    PAGES[state.page](page);
+  });
 }
 
 const isNavPage = (name) => Boolean(PAGES[name]) && !NAV_PARENT[name];

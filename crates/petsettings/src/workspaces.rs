@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use petkit::config::load_json;
 use petkit::ipc;
 use petkit::paths;
-use petkit::workspace::{self, Capture, Item, ItemKind, SessionInfo, State, Workspaces};
+use petkit::workspace::{self, Capture, ItemKind, SessionInfo, State, Workspaces};
 use serde::Serialize;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{
@@ -78,13 +78,11 @@ pub fn workspace_hints() -> Hints {
 
 /// 叫核心掃目前畫面上的視窗（`ipc::send` 等核心做完才回來），再讀它寫的結果。
 #[tauri::command]
-pub async fn capture_windows() -> CmdResult<Vec<Item>> {
+pub async fn capture_windows() -> CmdResult<Capture> {
     tauri::async_runtime::spawn_blocking(|| {
         let command = serde_json::json!({ "cmd": ipc::CMD_CAPTURE_WINDOWS }).to_string();
         ipc::send(&command).map_err(|_| "柚伴沒有在執行".to_string())?;
-        let capture: Capture =
-            load_json(&paths::workspace_capture_file()).map_err(|e| e.to_string())?;
-        Ok(capture.items)
+        load_json(&paths::workspace_capture_file()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

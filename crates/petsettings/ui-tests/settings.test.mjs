@@ -51,11 +51,17 @@ function mockBackend(tokens) {
     },
     // 核心追到的：Claude 最後那場、命令列最後的資料夾（petsettings::workspaces::Hints）。
     workspaceHints: { sessions: { cl: { id: 's-new', title: '修登入' } }, folders: { sh: 'D:\\Repos\\my-app\\src' } },
-    // 「存下目前的視窗」掃到的：記事本這套已經有了，小算盤沒有。
-    captured: [
-      { id: 'c-np', kind: 'app', title: '記事本', exe: 'C:\\Windows\\notepad.exe', args: '', cwd: '', left: 10, top: 20, width: 700, height: 500, maximized: false },
-      { id: 'c-calc', kind: 'app', title: '小算盤', exe: 'C:\\Windows\\calc.exe', args: '', cwd: '', left: 50, top: 60, width: 320, height: 500, maximized: false },
-    ],
+    // 「存下目前的視窗」掃到的（petkit::workspace::Capture）：記事本這套已經有了，小算盤沒有；
+    // 上班那套的 Claude 還開著（核心認出它就是 cl），同一個終端機視窗裡又開了一個 Claude 分頁 undead。
+    captured: {
+      items: [
+        { id: 'c-np', kind: 'app', title: '記事本', exe: 'C:\\Windows\\notepad.exe', args: '', cwd: '', left: 10, top: 20, width: 700, height: 500, maximized: false },
+        { id: 'c-calc', kind: 'app', title: '小算盤', exe: 'C:\\Windows\\calc.exe', args: '', cwd: '', left: 50, top: 60, width: 320, height: 500, maximized: false },
+        { id: 'c-cl', kind: 'claude', title: 'my-app', folder: 'D:\\Repos\\my-app', resume: 'latest', session: 's-new', args: '', shell: 'powershell.exe', tabOf: null, left: 800, top: 0, width: 1100, height: 1000, maximized: true },
+        { id: 'c-undead', kind: 'claude', title: 'undead', folder: 'D:\\Repos\\undead', resume: 'latest', session: 's-undead', args: '', shell: 'powershell.exe', tabOf: 'c-cl', left: 800, top: 0, width: 1100, height: 1000, maximized: true },
+      ],
+      same: { 'c-cl': ['cl'] },
+    },
     file: {
       reminders: [
         { id: 'a', title: '喝水', enabled: true, time: '14:00', repeat: { kind: 'daily' }, holiday: 'normal', startDate: '2026-01-01' },
@@ -672,23 +678,34 @@ for (const scheme of ['light', 'dark']) {
     await page.getByRole('checkbox', { name: '選 記事本' }).check();
     await work.getByRole('button', { name: '開啟 1 項' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'openWorkspace' && c.items?.join() === 'np')), 'opening checked items sends only those');
-    // 存下目前的視窗：要有名字才能存，掃到的全部先勾好
+    // 存下目前的視窗：要有名字才能存；掃到的全部先勾好，分頁跟著它的視窗
     await page.getByRole('button', { name: '存下目前的視窗' }).click();
     await page.waitForSelector('.drawer.open');
     check(await page.locator('#capture-save').isDisabled(), 'a new workspace needs a name');
     await page.locator('#ws-name').fill('下班');
+    check((await page.locator('#capture-save').innerText()).trim() === '存下 4 項', 'the save button says how many will be saved');
     await page.locator('#capture-save').click();
     await drawerGone();
-    const home = await page.evaluate(() => window.__mock.workspaces.list.find((w) => w.name === '下班'));
-    check(home?.items.map((i) => i.title).join() === '記事本,小算盤', 'saving current windows makes a workspace of the picked ones');
-    // 加入目前的視窗：這套已經有的預設不勾
+    const home = await page.evaluate(() => window.__mock.workspaces.list.find((w) => w.name === '下班')?.items.map((i) => `${i.title}:${i.tabOf ?? ''}`).join());
+    check(home === '記事本:,小算盤:,my-app:,undead:c-cl', `saving current windows keeps tabs in their window (${home})`);
+    // 加入目前的視窗：這套已經有的不能勾；全選只管勾得到的；新分頁加進這套裡原本那個視窗
     await work.getByRole('button', { name: '加入目前的視窗' }).click();
     await page.waitForSelector('.drawer.open');
-    const captureBox = (title) => page.locator('.drawer .list-row', { hasText: title }).getByRole('checkbox');
-    check(!(await captureBox('記事本').isChecked()) && await captureBox('小算盤').isChecked(), 'adding windows leaves the ones already in the workspace unchecked');
+    const captureBox = (title) => page.locator('.drawer').getByRole('checkbox', { name: `選 ${title}` });
+    const captureAll = page.locator('.drawer .list-head').getByRole('checkbox');
+    check(await captureBox('記事本').isDisabled() && await captureBox('my-app').isDisabled() && await captureBox('小算盤').isChecked() && await captureBox('undead').isChecked() && await captureAll.isChecked(), 'windows already in the workspace cannot be picked again');
+    check((await page.locator('.drawer .list-row', { hasText: 'undead' }).getAttribute('class')).includes('ws-tab'), 'a new tab shows under its window');
+    await captureAll.click();
+    check(!(await captureBox('小算盤').isChecked()) && !(await captureBox('undead').isChecked()) && await page.locator('#capture-save').isDisabled(), 'select all clears everything when all were picked');
+    await captureBox('undead').check();
+    check(await captureAll.evaluate((e) => e.indeterminate) && (await page.locator('#capture-save').innerText()).trim() === '加入 1 項', 'picking some shows select all as partly picked');
+    if (shotDir) await page.locator('.drawer').screenshot({ path: path.join(shotDir, 'workspace-capture-light.png') });
+    await captureAll.click();
+    check(await captureBox('小算盤').isChecked() && !(await captureBox('記事本').isChecked()), 'select all picks only the windows not in the workspace');
     await page.locator('#capture-save').click();
     await drawerGone();
-    check(await page.evaluate(() => window.__mock.workspaces.list[0].items.map((i) => i.id).join()) === 'np,cl,sh,c-calc', 'adding windows appends the picked ones');
+    const added = await page.evaluate(() => window.__mock.workspaces.list[0].items.map((i) => `${i.id}:${i.tabOf ?? ''}`).join());
+    check(added === 'np:,cl:,sh:cl,c-calc:,c-undead:cl', `a new tab of a window already in the workspace joins that window (${added})`);
     // Claude 那項：改成固定一場，從這個資料夾的對話裡挑
     await wsRow('my-app').click();
     await page.waitForSelector('.drawer.open');
@@ -708,6 +725,28 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('#item-save').click();
     await drawerGone();
     check(await page.evaluate(() => window.__mock.workspaces.list[0].items.find((i) => i.id === 'sh').tabOf) === null, 'moving a tab to its own window saves it');
+    // 勾幾項一次刪：勾了才出現；要先確認，取消什麼都不動；刪掉的視窗底下的分頁變成自己一個視窗
+    const workAll = work.locator('.list-head').getByRole('checkbox');
+    check(!(await work.getByRole('button', { name: /^刪除/ }).count()), 'delete shows up only after picking items');
+    await work.getByRole('checkbox', { name: '選 my-app' }).check();
+    await work.getByRole('checkbox', { name: '選 小算盤' }).check();
+    check(await workAll.evaluate((e) => e.indeterminate), 'picking some items shows select all as partly picked');
+    if (shotDir) await work.screenshot({ path: path.join(shotDir, 'workspace-picked-light.png') });
+    await work.getByRole('button', { name: '刪除 2 項' }).click();
+    const batchDialog = page.getByRole('alertdialog', { name: '刪除 2 項？' });
+    check((await batchDialog.innerText()).includes('my-app、小算盤'), 'the confirm dialog names what will be deleted');
+    await page.keyboard.press('Escape');
+    check(await page.evaluate(() => window.__mock.workspaces.list[0].items.length) === 5 && await work.getByRole('button', { name: '刪除 2 項' }).isVisible(), 'cancelling deletes nothing and keeps the picks');
+    await work.getByRole('button', { name: '刪除 2 項' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click();
+    await page.waitForFunction(() => window.__mock.workspaces.list[0].items.length === 3);
+    const left = await page.evaluate(() => window.__mock.workspaces.list[0].items.map((i) => `${i.id}:${i.tabOf ?? ''}`).join());
+    check(left === 'np:,sh:,c-undead:', `deleting picked items keeps the rest and frees their tabs (${left})`);
+    await workAll.check();
+    check(await work.getByRole('button', { name: '刪除 3 項' }).isVisible(), 'select all picks every item');
+    await workAll.uncheck();
+    check(!(await work.getByRole('button', { name: /^刪除/ }).count()), 'clearing select all hides delete');
+
     // 刪掉一套要先確認
     await page.locator('.section', { hasText: '下班' }).getByRole('button', { name: '編輯' }).click();
     await page.waitForSelector('.drawer.open');
