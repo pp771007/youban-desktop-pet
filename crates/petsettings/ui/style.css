@@ -520,9 +520,30 @@ button, input, select { font: inherit; color: inherit; }
   width: 300px;
   padding: calc(var(--space-4) * 1px);
   border-radius: calc(var(--radius-lg) * 1px);
-  border: 1px solid var(--color-border);
+  border: 2px solid var(--color-accent);
   background: var(--color-surface-raised);
   box-shadow: 0 8px 22px color-mix(in srgb, var(--color-shadow) 20%, transparent);
+}
+/* 底下的尾巴，形狀同 `petcore::bubble` 的 `bubble_path`（寬 24、長 12，兩側往內彎）：
+   ::before 用框的底色蓋掉那段外框並填滿尾巴，::after 描兩側的彎線。SVG 只管形狀（遮罩），顏色跟著主題。 */
+.mock-card::before,
+.mock-card::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 28px;
+  height: 16px;
+  margin-left: -14px;
+  -webkit-mask: var(--tail) center / 100% 100% no-repeat;
+}
+.mock-card::before {
+  --tail: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 16'%3E%3Cpath d='M2 0H26V1C18.2 1 15.8 7.6 14 13C12.2 7.6 9.8 1 2 1Z'/%3E%3C/svg%3E");
+  background: var(--color-surface-raised);
+}
+.mock-card::after {
+  --tail: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 16'%3E%3Cpath d='M26 1C18.2 1 15.8 7.6 14 13C12.2 7.6 9.8 1 2 1' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background: var(--color-accent);
 }
 .mock-head { display: flex; gap: calc(var(--space-3) * 1px); }
 .mock-tile { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--color-accent-soft); color: var(--color-accent); }
