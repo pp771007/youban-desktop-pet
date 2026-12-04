@@ -318,7 +318,7 @@ fn scripts() -> Vec<Script> {
         },
         Script {
             name: "11-climb",
-            secs: 9.0,
+            secs: 13.0,
             start_x: 0.0,
             setup: |p, n, e, _| demo(Demo::ClimbLeft)(p, n, e),
             each: nothing_each,
