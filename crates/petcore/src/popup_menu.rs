@@ -479,7 +479,7 @@ impl MenuPainter {
                         &if self.close_pressed {
                             palette.border
                         } else {
-                            palette.accent_soft
+                            palette.hover_accent
                         }
                         .d2d(),
                     );
@@ -556,7 +556,7 @@ impl MenuPainter {
                             let fill = if pressed == Some(i) {
                                 palette.border
                             } else {
-                                palette.accent_soft
+                                palette.hover_accent
                             };
                             brush.SetColor(&fill.d2d());
                             rt.FillRoundedRectangle(&chip, brush);
@@ -583,7 +583,7 @@ impl MenuPainter {
                             let fill = if pressed == Some(i) {
                                 palette.border
                             } else {
-                                palette.accent_soft
+                                palette.hover_accent
                             };
                             brush.SetColor(&fill.d2d());
                             let rr = theme::RADIUS_SM * s;

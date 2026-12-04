@@ -1259,7 +1259,7 @@ impl CardPainter {
                     }
                     let fill = match state(i) {
                         (true, _) => Some(palette.border),
-                        (false, true) => Some(palette.surface_sunken),
+                        (false, true) => Some(palette.hover),
                         _ => None,
                     };
                     if let Some(fill) = fill {
@@ -1403,7 +1403,7 @@ impl CardPainter {
                     Look::Close | Look::Check => {
                         let fill = match (down, over) {
                             (true, _) => Some(palette.border),
-                            (false, true) => Some(palette.surface_sunken),
+                            (false, true) => Some(palette.hover),
                             _ => None,
                         };
                         if let Some(fill) = fill {

@@ -210,11 +210,11 @@ button, input, select { font: inherit; color: inherit; }
   mask-composite: intersect;
 }
 .btn-secondary { background: var(--color-surface-raised); border-color: var(--color-border-strong); box-shadow: 0 var(--lift) 0 var(--color-border-strong); }
-.btn-secondary:hover:not(:disabled) { background: var(--color-surface-sunken); }
+.btn-secondary:hover:not(:disabled) { background: var(--color-hover); }
 .btn-ghost { background: transparent; color: var(--color-text-muted); }
-.btn-ghost:hover:not(:disabled) { background: var(--color-surface-sunken); color: var(--color-text); }
+.btn-ghost:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
 .btn-ghost:active:not(:disabled) { transform: none; }
-.btn-ghost[aria-expanded="true"] { background: var(--color-surface-sunken); color: var(--color-text); }
+.btn-ghost[aria-expanded="true"] { background: var(--color-hover); color: var(--color-text); }
 .btn-danger { background: transparent; color: var(--color-danger); }
 .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--color-danger) 12%, transparent); }
 /* 字用頁面底色：淺色主題是米白、深色主題是深棕（深色的紅偏淺，白字會看不清楚）。 */
@@ -348,7 +348,7 @@ button, input, select { font: inherit; color: inherit; }
 }
 .list-row:first-child { border-top: 0; }
 .list-row.clickable { cursor: pointer; transition: background calc(var(--motion-fast) * 1ms); }
-.list-row.clickable:hover { background: color-mix(in srgb, var(--color-accent-soft) 55%, transparent); }
+.list-row.clickable:hover { background: var(--color-hover-accent); }
 .list-row.off .row-main, .list-row.off .row-dot { opacity: var(--off-opacity); }
 
 /* 每一列左邊的圓形小圖示：讓清單有節奏，掃一眼就知道一列一則。 */
@@ -412,7 +412,7 @@ button, input, select { font: inherit; color: inherit; }
   cursor: pointer;
   transition: color calc(var(--motion-fast) * 1ms), background calc(var(--motion-fast) * 1ms);
 }
-.tabs [role="tab"]:hover { color: var(--color-text); background: var(--color-surface-sunken); }
+.tabs [role="tab"]:hover { color: var(--color-text); background: var(--color-hover); }
 .tabs [role="tab"][aria-selected="true"] { color: var(--color-text); }
 .tabs [role="tab"][aria-selected="true"]::after {
   content: "";
@@ -559,7 +559,7 @@ button, input, select { font: inherit; color: inherit; }
 .title-note { color: var(--color-text-muted); font-weight: 400; font-size: calc(var(--font-size-caption) * 1px); font-variant-numeric: tabular-nums; }
 .chips-wrap { flex-wrap: wrap; }
 .chip-pill { width: auto; height: 34px; padding: 0 calc(var(--space-3) * 1px); border-radius: calc(var(--radius-full) * 1px); }
-.chip:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--color-surface-sunken); }
+.chip:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--color-hover); }
 .chip[aria-pressed="true"]:hover:not(:disabled) { background: var(--color-accent-hover); }
 .chip:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
 .chip:disabled { cursor: not-allowed; opacity: var(--off-opacity); }
@@ -808,7 +808,7 @@ button, input, select { font: inherit; color: inherit; }
 .more { margin-top: calc(var(--space-4) * 1px); }
 .more > summary { display: flex; align-items: center; gap: calc(var(--space-2) * 1px); min-height: 52px; padding: 0 calc(var(--space-5) * 1px); font-weight: 700; cursor: pointer; list-style: none; border-radius: calc(var(--radius-lg) * 1px); transition: background calc(var(--motion-fast) * 1ms); }
 .more > summary::-webkit-details-marker { display: none; }
-.more > summary:hover { background: var(--color-surface-sunken); }
+.more > summary:hover { background: var(--color-hover); }
 .more > summary .icon { color: var(--color-text-muted); transition: transform calc(var(--motion-fast) * 1ms); }
 .more[open] > summary .icon { transform: rotate(90deg); }
 .more[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
@@ -892,7 +892,7 @@ button, input, select { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .menu-item .icon { color: var(--color-accent); }
-.menu-item:focus { outline: none; background: color-mix(in srgb, var(--color-accent-soft) 70%, transparent); }
+.menu-item:focus { outline: none; background: var(--color-hover-accent); }
 .menu-item:focus-visible { outline-offset: -2px; }
 .ws-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .input-row { display: flex; gap: calc(var(--space-2) * 1px); }
