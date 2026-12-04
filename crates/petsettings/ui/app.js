@@ -1384,6 +1384,8 @@ const KIND_ICON = { app: 'app-window', claude: 'message-dots', shell: 'terminal'
 const ITEM_KINDS = [['app', '程式'], ['claude', 'Claude'], ['shell', '命令列']];
 /** 選單跟按鈕之間留多少（像素）。 */
 const MENU_GAP_PX = 6;
+/** 檔案總管：參數是資料夾、分頁可以放進另一個檔案總管視窗。 */
+const EXPLORER_EXE = 'explorer.exe';
 /** 對話清單上的編號只顯示前幾碼（沒有標題的對話用它認）。 */
 const SESSION_ID_SHOWN = 8;
 /** 一次刪好幾項時，確認框列出前幾項的名字。 */
@@ -1421,8 +1423,12 @@ function itemIcon(item) {
 
 /** Claude 與命令列開在終端機裡，可以當別項的分頁。 */
 const isTerminal = (item) => item.kind === 'claude' || item.kind === 'shell';
-/** 分頁所屬的視窗還在這套裡才算分頁（不在的話核心會讓它自己開一個視窗）。 */
-const isTab = (ws, item) => isTerminal(item) && item.tabOf && ws.items.some((i) => i.id === item.tabOf && isTerminal(i) && !i.tabOf);
+/** 開了資料夾的檔案總管，可以當別的檔案總管的分頁（同 `Item::is_folder_window`）。 */
+const isFolderWindow = (item) => item.kind === 'app' && baseName(item.exe).toLowerCase() === EXPLORER_EXE && !!item.args?.trim();
+/** 能互相當分頁的是哪一種：終端機裡的、檔案總管；其他程式沒有分頁。 */
+const tabFamily = (item) => (isTerminal(item) ? 'terminal' : isFolderWindow(item) ? 'folder' : null);
+/** 分頁所屬的視窗還在這套裡、而且是同一種才算分頁（不然核心會讓它自己開一個視窗）。 */
+const isTab = (ws, item) => !!tabFamily(item) && !!item.tabOf && ws.items.some((i) => i.id === item.tabOf && tabFamily(i) === tabFamily(item) && !i.tabOf);
 
 /** 清單上分頁排在它的視窗正下方（存檔裡的順序不動）。 */
 function displayOrder(ws) {
@@ -1580,31 +1586,33 @@ function workspaceRow(ws, item, checked) {
 
 function newWorkspaceItem(kind) {
   const base = { id: newId(), title: '', ...NEW_ITEM_RECT, maximized: false };
-  if (kind === 'app') return { ...base, kind, exe: '', args: '', cwd: '' };
+  if (kind === 'app') return { ...base, kind, exe: '', args: '', cwd: '', tabOf: null };
   if (kind === 'shell') return { ...base, kind, folder: '', shell: DEFAULT_SHELL, tabOf: null };
   return { ...base, kind, folder: '', resume: 'latest', session: null, args: '', shell: DEFAULT_SHELL, tabOf: null };
 }
 
-/** 掃到的視窗是不是這套裡已經有的（「加入目前的視窗」不能再勾）。Claude、命令列看核心認出的同一個行程（`same`），
- * 同資料夾的另一個 Claude 不算；一般程式看同一支程式、同樣的參數。 */
-const alreadyIn = (ws, c, same) => (isTerminal(c)
-  ? (same[c.id] ?? []).some((id) => ws.items.some((i) => i.id === id))
-  : ws.items.some((i) => i.kind === c.kind && baseName(i.exe).toLowerCase() === baseName(c.exe).toLowerCase() && i.args === c.args));
+/** 這套裡就是掃到的這個視窗的那一項。Claude、命令列看核心認出的同一個行程（`same`），
+ * 同資料夾的另一個 Claude 不算；一般程式看同一支程式、同樣的參數（檔案總管的參數就是資料夾）。 */
+const sameItem = (ws, c, same) => (isTerminal(c)
+  ? ws.items.find((i) => (same[c.id] ?? []).includes(i.id))
+  : ws.items.find((i) => i.kind === c.kind && baseName(i.exe).toLowerCase() === baseName(c.exe).toLowerCase() && i.args === c.args));
+/** 掃到的視窗是不是這套裡已經有的（「加入目前的視窗」不能再勾）。 */
+const alreadyIn = (ws, c, same) => !!sameItem(ws, c, same);
 
 /** 掃到的分頁跟著它的視窗：那個視窗已經在這套裡 → 加進它；不然選到的第一項當視窗，其他當它的分頁。
  * 掃到的分頁 `tabOf` 指到的是同一次掃到的第一個分頁（不一定有選，也可能本來就在這套裡），所以要換成這套裡的項目。 */
 function placeTabs(ws, chosen, found, same) {
   const windowOf = (c) => c.tabOf ?? c.id;
   const windowInWs = (key) => {
-    for (const c of found.filter((x) => isTerminal(x) && windowOf(x) === key)) {
-      const item = ws?.items.find((i) => (same[c.id] ?? []).includes(i.id));
-      if (item) return isTab(ws, item) ? item.tabOf : item.id;
+    for (const c of found.filter((x) => tabFamily(x) && windowOf(x) === key)) {
+      const item = ws && sameItem(ws, c, same);
+      if (item && tabFamily(item) === tabFamily(c)) return isTab(ws, item) ? item.tabOf : item.id;
     }
     return null;
   };
   const owner = new Map();
   return chosen.map((c) => {
-    if (!isTerminal(c)) return c;
+    if (!tabFamily(c)) return c;
     const key = windowOf(c);
     if (!owner.has(key)) owner.set(key, windowInWs(key));
     if (!owner.get(key)) {
@@ -1651,7 +1659,7 @@ async function openCapture(ws) {
     // 已加入的畫成勾好、不能改：灰色的勾、橘色的勾（這次要加）、空框（不加）三種一眼分得開，空的停用框跟空框太像。
     const row = (c) => {
       const off = taken.has(c.id);
-      const tab = isTerminal(c) && c.tabOf && found.some((o) => o.id === c.tabOf);
+      const tab = c.tabOf && found.some((o) => o.id === c.tabOf);
       return h(off ? 'div' : 'label', { class: `list-row${off ? ' off' : ' clickable'}${tab ? ' ws-tab' : ''}` },
         h('span', { class: 'check' }, h('input', { type: 'checkbox', checked: off || picked.has(c.id), disabled: off, 'aria-label': `選 ${c.title}`, onchange: (e) => toggle(c.id, e.target.checked) })),
         itemIcon(c),
@@ -1723,11 +1731,13 @@ function openWorkspaceEdit(ws) {
 async function openItemEdit(ws, original, isNew) {
   const d = structuredClone(original);
   let sessions = d.kind === 'claude' && d.folder ? await invoke('claude_sessions', { folder: d.folder }) : [];
-  const owners = ws.items.filter((i) => isTerminal(i) && !i.tabOf && i.id !== d.id && !ws.items.some((x) => x.tabOf === d.id && x.id === i.id));
+  const candidates = ws.items.filter((i) => tabFamily(i) && !i.tabOf && i.id !== d.id && !ws.items.some((x) => x.tabOf === d.id && x.id === i.id));
+  // 檔案總管改了程式或參數就可能不再是檔案總管：每次畫都重算能放進哪些視窗。
+  const owners = () => (tabFamily(d) ? candidates.filter((o) => tabFamily(o) === tabFamily(d)) : []);
   const hint = state.workspaceHints.sessions[d.id];
   const lastFolder = state.workspaceHints.folders[d.id];
   openDrawer((drawer) => {
-    const tab = () => isTerminal(d) && d.tabOf && owners.some((o) => o.id === d.tabOf);
+    const tab = () => !!d.tabOf && owners().some((o) => o.id === d.tabOf);
     const valid = () => d.title.trim()
       && (d.kind === 'app' ? d.exe.trim() : d.folder.trim())
       && (d.kind !== 'claude' || d.resume !== 'pinned' || d.session)
@@ -1774,7 +1784,7 @@ async function openItemEdit(ws, original, isNew) {
     };
     const save = async () => {
       d.title = d.title.trim();
-      if (!tab()) d.tabOf = isTerminal(d) ? null : undefined;
+      if (!tab()) d.tabOf = null;
       if (isNew) ws.items.push(d);
       else ws.items[ws.items.findIndex((i) => i.id === d.id)] = d;
       await saveWorkspaces();
@@ -1794,9 +1804,9 @@ async function openItemEdit(ws, original, isNew) {
       const shells = SHELL_CHOICES.some(([v]) => v === d.shell) ? SHELL_CHOICES : [...SHELL_CHOICES, [d.shell, d.shell]];
       const shellPicker = field('命令列', h('select', { id: 'it-shell', class: 'select', onchange: (e) => { d.shell = e.target.value; } },
         shells.map(([v, label]) => h('option', { value: v, selected: v === d.shell }, label))), 'it-shell');
-      const tabPicker = owners.length ? field('放在', h('select', { id: 'it-tab', class: 'select', onchange: (e) => { d.tabOf = e.target.value || null; draw(); } },
+      const tabPicker = owners().length ? field('放在', h('select', { id: 'it-tab', class: 'select', onchange: (e) => { d.tabOf = e.target.value || null; draw(); } },
         h('option', { value: '', selected: !tab() }, '自己一個視窗'),
-        owners.map((o) => h('option', { value: o.id, selected: d.tabOf === o.id }, `「${o.title}」的分頁`))), 'it-tab') : null;
+        owners().map((o) => h('option', { value: o.id, selected: d.tabOf === o.id }, `「${o.title}」的分頁`))), 'it-tab') : null;
       const folderField = field('資料夾', withBrowse(text('folder', '資料夾', 'D:\\Repos\\my-app', async () => { autoTitle(d.folder); await loadSessions(); }), 'folder', true, async () => { autoTitle(d.folder); await loadSessions(); }), 'it-folder');
       if (d.kind === 'shell' && lastFolder && sameFolder(original.folder, d.folder) && !sameFolder(lastFolder, d.folder)) {
         folderField.append(h('div', { class: 'row-meta' }, `上次在：${lastFolder}`));
@@ -1817,6 +1827,7 @@ async function openItemEdit(ws, original, isNew) {
             field('程式', withBrowse(text('exe', '程式', 'C:\\Program Files\\Notepad++\\notepad++.exe', () => autoTitle(d.exe)), 'exe', false, () => autoTitle(d.exe)), 'it-exe'),
             field('參數', text('args', '參數', '--new-window'), 'it-args'),
             field('起始資料夾', withBrowse(text('cwd', '起始資料夾'), 'cwd', true), 'it-cwd'),
+            tabPicker,
           ] : d.kind === 'shell' ? [
             folderField,
             shellPicker,

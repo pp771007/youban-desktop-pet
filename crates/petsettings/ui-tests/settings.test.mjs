@@ -747,6 +747,30 @@ for (const scheme of ['light', 'dark']) {
     await workAll.uncheck();
     check(!(await work.getByRole('button', { name: /^刪除/ }).count()), 'clearing select all hides delete');
 
+    // 檔案總管的分頁跟終端機一樣：存下時跟著它的視窗；之後新開的分頁加進這套裡開著同一個資料夾的那個檔案總管
+    const explorerCapture = (prefix, folders) => page.evaluate(([p, list]) => {
+      const owner = `${p}-0`;
+      window.__mock.captured = {
+        items: list.map((folder, i) => ({ id: `${p}-${i}`, kind: 'app', title: folder.split('\\').pop(), exe: 'C:\\Windows\\explorer.exe', args: `"${folder}"`, cwd: '', tabOf: i ? owner : null, left: 0, top: 0, width: 900, height: 700, maximized: false })),
+        same: {},
+      };
+    }, [prefix, folders]);
+    await explorerCapture('a', ['D:\\Repos', 'D:\\Docs']);
+    await work.getByRole('button', { name: '加入目前的視窗' }).click();
+    await page.waitForSelector('.drawer.open');
+    check((await page.locator('.drawer .list-row', { hasText: 'Docs' }).getAttribute('class')).includes('ws-tab'), 'an explorer tab shows under its window');
+    await page.locator('#capture-save').click();
+    await drawerGone();
+    check((await wsRow('Docs').innerText()).includes('分頁'), 'a saved explorer tab is listed as a tab of its window');
+    await explorerCapture('b', ['D:\\Repos', 'D:\\Docs', 'D:\\Pictures']);
+    await work.getByRole('button', { name: '加入目前的視窗' }).click();
+    await page.waitForSelector('.drawer.open');
+    check(await captureBox('Repos').isDisabled() && await captureBox('Docs').isDisabled() && await captureBox('Pictures').isChecked(), 'explorer tabs already in the workspace cannot be picked again');
+    await page.locator('#capture-save').click();
+    await drawerGone();
+    const folderTabs = await page.evaluate(() => window.__mock.workspaces.list[0].items.filter((i) => i.exe?.endsWith('explorer.exe')).map((i) => `${i.id}:${i.tabOf ?? ''}`).join());
+    check(folderTabs === 'a-0:,a-1:a-0,b-2:a-0', `a new explorer tab joins the explorer window already in the workspace (${folderTabs})`);
+
     // 加東西的按鈕在清單最上面那一列；手動新增收在「新增」選單裡，滑鼠、鍵盤都能用
     const addMenu = work.locator('.list-head').getByRole('button', { name: '新增' });
     check(await work.locator('.list-head').getByRole('button', { name: '加入目前的視窗' }).isVisible(), 'adding current windows is at the top of the list');

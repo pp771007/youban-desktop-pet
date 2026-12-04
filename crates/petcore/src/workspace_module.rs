@@ -5,6 +5,7 @@
 //! 要等上一個視窗出現了，才認得出新冒出來的是哪一套分頁的。
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::mem::ManuallyDrop;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -16,10 +17,13 @@ use petkit::workspace::{
 };
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
 use windows::Win32::Foundation::{
-    CloseHandle, FILETIME, HANDLE, HLOCAL, HWND, LPARAM, LocalFree, PROPERTYKEY,
+    CloseHandle, FILETIME, HANDLE, HLOCAL, HWND, LPARAM, LocalFree, PROPERTYKEY, WPARAM,
 };
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToBSTR};
-use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance, IDispatch};
+use windows::Win32::System::Com::{
+    CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    IDispatch,
+};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -28,17 +32,18 @@ use windows::Win32::System::Threading::{
     GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
-use windows::Win32::System::Variant::{VARIANT, VT_I4};
+use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I4, VariantClear};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
     CommandLineToArgvW, IShellWindows, IWebBrowser2, PathCreateFromUrlW, SEE_MASK_FLAG_NO_UI,
     SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetWindow, GetWindowThreadProcessId,
-    IsWindow, IsWindowVisible, IsZoomed, SW_SHOWNORMAL,
+    EnumChildWindows, EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetWindow,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SW_SHOWNORMAL,
+    WM_COMMAND,
 };
-use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
+use windows::core::{BOOL, BSTR, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, w};
 
 use crate::bubble::Card;
 use crate::icons::Icon;
@@ -86,6 +91,14 @@ const PARAMETERS_CURRENT_DIRECTORY: usize = 0x38;
 const PARAMETERS_COMMAND_LINE: usize = 0x70;
 /// 不合理地長就不讀（讀壞了不要配一大塊記憶體）。
 const PROCESS_STRING_MAX_BYTES: usize = 64 * 1024;
+const EXPLORER_EXE: &str = "explorer.exe";
+/// 檔案總管視窗裡每個分頁的視窗類別；「新增索引標籤」指令送給它。
+const EXPLORER_TAB_CLASS: &str = "ShellTabWindowClass";
+/// 檔案總管自己的「新增索引標籤」選單指令代號（Windows 11 22H2 起有分頁）。
+const EXPLORER_NEW_TAB: usize = 0xA21B;
+/// 等檔案總管的分頁出現：實測新分頁 0.1～0.2 秒就出現，等不到就當這台沒有分頁。
+const TAB_WAIT: Duration = Duration::from_secs(3);
+const TAB_POLL: Duration = Duration::from_millis(50);
 
 pub struct WorkspaceModule {
     paths: Paths,
@@ -167,7 +180,8 @@ impl WorkspaceModule {
     }
 
     /// 掃目前畫面上的視窗，寫給設定程式讓使用者勾。
-    /// 終端機視窗（含舊式的命令提示字元視窗）拆成每個分頁一項：跑 Claude 的、沒跑的命令列，照開的先後排。
+    /// 終端機視窗（含舊式的命令提示字元視窗）拆成每個分頁一項：跑 Claude 的、沒跑的命令列，照開的先後排；
+    /// 檔案總管也是每個分頁一項。
     fn capture(&mut self) {
         // 先認領一次：工作區裡的每一項綁著哪個 Claude、哪個命令列要是現在的，才認得出掃到的哪些已經在裡面。
         self.track();
@@ -248,16 +262,25 @@ impl WorkspaceModule {
                 }
                 continue;
             }
-            let folder = folders
-                .get(hwnd)
-                .and_then(|f| workspace::active_tab_folder(f, &e.title));
-            let args = match folder {
-                Some(f) => format!("\"{f}\""),
-                None => window_web_app(*hwnd)
-                    .and_then(|key| petkit::shortcut::web_app_shortcut(&key))
-                    .map(|s| s.args)
-                    .unwrap_or_default(),
-            };
+            // 檔案總管：每個分頁一項，第一個分頁當視窗，其他是它的分頁。
+            if let Some(tabs) = folders.get(hwnd) {
+                let owner = new_id();
+                for (i, folder) in tabs.iter().enumerate() {
+                    let id = if i == 0 { owner.clone() } else { new_id() };
+                    let kind = ItemKind::App {
+                        exe: e.exe.clone(),
+                        args: format!("\"{folder}\""),
+                        cwd: String::new(),
+                        tab_of: (i > 0).then(|| owner.clone()),
+                    };
+                    items.push(item_at(id, folder_label(folder), kind, e, maximized));
+                }
+                continue;
+            }
+            let args = window_web_app(*hwnd)
+                .and_then(|key| petkit::shortcut::web_app_shortcut(&key))
+                .map(|s| s.args)
+                .unwrap_or_default();
             items.push(item_at(
                 new_id(),
                 e.title.clone(),
@@ -265,6 +288,7 @@ impl WorkspaceModule {
                     exe: e.exe.clone(),
                     args,
                     cwd: String::new(),
+                    tab_of: None,
                 },
                 e,
                 maximized,
@@ -298,19 +322,39 @@ impl WorkspaceModule {
 
         let apps: Vec<&Item> = items.iter().filter(|i| !i.is_terminal()).collect();
         let open = open_windows();
-        for (item, hwnd) in apps.iter().zip(workspace::assign_open(&apps, &open)) {
+        // 檔案總管的分頁跟著它的視窗：視窗那一項照一般程式對、開，分頁沒開著的加進那個視窗。
+        let mut tabs_of: HashMap<usize, Vec<usize>> = HashMap::new();
+        for group in workspace::tab_groups(&apps, Item::is_folder_window) {
+            tabs_of.insert(group[0], group[1..].to_vec());
+        }
+        let is_tab: HashSet<usize> = tabs_of.values().flatten().copied().collect();
+        let windows: Vec<usize> = (0..apps.len()).filter(|i| !is_tab.contains(i)).collect();
+        let owners: Vec<&Item> = windows.iter().map(|&i| apps[i]).collect();
+        for (&i, hwnd) in windows.iter().zip(workspace::assign_open(&owners, &open)) {
+            let item = apps[i];
+            let mut new_tabs = Vec::new();
+            for &t in tabs_of.get(&i).into_iter().flatten() {
+                let folder = apps[t].explorer_folder().unwrap_or_default();
+                if open.iter().any(|w| w.has_folder(folder)) {
+                    job.moved += 1;
+                } else {
+                    new_tabs.push(folder.to_owned());
+                }
+            }
             match hwnd {
                 Some(h) => {
                     job.claimed.insert(h);
                     job.put(h, item);
                     job.moved += 1;
+                    job.opened += new_tabs.len();
+                    add_explorer_tabs(h, new_tabs);
                 }
-                None => job.launch_app(item),
+                None => job.launch_app(item, new_tabs),
             }
         }
 
         let terminals: Vec<&Item> = items.iter().filter(|i| i.is_terminal()).collect();
-        for group in workspace::terminal_groups(&terminals) {
+        for group in workspace::tab_groups(&terminals, Item::is_terminal) {
             let owner = terminals[group[0]];
             let mut tabs = Vec::new();
             for &i in &group {
@@ -567,6 +611,8 @@ struct Waiting {
     gone: u32,
     /// 這個視窗是哪幾項的（終端機的分頁），出現時記進綁定。
     bind: Vec<String>,
+    /// 檔案總管：視窗出現之後要加成分頁的資料夾。
+    tabs: Vec<String>,
     count: usize,
     /// 它那一次的結果框已經跳過了。
     late: bool,
@@ -612,8 +658,9 @@ impl Job {
         }
     }
 
-    fn launch_app(&mut self, item: &Item) {
-        let ItemKind::App { exe, args, cwd } = &item.kind else {
+    /// 開一個程式；`tabs` 是檔案總管視窗出現後要加的分頁。
+    fn launch_app(&mut self, item: &Item, tabs: Vec<String>) {
+        let ItemKind::App { exe, args, cwd, .. } = &item.kind else {
             return;
         };
         let web_app = workspace::web_app_from_args(args);
@@ -632,7 +679,8 @@ impl Job {
                     web_app,
                     gone: 0,
                     bind: Vec::new(),
-                    count: 1,
+                    count: 1 + tabs.len(),
+                    tabs,
                     late: false,
                 });
             }
@@ -678,6 +726,7 @@ impl Job {
                     launch: Launch::new(pid, at, TERMINAL_EXE),
                     gone: 0,
                     bind: t.tabs.iter().map(|p| p.item.id.clone()).collect(),
+                    tabs: Vec::new(),
                     count: t.tabs.len(),
                     late: t.late,
                 });
@@ -749,6 +798,7 @@ impl Job {
                 // 有的程式出現之後會自己跳回它上次的位置：看著它，跳走就搬回來。
                 window_guard::watch(HWND(*h as _), target);
             }
+            add_explorer_tabs(*h, std::mem::take(&mut w.tabs));
             if !w.late {
                 self.opened += w.count;
             }
@@ -919,9 +969,7 @@ fn open_windows() -> Vec<OpenWindow> {
         .into_iter()
         .map(|(hwnd, e)| OpenWindow {
             hwnd,
-            folder: folders
-                .get(&hwnd)
-                .and_then(|f| workspace::active_tab_folder(f, &e.title)),
+            folders: folders.get(&hwnd).cloned().unwrap_or_default(),
             web_app: window_web_app(hwnd),
             rect: (e.left, e.top, e.width, e.height),
             exe: e.exe,
@@ -993,6 +1041,129 @@ fn explorer_folders() -> HashMap<i64, Vec<String>> {
         }
     }
     out
+}
+
+/// 把資料夾加成檔案總管視窗 `hwnd` 的分頁。在背景做（每一個要等新分頁出現），不卡住桌寵；
+/// 加不了的（沒有分頁的舊版 Windows）各開一個視窗。
+fn add_explorer_tabs(hwnd: i64, folders: Vec<String>) {
+    if folders.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        for folder in &folders {
+            if let Err(e) = add_explorer_tab(hwnd, folder) {
+                log!("workspace: explorer tab failed ({e}), opening a window instead");
+                if let Err(e) = shell_execute(EXPLORER_EXE, &format!("\"{folder}\""), "") {
+                    log!("workspace: launch explorer failed: {e}");
+                }
+            }
+        }
+        unsafe { CoUninitialize() };
+    });
+}
+
+/// Windows 沒有公開的「開分頁」API：對視窗裡的分頁送檔案總管自己的「新增索引標籤」指令，
+/// 等多出來的那個分頁出現在 `ShellWindows` 裡，再叫它開資料夾。
+fn add_explorer_tab(hwnd: i64, folder: &str) -> Result<(), String> {
+    let shell: IShellWindows =
+        unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER) }
+            .map_err(|e| e.to_string())?;
+    // 剛開好的視窗，分頁可能還沒登記好：等它至少有一個分頁。
+    let (before, tab_window) = wait_for(|| {
+        let tabs = explorer_tabs(&shell, hwnd);
+        let tab_window = find_child(hwnd, EXPLORER_TAB_CLASS)?;
+        (!tabs.is_empty()).then_some((tabs, tab_window))
+    })
+    .ok_or("window has no tab")?;
+    unsafe {
+        PostMessageW(
+            Some(tab_window),
+            WM_COMMAND,
+            WPARAM(EXPLORER_NEW_TAB),
+            LPARAM(1),
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    let added = wait_for(|| {
+        explorer_tabs(&shell, hwnd)
+            .into_iter()
+            .find(|(id, _)| !before.iter().any(|(old, _)| old.as_raw() == id.as_raw()))
+    })
+    .ok_or("no new tab")?;
+    let mut url = VARIANT::default();
+    // 檔案總管在別的行程：沒用到的參數也要給一個空的 VARIANT，給空指標會被擋下（0x800706F4）。
+    let empty = VARIANT::default();
+    unsafe {
+        (*url.Anonymous.Anonymous).vt = VT_BSTR;
+        (*url.Anonymous.Anonymous).Anonymous.bstrVal = ManuallyDrop::new(BSTR::from(folder));
+        let navigated =
+            added
+                .1
+                .Navigate2(&url, Some(&empty), Some(&empty), Some(&empty), Some(&empty));
+        let _ = VariantClear(&mut url);
+        navigated.map_err(|e| e.to_string())
+    }
+}
+
+/// 每 `TAB_POLL` 試一次，`TAB_WAIT` 內拿到就回傳。
+fn wait_for<T>(mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = Instant::now() + TAB_WAIT;
+    loop {
+        if let Some(v) = probe() {
+            return Some(v);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(TAB_POLL);
+    }
+}
+
+/// 檔案總管視窗的每個分頁，連同認得出是哪一個的 `IUnknown`（同一個分頁拿幾次都是同一個指標）。
+fn explorer_tabs(shell: &IShellWindows, hwnd: i64) -> Vec<(IUnknown, IWebBrowser2)> {
+    let count = unsafe { shell.Count() }.unwrap_or(0);
+    (0..count)
+        .filter_map(|i| {
+            let mut index = VARIANT::default();
+            unsafe {
+                (*index.Anonymous.Anonymous).vt = VT_I4;
+                (*index.Anonymous.Anonymous).Anonymous.lVal = i;
+            }
+            let browser = unsafe { shell.Item(&index) }
+                .ok()?
+                .cast::<IWebBrowser2>()
+                .ok()?;
+            if unsafe { browser.HWND() }.ok()?.0 as i64 != hwnd {
+                return None;
+            }
+            Some((browser.cast::<IUnknown>().ok()?, browser))
+        })
+        .collect()
+}
+
+fn find_child(parent: i64, class: &str) -> Option<HWND> {
+    struct Search<'a> {
+        class: &'a str,
+        found: Option<HWND>,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let search = unsafe { &mut *(lparam.0 as *mut Search) };
+        if class_name(hwnd) == search.class {
+            search.found = Some(hwnd);
+            return false.into();
+        }
+        true.into()
+    }
+    let mut search = Search { class, found: None };
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(HWND(parent as _)),
+            Some(visit),
+            LPARAM(&mut search as *mut Search as isize),
+        );
+    }
+    search.found
 }
 
 /// 網頁應用程式視窗的代號（一般視窗是 `None`）。

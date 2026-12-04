@@ -155,6 +155,9 @@ pub enum ItemKind {
         args: String,
         #[serde(default)]
         cwd: String,
+        /// 檔案總管：放在哪一項的視窗裡當分頁；`None` = 自己一個視窗。其他程式沒有分頁，一直是 `None`。
+        #[serde(default)]
+        tab_of: Option<String>,
     },
     Claude {
         folder: String,
@@ -212,9 +215,27 @@ impl Item {
 
     pub fn tab_of(&self) -> Option<&str> {
         match &self.kind {
-            ItemKind::Claude { tab_of, .. } | ItemKind::Shell { tab_of, .. } => tab_of.as_deref(),
-            ItemKind::App { .. } => None,
+            ItemKind::Claude { tab_of, .. }
+            | ItemKind::Shell { tab_of, .. }
+            | ItemKind::App { tab_of, .. } => tab_of.as_deref(),
         }
+    }
+
+    /// 檔案總管那一項要開的資料夾（參數就是資料夾）；不是檔案總管、或沒給資料夾是 `None`。
+    pub fn explorer_folder(&self) -> Option<&str> {
+        match &self.kind {
+            ItemKind::App { exe, args, .. }
+                if file_name(exe) == EXPLORER_EXE && !args.trim().is_empty() =>
+            {
+                Some(args.trim().trim_matches('"'))
+            }
+            _ => None,
+        }
+    }
+
+    /// 開了資料夾的檔案總管：可以當別的檔案總管的分頁。
+    pub fn is_folder_window(&self) -> bool {
+        self.explorer_folder().is_some()
     }
 }
 
@@ -335,20 +356,21 @@ pub fn shell_folder<'a>(item: &'a Item, state: &'a State) -> Option<&'a str> {
     Some(tracked.unwrap_or(folder))
 }
 
-/// Claude 與命令列照終端機視窗分組：每組第一項是視窗本身（位置看它），後面是它的分頁，照工作區裡的順序。
-/// `tab_of` 指到不存在、不是終端機、或本身也是分頁的項目時，當成自己一個視窗。
-pub fn terminal_groups(items: &[&Item]) -> Vec<Vec<usize>> {
+/// 照視窗分組：`family` 是同一種、能互相當分頁的項目（終端機裡的 Claude 與命令列是 `Item::is_terminal`，
+/// 檔案總管是 `Item::is_folder_window`）。每組第一項是視窗本身（位置看它），後面是它的分頁，照工作區裡的順序。
+/// `tab_of` 指到不存在、不是同一種、或本身也是分頁的項目時，當成自己一個視窗。
+pub fn tab_groups(items: &[&Item], family: impl Fn(&Item) -> bool) -> Vec<Vec<usize>> {
     let owner_of = |i: usize| -> usize {
         let Some(owner) = items[i].tab_of() else {
             return i;
         };
         match items.iter().position(|x| x.id == owner) {
-            Some(o) if o != i && items[o].is_terminal() && items[o].tab_of().is_none() => o,
+            Some(o) if o != i && family(items[o]) && items[o].tab_of().is_none() => o,
             _ => i,
         }
     };
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    for i in (0..items.len()).filter(|&i| items[i].is_terminal()) {
+    for i in (0..items.len()).filter(|&i| family(items[i])) {
         let o = owner_of(i);
         match groups.iter_mut().find(|g| g[0] == o) {
             Some(g) => g.push(i),
@@ -570,18 +592,6 @@ fn norm_folder(s: &str) -> String {
         .to_lowercase()
 }
 
-/// 檔案總管那一項要開的資料夾（參數就是資料夾）。
-fn explorer_folder(item: &Item) -> Option<&str> {
-    match &item.kind {
-        ItemKind::App { exe, args, .. }
-            if file_name(exe) == EXPLORER_EXE && !args.trim().is_empty() =>
-        {
-            Some(args.trim().trim_matches('"'))
-        }
-        _ => None,
-    }
-}
-
 /// 網頁應用程式視窗的代號（從視窗的 AppUserModelID 讀）：同一支 chrome.exe，Keep 跟一般瀏覽器視窗要分開對。
 pub fn web_app_from_aumid(aumid: &str) -> Option<String> {
     let rest = &aumid[aumid.find(WEB_APP_AUMID_MARK)? + WEB_APP_AUMID_MARK.len()..];
@@ -614,37 +624,22 @@ pub fn web_app_from_args(args: &str) -> Option<String> {
     )
 }
 
-/// 有分頁的檔案總管會列出每個分頁的資料夾：挑標題開頭是它名字的那個（正在看的分頁），都不像就第一個。
-pub fn active_tab_folder(folders: &[String], title: &str) -> Option<String> {
-    folders
-        .iter()
-        .find(|f| {
-            let name = f
-                .trim_end_matches(['\\', '/'])
-                .rsplit(['\\', '/'])
-                .next()
-                .unwrap_or(f);
-            !name.is_empty() && title.starts_with(name)
-        })
-        .or(folders.first())
-        .cloned()
-}
-
 /// 一個已經開著的視窗。
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenWindow {
     pub hwnd: i64,
     /// 執行檔的完整路徑。
     pub exe: String,
-    /// 檔案總管視窗正在看的資料夾。
-    pub folder: Option<String>,
+    /// 檔案總管視窗每個分頁的資料夾（不只正在看的那個）。
+    pub folders: Vec<String>,
     /// 網頁應用程式的代號（`web_app_from_aumid`）。
     pub web_app: Option<String>,
     pub rect: (i32, i32, i32, i32),
 }
 
 /// 一般程式的幾項各對到哪個已經開著的視窗（沒有的就要開）：同一支執行檔才算，
-/// 檔案總管要資料夾一樣、網頁應用程式要是同一個；同一支程式開了好幾個時給位置最近的，一個視窗只給一項。
+/// 檔案總管要有一個分頁開著那個資料夾、網頁應用程式要是同一個；同一支程式開了好幾個時給位置最近的，一個視窗只給一項
+/// （檔案總管的分頁不在這裡對：同一個視窗會有好幾項）。
 pub fn assign_open(items: &[&Item], open: &[OpenWindow]) -> Vec<Option<i64>> {
     let mut taken: HashSet<i64> = HashSet::new();
     items
@@ -654,7 +649,7 @@ pub fn assign_open(items: &[&Item], open: &[OpenWindow]) -> Vec<Option<i64>> {
                 return None;
             };
             let name = file_name(exe);
-            let folder = explorer_folder(item);
+            let folder = item.explorer_folder();
             let web_app = web_app_from_args(args);
             let best = open
                 .iter()
@@ -662,7 +657,7 @@ pub fn assign_open(items: &[&Item], open: &[OpenWindow]) -> Vec<Option<i64>> {
                     !taken.contains(&w.hwnd) && file_name(&w.exe) == name && w.web_app == web_app
                 })
                 .filter(|w| match folder {
-                    Some(f) => w.folder.as_deref().is_some_and(|g| same_folder(f, g)),
+                    Some(f) => w.has_folder(f),
                     None => true,
                 })
                 .min_by_key(|w| distance(w.rect, item.rect()))?;
@@ -670,6 +665,13 @@ pub fn assign_open(items: &[&Item], open: &[OpenWindow]) -> Vec<Option<i64>> {
             Some(best.hwnd)
         })
         .collect()
+}
+
+impl OpenWindow {
+    /// 有一個分頁開著這個資料夾。
+    pub fn has_folder(&self, folder: &str) -> bool {
+        self.folders.iter().any(|g| same_folder(folder, g))
+    }
 }
 
 fn distance(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> i64 {
@@ -1245,6 +1247,7 @@ mod tests {
                 exe: exe.into(),
                 args: args.into(),
                 cwd: String::new(),
+                tab_of: None,
             },
             left,
             top: 0,
@@ -1255,7 +1258,10 @@ mod tests {
     }
 
     fn tab_of(mut item: Item, owner: &str) -> Item {
-        if let ItemKind::Claude { tab_of, .. } | ItemKind::Shell { tab_of, .. } = &mut item.kind {
+        if let ItemKind::Claude { tab_of, .. }
+        | ItemKind::Shell { tab_of, .. }
+        | ItemKind::App { tab_of, .. } = &mut item.kind
+        {
             *tab_of = Some(owner.into());
         }
         item
@@ -1427,7 +1433,10 @@ mod tests {
         let s = tab_of(shell("s", "D:\\a", "cmd.exe"), "a");
         let alone = shell("t", "D:\\b", "cmd.exe");
         let items = [&a, &alone, &s];
-        assert_eq!(terminal_groups(&items), vec![vec![0, 2], vec![1]]);
+        assert_eq!(
+            tab_groups(&items, Item::is_terminal),
+            vec![vec![0, 2], vec![1]]
+        );
     }
 
     #[test]
@@ -1557,7 +1566,24 @@ mod tests {
         let d = tab_of(claude("d", "D:\\d", Resume::Latest, None), "b");
         let x = app("x", "notepad.exe", "", 0);
         let items = [&x, &a, &b, &c, &d];
-        assert_eq!(terminal_groups(&items), vec![vec![1, 2], vec![3], vec![4]]);
+        assert_eq!(
+            tab_groups(&items, Item::is_terminal),
+            vec![vec![1, 2], vec![3], vec![4]]
+        );
+    }
+
+    #[test]
+    fn folder_tabs_stay_in_their_explorer_window() {
+        let repos = app("r", "C:\\Windows\\explorer.exe", "\"D:\\Repos\"", 0);
+        let docs = tab_of(app("d", "C:\\Windows\\explorer.exe", "D:\\Docs", 0), "r");
+        let note = app("n", "notepad.exe", "", 0);
+        // 不是檔案總管的不能裝分頁：自己一個視窗。
+        let stray = tab_of(app("s", "C:\\Windows\\explorer.exe", "D:\\S", 0), "n");
+        let items = [&repos, &note, &docs, &stray];
+        assert_eq!(
+            tab_groups(&items, Item::is_folder_window),
+            vec![vec![0, 2], vec![3]]
+        );
     }
 
     #[test]
@@ -1569,21 +1595,21 @@ mod tests {
             OpenWindow {
                 hwnd: 1,
                 exe: "C:\\Other\\Chrome.exe".into(),
-                folder: None,
+                folders: Vec::new(),
                 web_app: None,
                 rect: (1900, 0, 800, 600),
             },
             OpenWindow {
                 hwnd: 2,
                 exe: "C:\\Chrome\\chrome.exe".into(),
-                folder: None,
+                folders: Vec::new(),
                 web_app: None,
                 rect: (10, 0, 800, 600),
             },
             OpenWindow {
                 hwnd: 3,
                 exe: "C:\\Chrome\\chrome.exe".into(),
-                folder: None,
+                folders: Vec::new(),
                 web_app: web_app_from_aumid("Chrome._crx_eilemenohkicgjd.UserData.Profile1"),
                 rect: (1000, 0, 800, 600),
             },
@@ -1602,25 +1628,13 @@ mod tests {
     }
 
     #[test]
-    fn explorer_with_tabs_uses_the_tab_named_in_its_title() {
-        let tabs = ["D:\\Repos".to_string(), "D:\\Projects".to_string()];
-        assert_eq!(
-            active_tab_folder(&tabs, "Projects 和 1 個其他索引標籤 - 檔案總管").as_deref(),
-            Some("D:\\Projects")
-        );
-        assert_eq!(
-            active_tab_folder(&tabs, "本機").as_deref(),
-            Some("D:\\Repos")
-        );
-    }
-
-    #[test]
     fn explorer_windows_must_show_the_same_folder() {
         let repos = app("r", "C:\\Windows\\explorer.exe", "\"D:\\Repos\"", 0);
+        // 開在背景分頁裡也算開著。
         let open = [OpenWindow {
             hwnd: 7,
             exe: "C:\\Windows\\explorer.exe".into(),
-            folder: Some("d:\\repos\\".into()),
+            folders: vec!["D:\\Projects".into(), "d:\\repos\\".into()],
             web_app: None,
             rect: (5000, 0, 800, 600),
         }];
