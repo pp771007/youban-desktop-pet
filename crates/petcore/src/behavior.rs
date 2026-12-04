@@ -1274,7 +1274,7 @@ impl Pet {
                     if self.start_climb_over(b, dir, env, now) {
                         return false;
                     }
-                    // 頂端上面沒空間翻過去：當成牆，轉頭。
+                    // 翻不過去（頂端上面沒空間、另一頭下不來）：當成牆，轉頭。
                     let wall = if dir > 0.0 { b.left } else { b.right };
                     self.bump = Some((
                         Glow::Wall {
@@ -2089,6 +2089,16 @@ impl Pet {
             return false;
         }
         let side = dir.signum();
+        // 另一頭貼著螢幕邊、翻過去也下不來：當成牆。不然爬上去就被一路送到最遠那頭，
+        // 往回走下來時卻只落在入口旁邊，下次往這邊走又被送回去，最後老是待在範圍頂上。
+        let lands = if side > 0.0 {
+            b.right + env.pet_half_width <= env.max_x
+        } else {
+            b.left - env.pet_half_width >= env.min_x
+        };
+        if !lands {
+            return false;
+        }
         self.x = if side > 0.0 { b.left } else { b.right };
         self.riding = None;
         self.set_mode(
@@ -3781,6 +3791,32 @@ pub(crate) mod tests {
             climbed && on_top && beyond,
             "climbed {climbed}, walked on top {on_top}, got down the far side {beyond}"
         );
+    }
+
+    /// 禁止範圍貼著螢幕邊：翻過去也下不來，當成牆轉頭，不爬上去（不然老是困在範圍頂上）。
+    #[test]
+    fn turns_back_at_a_forbidden_area_that_reaches_the_screen_edge() {
+        let mut env = env();
+        let block = Rect {
+            left: 1200.0,
+            top: 850.0,
+            right: env.wall_right,
+            bottom: 1000.0,
+        };
+        env.blocks = vec![block];
+        env.platforms = block_platforms(&env.blocks, env.ceiling, env.pet_height);
+        let mut now = 0.0;
+        let mut pet = Pet::new(1000.0, 1000.0, now, 3);
+        pet.start_demo(Demo::Walk { secs: 30.0 }, now, &env);
+        let mut bumped = false;
+        for _ in 0..(40.0 / DT) as usize {
+            now += DT as f64;
+            pet.update(now, DT, &env);
+            assert_ne!(pet.y, block.top, "climbed onto the area at x {}", pet.x);
+            // 身體的邊碰到範圍就轉頭：那時中心離範圍還有半個身寬。
+            bumped |= pet.x >= block.left - env.pet_half_width - 1.0 && pet.facing_left;
+        }
+        assert!(bumped, "walked up to the area and turned back");
     }
 
     #[test]
