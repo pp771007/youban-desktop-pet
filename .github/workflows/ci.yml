@@ -22,3 +22,12 @@ jobs:
 
       - name: 測試
         run: cargo test
+
+  # 設定畫面（無頭瀏覽器）：畫面改了、測試沒跟著改，這裡會紅。
+  ui:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 設定畫面測試
+        run: ./scripts/ui-test.ps1

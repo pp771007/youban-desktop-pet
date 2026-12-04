@@ -72,7 +72,7 @@ repo 的 `pets/` 一律放完整的桌寵包，開發時跑的就是完整版，
 
 ```
 cargo test                                         # 規則與邏輯（排程、假日、桌寵包、行為、模組）
-node crates/petsettings/ui-tests/settings.test.mjs # 設定畫面（無頭瀏覽器）
+node crates/petsettings/ui-tests/settings.test.mjs # 設定畫面（無頭瀏覽器；沒裝 Playwright 就跑 scripts\ui-test.ps1）
 target\debug\Youban.exe --soak 600                # 記憶體曲線要平
 ```
 

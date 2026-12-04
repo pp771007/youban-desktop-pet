@@ -2,3 +2,4 @@ target/
 crates/petsettings/gen/
 dist/
 __pycache__/
+crates/petsettings/ui-tests/node_modules/

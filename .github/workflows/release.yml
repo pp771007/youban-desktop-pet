@@ -65,6 +65,10 @@ jobs:
         if: steps.ci.outputs.need_test == 'true'
         run: cargo test
 
+      - name: 設定畫面測試（這個 commit 沒有 CI 紀錄時）
+        if: steps.ci.outputs.need_test == 'true'
+        run: ./scripts/ui-test.ps1
+
       - name: 裝 Inno Setup（做安裝程式用；語言檔要 6.5 以上）
         run: choco upgrade innosetup -y --no-progress
 
