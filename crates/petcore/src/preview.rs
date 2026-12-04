@@ -774,7 +774,7 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
                 last_state = pose.state;
                 anim_frame = 0;
                 anim_elapsed = 0.0;
-            } else if variant.durations_ms.len() > 1 {
+            } else if !pose.still && variant.durations_ms.len() > 1 {
                 anim_elapsed += frame_dt * 1000.0;
                 while anim_elapsed >= variant.durations_ms[anim_frame] as f32 {
                     anim_elapsed -= variant.durations_ms[anim_frame] as f32;

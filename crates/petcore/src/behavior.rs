@@ -638,6 +638,8 @@ pub struct Pose {
     pub zzz: Option<f32>,
     /// 貼在牆上（-1 左牆、1 右牆）：繪圖層把桌寵轉成腳貼著牆；`lift` 這時代表離牆的距離。
     pub climb: Option<f32>,
+    /// 動作停在目前這一格、不往下播：貼在牆上歇著時，爬牆的動作繼續播會像在原地空爬。
+    pub still: bool,
     /// 腳邊的紙箱（0 = 沒有）：繪圖層把箱子後半畫在桌寵後面、前半畫在前面。
     pub box_alpha: f32,
     /// 分身：繪圖層在桌寵後面左右各畫一隻，用跟本尊同一張圖。
@@ -1741,6 +1743,7 @@ impl Pet {
             flip: self.facing_left,
             zzz: None,
             climb: None,
+            still: false,
             box_alpha: 0.0,
             clones: None,
         };
@@ -1956,6 +1959,7 @@ impl Pet {
             }
             Mode::Cling { side, until } => {
                 pose.climb = Some(side);
+                pose.still = true;
                 let b = (tau * t / 3.0).sin();
                 // 跳下來前先往牆壓低身體（預備動作）。
                 let windup = (1.0 - (until - now) as f32 / LEAP_WINDUP_SECS).clamp(0.0, 1.0);
@@ -3579,6 +3583,37 @@ pub(crate) mod tests {
         assert!(
             leapt_and_landed,
             "leapt off and landed back on the floor inside the screen"
+        );
+    }
+
+    #[test]
+    fn clinging_to_the_wall_holds_the_climb_frame_instead_of_climbing_in_place() {
+        let env = env();
+        let mut now = 0.0;
+        let mut pet = Pet::new(150.0, env.ground_y, now, 17);
+        pet.start_demo(Demo::ClimbLeft, now, &env);
+        let (mut rose, mut held) = (false, false);
+        for _ in 0..(20.0 / DT) as usize {
+            let y = pet.y;
+            now += DT as f64;
+            pet.update(now, DT, &env);
+            if pet.state() != states::CLIMB {
+                break;
+            }
+            let still = pet.pose(now).still;
+            if pet.y == y {
+                assert!(
+                    still,
+                    "stopped on the wall at {y} but still climbing in place"
+                );
+                held = true;
+            } else {
+                rose |= !still;
+            }
+        }
+        assert!(
+            rose && held,
+            "climbed up {rose}, then clung to the wall {held}"
         );
     }
 

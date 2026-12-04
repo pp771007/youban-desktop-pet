@@ -2570,7 +2570,7 @@ impl App {
         self.effects.prune(now);
 
         let pose = self.pet.pose(now);
-        self.advance_anim(pose.state, dt);
+        self.advance_anim(pose.state, if pose.still { 0.0 } else { dt });
         let variant = &self.sprites.states[&self.anim.source].variants[self.anim.variant];
         let frame = &variant.frames[self.anim.frame];
         let procedural = !self.anim.own || variant.procedural;
