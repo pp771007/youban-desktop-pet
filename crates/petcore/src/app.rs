@@ -48,7 +48,7 @@ use crate::card_stack::{self, CardStack};
 use crate::chatter::{self, Chatter, ChatterSaved, Moment, Say};
 use crate::countdown::{self, Countdown};
 use crate::critter::{Critter, CritterKind, CritterPainter, Sky};
-use crate::effects::{Effects, WeatherFx};
+use crate::effects::{Effects, GroundPuff, WeatherFx};
 use crate::focus_module::{self, FocusModule};
 use crate::glow::{GlowPainter, GlowStyle};
 use crate::holiday_sync::{self, WM_HOLIDAYS_UPDATED};
@@ -514,6 +514,9 @@ struct App {
     critter: Option<Critter>,
     critter_hwnd: HWND,
     critter_painter: CritterPainter,
+    /// 點心、球落地的煙與它的視窗（滑鼠點得穿）。
+    puff_hwnd: HWND,
+    puff: GroundPuff,
     /// 下一隻小蟲什麼時候來（這次執行的秒數）、上一隻是哪一種。
     next_critter_at: f64,
     /// 下一次看要不要在頭上演天氣（這次執行的秒數）。
@@ -565,7 +568,15 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
     let pack = load_pack_or_default(&pets_dir, &config.pet)?;
     log!("loaded pet '{}' ({} states)", pack.id, pack.states.len());
 
-    let (hwnd, card_hwnd, toy_hwnd, glow_hwnd, countdown_hwnd, critter_hwnd) = create_windows()?;
+    let Windows {
+        pet: hwnd,
+        card: card_hwnd,
+        toy: toy_hwnd,
+        glow: glow_hwnd,
+        countdown: countdown_hwnd,
+        critter: critter_hwnd,
+        puff: puff_hwnd,
+    } = create_windows()?;
     let gfx = Gfx::new()?;
     let wic = Wic::new()?;
     let renderer = PetRenderer::new(&gfx)?;
@@ -671,6 +682,8 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         critter: None,
         critter_hwnd,
         critter_painter: CritterPainter::new(&gfx)?,
+        puff_hwnd,
+        puff: GroundPuff::new(&gfx)?,
         next_critter_at: CRITTER_EVERY_SECS.0 as f64,
         next_weather_fx_at: WEATHER_FX_EVERY_SECS.0 as f64,
         next_box_at: BOX_EVERY_SECS.0 as f64,
@@ -971,7 +984,7 @@ fn create_layered(class: PCWSTR, title: PCWSTR, instance: HINSTANCE) -> Result<H
     }
 }
 
-fn create_windows() -> Result<(HWND, HWND, HWND, HWND, HWND, HWND)> {
+fn create_windows() -> Result<Windows> {
     let instance = register_class(pet_class(), Some(pet_proc), IDC_HAND)?;
     register_class(CARD_CLASS, Some(card_proc), IDC_ARROW)?;
     register_class(TOY_CLASS, Some(toy_proc), IDC_HAND)?;
@@ -1006,21 +1019,42 @@ fn create_windows() -> Result<(HWND, HWND, HWND, HWND, HWND, HWND)> {
             GetWindowLongW(countdown, GWL_EXSTYLE) | WS_EX_TRANSPARENT.0 as i32,
         );
     }
-    // 飛來的小蟲：只是看的，滑鼠點下去穿過它。
+    // 飛來的小蟲、點心或球落地的煙：只是看的，滑鼠點下去穿過它。
     let critter = create_layered(GLOW_CLASS, w!("柚伴小蟲"), instance)?;
-    unsafe {
-        SetWindowLongW(
-            critter,
-            GWL_EXSTYLE,
-            GetWindowLongW(critter, GWL_EXSTYLE) | WS_EX_TRANSPARENT.0 as i32,
-        );
+    let puff = create_layered(GLOW_CLASS, w!("柚伴落地的煙"), instance)?;
+    for hwnd in [critter, puff] {
+        unsafe {
+            SetWindowLongW(
+                hwnd,
+                GWL_EXSTYLE,
+                GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT.0 as i32,
+            );
+        }
     }
     // 設定程式（可能不是系統管理員權限）也要能送指令給以系統管理員權限執行的核心。
     unsafe {
         let _ = ChangeWindowMessageFilterEx(pet, WM_COPYDATA, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(pet, ipc::WM_COMMANDS_DONE, MSGFLT_ALLOW, None);
     }
-    Ok((pet, card, toy, glow, countdown, critter))
+    Ok(Windows {
+        pet,
+        card,
+        toy,
+        glow,
+        countdown,
+        critter,
+        puff,
+    })
+}
+
+struct Windows {
+    pet: HWND,
+    card: HWND,
+    toy: HWND,
+    glow: HWND,
+    countdown: HWND,
+    critter: HWND,
+    puff: HWND,
 }
 
 extern "system" fn glow_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -2119,6 +2153,7 @@ impl App {
         if self.hidden {
             FPS_HIDDEN
         } else if self.effects.active()
+            || self.puff.active()
             || self.transition.is_some()
             || self
                 .area_preview
@@ -2206,11 +2241,11 @@ impl App {
             .as_ref()
             .map(DecideSlot::layers)
             .unwrap_or_default();
-        // 小蟲飛在桌寵前面。
+        // 小蟲飛在桌寵前面；落地的煙蓋在點心、球上面。
         for hwnd in [self.glow_hwnd]
             .into_iter()
             .chain(slips)
-            .chain([below, above])
+            .chain([below, above, self.puff_hwnd])
             .chain(paper)
             .chain([self.critter_hwnd, self.countdown.hwnd(), self.card_hwnd])
             .chain(note)
@@ -2593,6 +2628,7 @@ impl App {
         self.renderer.canvas.present(self.hwnd, origin, 1.0)?;
         self.update_decide(now, dt, &env)?;
         self.update_toy(now, dt)?;
+        self.puff.update(self.puff_hwnd, now)?;
         self.update_critter(now, dt)?;
         Ok(())
     }
@@ -2947,8 +2983,9 @@ impl App {
             px_per_dip: self.sprites.dpi as f32 / BASE_DPI as f32,
         };
         let landed = slot.toy.update(dt, &world);
-        if landed {
-            self.effects.spawn(Emote::Dust, now);
+        // 煙冒在落地的地方；還沒散完的那陣不蓋掉（接著的小彈跳不再冒）。
+        if landed && !self.puff.active() {
+            self.puff.spawn(slot.toy.x, slot.toy.y, slot.toy.size, now);
         }
         let played_out =
             !slot.toy.kind.is_food() && slot.toy.kicks >= BALL_MAX_KICKS && slot.toy.resting;

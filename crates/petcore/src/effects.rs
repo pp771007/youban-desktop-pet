@@ -9,7 +9,13 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::core::Result;
 use windows_numerics::{Matrix3x2, Vector2};
 
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
+};
+
 use crate::behavior::Emote;
+use crate::render::{Canvas, Gfx, TRANSPARENT};
 use crate::sprites::Wic;
 use crate::theme;
 
@@ -292,6 +298,112 @@ impl Effects {
 
     pub fn active(&self) -> bool {
         !self.list.is_empty() || self.weather.is_some()
+    }
+}
+
+/// 一團落地的煙往外、往上、往下各伸到多遠（以 `Anchor::height` 計，從腳底中心算）。
+fn dust_reach() -> (f32, f32, f32) {
+    DUST_PUFFS
+        .iter()
+        .fold((0.0f32, 0.0f32, 0.0f32), |(side, up, down), p| {
+            let (sin, cos) = p.angle_deg.to_radians().sin_cos();
+            let half = p.size / 2.0;
+            (
+                side.max(DUST_START_X + p.reach * cos + half),
+                up.max(DUST_START_Y + p.reach * sin + half),
+                down.max(half - DUST_START_Y),
+            )
+        })
+}
+
+/// 點心、球落地的那一陣煙：自己一個小視窗（滑鼠點得穿），擺在落地的地方，煙散了就藏起來。
+/// 桌寵的特效畫在桌寵的視窗裡、以牠的腳為準，畫不到別的地方。
+pub struct GroundPuff {
+    canvas: Canvas,
+    painter: EffectPainter,
+    effects: Effects,
+    /// 落地點（螢幕座標，東西的底部中心）。
+    at: (f32, f32),
+    /// 煙照多高的桌寵來畫：讓煙剛好從東西的兩側冒出來。
+    height: f32,
+}
+
+impl GroundPuff {
+    pub fn new(gfx: &Gfx) -> Result<Self> {
+        Ok(Self {
+            canvas: Canvas::new(gfx)?,
+            painter: EffectPainter::new()?,
+            effects: Effects::default(),
+            at: (0.0, 0.0),
+            height: 0.0,
+        })
+    }
+
+    /// `width`：落地的東西多寬（實體像素）。
+    pub fn spawn(&mut self, x: f32, y: f32, width: f32, now: f64) {
+        self.effects = Effects::default();
+        self.effects.spawn(Emote::Dust, now);
+        self.at = (x, y);
+        self.height = width / (2.0 * DUST_START_X);
+    }
+
+    pub fn active(&self) -> bool {
+        self.effects.active()
+    }
+
+    /// 畫進畫布（不貼到視窗）；回傳視窗該擺在螢幕的哪裡。
+    fn draw(&mut self, now: f64) -> Result<POINT> {
+        let h = self.height;
+        let (side, up, down) = dust_reach();
+        let (w, ht) = ((2.0 * side * h).ceil(), ((up + down) * h).ceil());
+        self.canvas.ensure_size(w as i32, ht as i32)?;
+        let feet = Vector2 {
+            X: w / 2.0,
+            Y: up * h,
+        };
+        let anchor = Anchor {
+            head: Vector2 {
+                X: feet.X,
+                Y: feet.Y - h,
+            },
+            feet,
+            height: h,
+            facing_left: false,
+        };
+        let rt = self.canvas.target();
+        unsafe {
+            self.canvas.rt.BeginDraw();
+            self.canvas.rt.Clear(Some(&TRANSPARENT));
+        }
+        let drawn = self.painter.draw(&rt, &self.effects, now, anchor);
+        unsafe { self.canvas.rt.EndDraw(None, None)? };
+        drawn?;
+        Ok(POINT {
+            x: (self.at.0 - feet.X).round() as i32,
+            y: (self.at.1 - feet.Y).round() as i32,
+        })
+    }
+
+    /// 畫一格；煙散了就把視窗藏起來。
+    pub fn update(&mut self, hwnd: HWND, now: f64) -> Result<()> {
+        if !self.effects.active() {
+            return Ok(());
+        }
+        self.effects.prune(now);
+        if !self.effects.active() {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            return Ok(());
+        }
+        let origin = self.draw(now)?;
+        self.canvas.present(hwnd, origin, 1.0)?;
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+        Ok(())
     }
 }
 
