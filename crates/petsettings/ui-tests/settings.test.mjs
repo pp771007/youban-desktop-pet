@@ -36,9 +36,26 @@ function mockBackend(tokens) {
   const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const LUNAR_DAYS = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
   const db = {
-    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], autoUpdate: true, announceNewWindows: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', features: { reminders: true, windowRestore: true, focus: true, relay: true, weather: false } },
+    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false } },
     // 氣象署授權碼（真的存在 Windows 認證管理員）。
     cwaKey: null,
+    // 工作區：一個程式、一個 Claude、一個開在 Claude 那個視窗裡的命令列分頁。
+    workspaces: {
+      list: [{
+        id: 'work', name: '上班', items: [
+          { id: 'np', kind: 'app', title: '記事本', exe: 'C:\\Windows\\notepad.exe', args: '', cwd: '', left: 0, top: 0, width: 800, height: 600, maximized: false },
+          { id: 'cl', kind: 'claude', title: 'my-app', folder: 'D:\\Repos\\my-app', resume: 'latest', session: 's-old', args: '', shell: 'powershell.exe', tabOf: null, left: 800, top: 0, width: 1100, height: 1000, maximized: true },
+          { id: 'sh', kind: 'shell', title: '建置', folder: 'D:\\Repos\\my-app', shell: 'cmd.exe', tabOf: 'cl', left: 800, top: 0, width: 1100, height: 1000, maximized: false },
+        ],
+      }],
+    },
+    // 核心追到的：Claude 最後那場、命令列最後的資料夾（petsettings::workspaces::Hints）。
+    workspaceHints: { sessions: { cl: { id: 's-new', title: '修登入' } }, folders: { sh: 'D:\\Repos\\my-app\\src' } },
+    // 「存下目前的視窗」掃到的：記事本這套已經有了，小算盤沒有。
+    captured: [
+      { id: 'c-np', kind: 'app', title: '記事本', exe: 'C:\\Windows\\notepad.exe', args: '', cwd: '', left: 10, top: 20, width: 700, height: 500, maximized: false },
+      { id: 'c-calc', kind: 'app', title: '小算盤', exe: 'C:\\Windows\\calc.exe', args: '', cwd: '', left: 50, top: 60, width: 320, height: 500, maximized: false },
+    ],
     file: {
       reminders: [
         { id: 'a', title: '喝水', enabled: true, time: '14:00', repeat: { kind: 'daily' }, holiday: 'normal', startDate: '2026-01-01' },
@@ -78,7 +95,7 @@ function mockBackend(tokens) {
   const handlers = {
     initial_page: () => null,
     tokens: () => tokens,
-    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', devBuild: Boolean(window.__devBuild), lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [[5, '5 分鐘'], [10, '10 分鐘'], [15, '15 分鐘'], [30, '30 分鐘'], [60, '1 小時'], [120, '2 小時']], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update'] }),
+    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', devBuild: Boolean(window.__devBuild), lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9 }),
     // 真的換算在 Rust（petkit::anniversary 有測）；這裡只回固定的「下一次在 2027/4/11、還有 12 天」。
     anniversary_info: ({ anniversary: a }) => ({
       label: a.date.calendar === 'lunar' ? `農曆${a.date.leap ? '閏' : ''}${LUNAR_MONTHS[a.date.month - 1]}${LUNAR_DAYS[a.date.day - 1]}` : `國曆 ${a.date.month}/${a.date.day}`,
@@ -167,6 +184,14 @@ function mockBackend(tokens) {
     // `locateError` 設成 `LocateError` 的值就模擬定位失敗。
     locate_town: () => { if (db.locateError) throw db.locateError; return '66000060'; },
     open_location_settings: () => { db.calls.push({ cmd: 'open_location_settings' }); },
+    load_workspaces: () => structuredClone(db.workspaces),
+    save_workspaces: ({ list }) => { db.workspaces = structuredClone(list); },
+    workspace_hints: () => structuredClone(db.workspaceHints),
+    // 拿得到圖示的只有記事本（真的向系統要，見 src/app_icons.rs）。
+    workspace_icons: ({ items }) => Object.fromEntries(items.filter((i) => i.exe?.endsWith('notepad.exe')).map((i) => [i.id, png])),
+    capture_windows: () => structuredClone(db.captured),
+    claude_sessions: () => [{ id: 's-new', title: '修登入', modified: Date.parse('2026-12-03T10:00:00') }, { id: 's-old', title: '', modified: Date.parse('2026-12-01T10:00:00') }],
+    pick_path: ({ folder }) => (folder ? 'D:\\Repos\\other' : 'C:\\Tools\\tool.exe'),
   };
   // 後端主動發的事件（例：`src/watch.rs` 的 open-page）。
   db.emit = (name, payload) => (listeners[name] || []).forEach((cb) => cb({ payload }));
@@ -197,6 +222,8 @@ for (const scheme of ['light', 'dark']) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(mockBackend, tokens);
+  // 下面從提醒頁開始測；沒停過的話第一次會開桌寵頁
+  await page.addInitScript(() => localStorage.setItem('lastPage', 'reminders'));
   await page.goto(pageUrl);
   await page.waitForSelector('.list-row');
 
@@ -205,28 +232,20 @@ for (const scheme of ['light', 'dark']) {
     const rows = await page.locator('.card.list').first().locator('.list-row').allInnerTexts();
     check(rows[0].includes('喝水') && rows[0].includes('每天'), 'enabled reminder listed first with repeat summary');
     check(rows[1].includes('已暫停') && rows[1].includes('遇假日提前'), 'paused reminder shows paused and holiday policy');
-    await page.getByRole('checkbox', { name: '提醒音' }).click({ force: true });
-    check(await page.evaluate(() => window.__mock.config.reminderSound) === false, 'reminder sound switch writes config');
+    // 休息提醒的設定都在提醒頁；提醒音這類所有框共用的在一般頁，提醒頁底下一行連過去
     await page.getByRole('button', { name: '30 分' }).click();
     check(await page.evaluate(() => window.__mock.config.restEveryMinutes) === 30, 'rest reminder interval writes config');
-    await page.locator('#reminder-style .setting', { hasText: '提示框' }).getByRole('button', { name: '看看樣子' }).click();
-    check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'testReminder' && c.style === 'notice')), 'notice preview shows a notice on the pet');
-    // 第一眼只有提醒音、看看樣子、休息提醒的開關與間隔；全螢幕、「稍後」、休息提醒怎麼跳收在更多設定裡
-    check(!(await page.getByText('全螢幕時照樣跳出來').isVisible()) && !(await page.getByText('休息提醒的跳出方式').isVisible()), 'rarely changed reminder options start tucked away');
-    await page.locator('.more > summary', { hasText: '「稍後」的時間' }).click();
-    await page.waitForFunction(() => state.moreOpen.reminders);
-    await page.locator('.setting', { hasText: '休息提醒的跳出方式' }).getByRole('button', { name: '要按完成' }).click();
+    const restCard = page.locator('.section', { hasText: '休息提醒' });
+    await restCard.locator('.setting', { hasText: '跳出方式' }).getByRole('button', { name: '要按完成' }).click();
     check(await page.evaluate(() => window.__mock.config.restStyle) === 'confirm', 'rest reminder card style writes config');
-    await page.getByRole('checkbox', { name: '全螢幕時照樣跳出來' }).click({ force: true });
-    check(await page.evaluate(() => window.__mock.config.remindInFullscreen) === true, 'remind-in-fullscreen switch writes config');
-    // 「稍後」的時間：1 小時換成 10 分鐘 → 由小排到大存起來，別格選走的不能再選
-    await page.getByRole('combobox', { name: '「稍後」第 3 個時間' }).selectOption({ label: '10 分鐘' });
-    const snooze = await page.evaluate(() => window.__mock.config.snoozeMinutes.join());
-    const takenDisabled = await page.getByRole('combobox', { name: '「稍後」第 1 個時間' }).locator('option', { hasText: '15 分鐘' }).isDisabled();
-    check(snooze === '5,10,15' && takenDisabled, `snooze times save sorted and can't repeat (${snooze})`);
-    if (shotDir) await page.locator('.more', { hasText: '「稍後」的時間' }).screenshot({ path: path.join(shotDir, 'settings-snooze-light.png') });
+    check(!(await page.getByRole('checkbox', { name: '提醒音' }).count()) && await page.locator('.tab-foot').getByText('提醒音').isVisible(), 'shared box settings live on the general page, the reminders page points there');
     await page.getByRole('checkbox', { name: '休息提醒' }).click({ force: true });
-    check(await page.evaluate(() => window.__mock.config.restReminder) === false && !(await page.getByText('連續用多久').isVisible()) && !(await page.getByText('休息提醒的跳出方式').isVisible()), 'turning the rest reminder off hides its options');
+    check(await page.evaluate(() => window.__mock.config.restReminder) === false && !(await page.getByText('連續用多久').isVisible()) && !(await restCard.getByText('跳出方式').isVisible()), 'turning the rest reminder off hides its options');
+    await page.locator('.tab-foot').getByRole('button', { name: '去設定' }).click();
+    await page.waitForFunction(() => state.page === 'general');
+    check(await page.locator('#boxes').isVisible(), 'the link opens the shared box settings');
+    await page.locator('.nav-item[data-page="reminders"]').click();
+    await page.waitForSelector('.list-row');
 
     // 新增：沒填內容不能存；工作日沒有「遇到假日」；存檔寫出正確的 JSON
     await page.getByRole('button', { name: '新增提醒' }).first().click();
@@ -304,7 +323,7 @@ for (const scheme of ['light', 'dark']) {
 
     // 分頁：一進來是「提醒」；假日、紀念日各在自己的分頁；右上角的新增按鈕跟著分頁換
     const selectedTab = () => page.locator('[role=tab][aria-selected=true]').getAttribute('id');
-    check(await selectedTab() === 'tab-reminders' && !(await page.getByText('國定假日與補班').isVisible()) && await page.getByText('提醒方式').isVisible(), 'reminders tab comes first, holidays are not on it');
+    check(await selectedTab() === 'tab-reminders' && !(await page.getByText('國定假日與補班').isVisible()) && await page.getByRole('heading', { name: '休息提醒' }).isVisible(), 'reminders tab comes first, holidays are not on it');
     await page.locator('#tab-days').click();
     check(await page.getByText('國定假日與補班').isVisible() && await page.getByRole('button', { name: /^新增/ }).count() === 0, 'holidays tab has no add button at the top');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-days-tab-light.png') });
@@ -402,9 +421,10 @@ for (const scheme of ['light', 'dark']) {
     await page.waitForSelector('.drawer:not(.open)');
     check(await page.evaluate(() => window.__mock.file.anniversaries.map((a) => a.title).join()) === '媽媽生日', 'anniversary deleted after confirming');
     await page.waitForFunction(() => document.getElementById('drawer').getBoundingClientRect().left >= window.innerWidth);
-    // 紀念日分頁底下那行帶到「提醒」分頁的提醒方式
+    // 紀念日的框跟提醒共用一般頁的設定：底下那行一樣帶過去
     await page.getByRole('button', { name: '去設定' }).click();
-    check(await selectedTab() === 'tab-reminders' && await page.locator('#reminder-style').isVisible(), '去設定 goes to the reminders tab and its 提醒方式');
+    await page.waitForFunction(() => state.page === 'general');
+    check(await page.locator('#boxes').isVisible(), '去設定 under anniversaries opens the shared box settings');
 
     // 桌寵：換一隻寫進設定
     await page.locator('.nav-item[data-page="pets"]').click();
@@ -635,6 +655,67 @@ for (const scheme of ['light', 'dark']) {
     // 抽屜滑出去之前還蓋在右半邊，下面的 force click 會點到它。
     await page.waitForFunction(() => document.getElementById('drawer').getBoundingClientRect().left >= window.innerWidth);
 
+    // 工作區：分頁排在它的視窗底下；Claude 寫追到的最後那場、命令列寫最後的資料夾；拿得到圖示的用程式自己的
+    const drawerGone = () => page.waitForFunction(() => document.getElementById('drawer').getBoundingClientRect().left >= window.innerWidth);
+    await page.locator('.nav-item[data-page="workspaces"]').click();
+    const work = page.locator('.section', { hasText: '上班' });
+    // 用標題找那一列（命令列的資料夾裡也有 my-app）
+    const wsRow = (title) => work.locator('.list-row').filter({ has: page.locator('.row-title', { hasText: new RegExp(`^${title}$`) }) });
+    await work.locator('.list-row img').first().waitFor();
+    const wsRows = await work.locator('.list-row.clickable').allInnerTexts();
+    check(wsRows.length === 3 && wsRows[0].includes('記事本') && wsRows[1].includes('修登入') && wsRows[1].includes('最大化') && wsRows[2].includes('分頁') && wsRows[2].includes('D:\\Repos\\my-app\\src'), `workspace items list tabs under their window with the last session and folder (${wsRows.join(' | ')})`);
+    check(await wsRow('記事本').locator('img').count() === 1 && await wsRow('my-app').locator('img').count() === 0, 'an item shows its program icon when there is one');
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-workspaces-light.png') });
+    // 全部開啟；勾了幾項就只開那幾項
+    await work.getByRole('button', { name: '全部開啟' }).click();
+    check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'openWorkspace' && c.id === 'work' && !c.items)), 'open all sends the whole workspace');
+    await page.getByRole('checkbox', { name: '選 記事本' }).check();
+    await work.getByRole('button', { name: '開啟 1 項' }).click();
+    check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'openWorkspace' && c.items?.join() === 'np')), 'opening checked items sends only those');
+    // 存下目前的視窗：要有名字才能存，掃到的全部先勾好
+    await page.getByRole('button', { name: '存下目前的視窗' }).click();
+    await page.waitForSelector('.drawer.open');
+    check(await page.locator('#capture-save').isDisabled(), 'a new workspace needs a name');
+    await page.locator('#ws-name').fill('下班');
+    await page.locator('#capture-save').click();
+    await drawerGone();
+    const home = await page.evaluate(() => window.__mock.workspaces.list.find((w) => w.name === '下班'));
+    check(home?.items.map((i) => i.title).join() === '記事本,小算盤', 'saving current windows makes a workspace of the picked ones');
+    // 加入目前的視窗：這套已經有的預設不勾
+    await work.getByRole('button', { name: '加入目前的視窗' }).click();
+    await page.waitForSelector('.drawer.open');
+    const captureBox = (title) => page.locator('.drawer .list-row', { hasText: title }).getByRole('checkbox');
+    check(!(await captureBox('記事本').isChecked()) && await captureBox('小算盤').isChecked(), 'adding windows leaves the ones already in the workspace unchecked');
+    await page.locator('#capture-save').click();
+    await drawerGone();
+    check(await page.evaluate(() => window.__mock.workspaces.list[0].items.map((i) => i.id).join()) === 'np,cl,sh,c-calc', 'adding windows appends the picked ones');
+    // Claude 那項：改成固定一場，從這個資料夾的對話裡挑
+    await wsRow('my-app').click();
+    await page.waitForSelector('.drawer.open');
+    check(await page.locator('.drawer').getByText('上次：修登入').isVisible(), 'a Claude item shows which conversation it will resume');
+    await page.locator('.drawer').getByRole('button', { name: '固定一場' }).click();
+    await page.getByRole('combobox', { name: '固定接哪一場' }).selectOption('s-new');
+    await page.locator('#item-save').click();
+    await drawerGone();
+    const claudeItem = await page.evaluate(() => window.__mock.workspaces.list[0].items.find((i) => i.id === 'cl'));
+    check(claudeItem.resume === 'pinned' && claudeItem.session === 's-new', `pinning a conversation saves it (${claudeItem.resume} ${claudeItem.session})`);
+    // 分頁沒有自己的位置；改成自己一個視窗才有
+    await wsRow('建置').click();
+    await page.waitForSelector('.drawer.open');
+    const hadPlace = await page.locator('#it-left').count();
+    await page.locator('#it-tab').selectOption({ label: '自己一個視窗' });
+    check(hadPlace === 0 && await page.locator('#it-left').isVisible(), 'a tab has no position until it gets its own window');
+    await page.locator('#item-save').click();
+    await drawerGone();
+    check(await page.evaluate(() => window.__mock.workspaces.list[0].items.find((i) => i.id === 'sh').tabOf) === null, 'moving a tab to its own window saves it');
+    // 刪掉一套要先確認
+    await page.locator('.section', { hasText: '下班' }).getByRole('button', { name: '編輯' }).click();
+    await page.waitForSelector('.drawer.open');
+    await page.locator('.drawer').getByRole('button', { name: '刪除' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click();
+    await drawerGone();
+    check(await page.evaluate(() => window.__mock.workspaces.list.map((w) => w.name).join()) === '上班', 'a workspace is deleted after confirming');
+
     // 一般：開機啟動失敗要顯示原因、開關回到關
     await page.locator('.nav-item[data-page="general"]').click();
     // 用 click 不用 check：失敗後開關會彈回「關」，check() 會一直等它變成「開」。
@@ -646,6 +727,31 @@ for (const scheme of ['light', 'dark']) {
     await page.getByRole('checkbox', { name: '自動更新' }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.autoUpdate) === false && await page.getByText('目前版本 0.1.0').isVisible(), 'auto update switch writes config and shows version');
     check((await page.locator('.sidebar-foot').innerText()).includes('0.1.0'), 'sidebar shows the version');
+
+    // 跳出來的框（所有功能共用）：提醒音、全螢幕寫進設定
+    await page.getByRole('checkbox', { name: '提醒音' }).click({ force: true });
+    check(await page.evaluate(() => window.__mock.config.reminderSound) === false, 'reminder sound switch writes config');
+    await page.getByRole('checkbox', { name: '全螢幕時照樣跳出來' }).click({ force: true });
+    check(await page.evaluate(() => window.__mock.config.remindInFullscreen) === true, 'remind-in-fullscreen switch writes config');
+    // 「稍後」的時間：點一下加入、由小排到大存起來，樣板上展開的那格跟著變；滿 6 個就不能再加，至少留 1 個
+    const confirmDemo = page.locator('.box-demo', { hasText: '確認框' });
+    const snoozeChip = (label) => page.getByRole('group', { name: '按「稍後」可以選' }).getByRole('button', { name: label, exact: true });
+    const snoozed = () => page.evaluate(() => window.__mock.config.snoozeMinutes.join());
+    await snoozeChip('10 分鐘').click();
+    const shown = await confirmDemo.locator('.mock-card').nth(1).locator('.mock-btn').allInnerTexts();
+    check(await snoozed() === '5,10,15,60' && shown.join() === '5 分鐘,10 分鐘,15 分鐘,1 小時', `a picked snooze time is saved in order and shows on the card (${await snoozed()} / ${shown})`);
+    await snoozeChip('1 分鐘').click();
+    await snoozeChip('2 小時').click();
+    check(await snoozed() === '1,5,10,15,60,120' && await snoozeChip('3 分鐘').isDisabled() && (await confirmDemo.innerText()).includes('6/6'), 'six snooze times is the most');
+    if (shotDir) await confirmDemo.screenshot({ path: path.join(shotDir, 'settings-snooze-light.png') });
+    for (const label of ['1 分鐘', '10 分鐘', '15 分鐘', '1 小時', '2 小時']) await snoozeChip(label).click();
+    check(await snoozed() === '5' && await snoozeChip('5 分鐘').isDisabled(), 'the last snooze time cannot be taken away');
+    // 提示框：留多久寫進設定、樣板的倒數圈跟著跑；看看樣子在桌寵頭上跳一個
+    const noticeDemo = page.locator('.box-demo', { hasText: '提示框' });
+    await noticeDemo.getByRole('button', { name: '30 秒' }).click();
+    check(await page.evaluate(() => window.__mock.config.noticeSecs) === 30 && (await noticeDemo.locator('.mock-close').getAttribute('style')).includes('30s'), 'notice time writes config and the sample counts it down');
+    await noticeDemo.getByRole('button', { name: '看看樣子' }).click();
+    check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'testReminder' && c.style === 'notice')), 'notice preview shows a notice on the pet');
 
     // 外觀：系統是淺色時選「深色」整個畫面變深、寫進設定；選回「跟著系統」又變淺
     const rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
@@ -674,7 +780,7 @@ for (const scheme of ['light', 'dark']) {
     check(await page.locator('.nav-item[data-page="reminders"].off').count() === 1, 'turned-off feature is dimmed in the sidebar');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-feature-off-light.png') });
     await page.getByRole('checkbox', { name: '提醒', exact: true }).click({ force: true });
-    check(await page.evaluate(() => window.__mock.config.features.reminders) === true && await page.getByText('喝水').isVisible(), 'feature turned back on from its page');
+    check(await page.evaluate(() => window.__mock.config.features.reminders) === true && !(await page.getByText('提醒已關閉').isVisible()) && await page.getByRole('tablist').isVisible(), 'feature turned back on from its page');
     check(await page.locator('.nav-item.off').count() === 0, 'sidebar no longer dimmed');
     await page.locator('.nav-item[data-page="general"]').click();
 
