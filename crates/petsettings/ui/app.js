@@ -2042,7 +2042,8 @@ function locateError() {
   const e = state.locate.error;
   if (!e) return null;
   if (e === 'denied') {
-    return h('div', { class: 'setting-error' }, 'Windows 的定位沒開 ', h('button', { class: 'link', onclick: () => invoke('open_location_settings') }, '打開定位設定'));
+    return h('div', { class: 'error-action' }, h('span', { class: 'setting-error' }, 'Windows 的定位沒開'),
+      h('button', { class: 'btn btn-secondary btn-small', onclick: () => invoke('open_location_settings') }, icon('settings'), '打開定位設定'));
   }
   return h('div', { class: 'setting-error' }, e === 'outsideTaiwan' ? '目前位置不在台灣，請直接選縣市' : '找不到目前位置，請直接選縣市');
 }
@@ -2084,7 +2085,7 @@ function cwaKeyRow() {
   return h('div', { class: 'setting' },
     h('div', { class: 'setting-main' },
       h('div', { class: 'setting-title' }, '授權碼'),
-      k.error ? h('div', { class: 'setting-error' }, k.error) : h('button', { class: 'link', onclick: () => invoke('open_cwa_site') }, '去氣象署申請')),
+      k.error ? h('div', { class: 'setting-error' }, k.error) : h('button', { class: 'btn btn-secondary btn-small setting-action', onclick: () => invoke('open_cwa_site') }, '去氣象署申請')),
     h('div', { class: 'row' }, input, h('button', { class: 'btn btn-primary btn-small', disabled: k.saving, onclick: save }, '儲存')));
 }
 
@@ -2133,7 +2134,7 @@ function mockCard({ iconName, time, title, buttons = [], back = false, ring = fa
     h('div', { class: 'mock-head' },
       h('span', { class: 'mock-tile' }, icon(iconName)),
       h('div', { class: 'mock-text' },
-        h('div', { class: 'mock-time' }, h('span', {}, time), back ? h('span', { class: 'mock-back' }, '返回') : null),
+        h('div', { class: 'mock-time' }, h('span', {}, time), back ? h('span', { class: 'mock-back' }, icon('chevron-left'), '返回') : null),
         h('div', { class: 'mock-title' }, title)),
       ring ? h('span', { class: 'mock-close', style: `--secs:${state.config.noticeSecs}s` }, icon('x')) : null),
     buttons.length ? h('div', { class: 'mock-buttons' }, buttons.map(([label, primary, pointed]) =>

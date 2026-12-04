@@ -74,6 +74,14 @@ const BADGE_HEIGHT_DIP: f32 = 20.0;
 const ROWS_MAX: usize = 5;
 const ROW_HEIGHT_DIP: f32 = 32.0;
 const ROW_GLYPH_DIP: f32 = 16.0;
+/// 小一號的次要鈕（`Look::Chip`）：箭頭多大、跟字隔多遠。左右留 `SPACE_2`、上下留 `SPACE_1`。
+const CHIP_GLYPH_DIP: f32 = 14.0;
+const CHIP_GAP_DIP: f32 = 2.0;
+
+/// 小一號的次要鈕排得下 `text_w` 寬的字要多寬（含箭頭與左右留白）。
+fn chip_width(text_w: f32, s: f32) -> f32 {
+    theme::SPACE_2 * s * 2.0 + (CHIP_GLYPH_DIP + CHIP_GAP_DIP) * s + text_w
+}
 const ROW_DONE_DIP: f32 = 24.0;
 /// 框剛換上來多久內按鈕按了不算：滑鼠正移過去、還沒碰到，框就換掉時，不會按到新的那個。
 const PRESS_GUARD_SECS: f64 = 0.5;
@@ -336,8 +344,12 @@ enum Look {
     Check,
     /// 清單的一整列（滑過時底色變深）。
     Row,
-    /// 「還有 N 則」。
-    Link,
+    /// 小一號的次要鈕：箭頭＋說明文字（「稍後」展開後的「‹ 返回」、清單的「還有 N 則 ›」）。
+    /// `trailing`：箭頭在字的後面。
+    Chip {
+        icon: Icon,
+        trailing: bool,
+    },
     /// 「+N」。
     Badge,
     /// 整個框（`Shown::opens`）：滑過時框的外框變深。
@@ -778,18 +790,22 @@ impl CardPainter {
             if more > 0 {
                 let label = format!("還有 {more} 則");
                 let (_, w, h) = self.text(&label, &caption, inner_w, Some(1.0))?;
+                let bottom = y + h + theme::SPACE_1 * s * 2.0;
                 buttons.push(Button {
                     rect: D2D_RECT_F {
                         left,
                         top: y,
-                        right: left + w,
-                        bottom: y + h,
+                        right: left + chip_width(w, s),
+                        bottom,
                     },
                     label,
                     press: Press::More(link),
-                    look: Look::Link,
+                    look: Look::Chip {
+                        icon: Icon::ChevronRight,
+                        trailing: true,
+                    },
                 });
-                y += h;
+                y = bottom;
             }
             Ok(y)
         };
@@ -801,23 +817,28 @@ impl CardPainter {
                 snooze_open,
                 icon,
             } => {
-                // 「稍後」展開時，時間那一行的右邊放「返回」，按錯了回得去。
+                // 「稍後」展開時，時間那一行的右邊放「‹ 返回」，按錯了回得去。鈕比字高，上下多出來的伸進框的留白。
                 let mut time_w = text_w;
                 if *snooze_open {
                     let (_, w, h) = self.text(SNOOZE_BACK, &caption, inner_w, Some(1.0))?;
+                    let pad_y = theme::SPACE_1 * s;
+                    let width = chip_width(w, s);
                     let right = left + inner_w;
                     buttons.push(Button {
                         rect: D2D_RECT_F {
-                            left: right - w,
-                            top: y,
+                            left: right - width,
+                            top: y - pad_y,
                             right,
-                            bottom: y + h,
+                            bottom: y + h + pad_y,
                         },
                         label: SNOOZE_BACK.to_string(),
                         press: wrap(CardAction::CloseSnooze),
-                        look: Look::Link,
+                        look: Look::Chip {
+                            icon: Icon::ChevronLeft,
+                            trailing: false,
+                        },
                     });
-                    time_w = (text_w - w - theme::SPACE_2 * s).max(0.0);
+                    time_w = (text_w - width - theme::SPACE_2 * s).max(0.0);
                 }
                 let (t, _, h) = self.text(time, &caption, time_w, Some(1.0))?;
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Muted));
@@ -1355,7 +1376,7 @@ impl CardPainter {
                 let r = (b.rect.right - b.rect.left) / 2.0;
                 let label: Vec<u16> = b.label.encode_utf16().collect();
                 match b.look {
-                    Look::Primary | Look::Secondary => {
+                    Look::Primary | Look::Secondary | Look::Chip { .. } => {
                         let (fill, ink) = match (b.look == Look::Primary, down, over) {
                             (true, true, _) => (palette.accent_pressed, palette.on_accent),
                             (true, false, true) => (palette.accent_hover, palette.on_accent),
@@ -1376,7 +1397,7 @@ impl CardPainter {
                         );
                         // 次要鈕平常的外框（深色主題是不填底、只畫框；淺色主題框跟底同色看不出來）。
                         // 滑過、按下時改用填色表示，不畫框。
-                        if b.look == Look::Secondary && !down && !over {
+                        if b.look != Look::Primary && !down && !over {
                             let w = BUTTON_EDGE_DIP * s;
                             brush.SetColor(&palette.button_secondary_edge.d2d());
                             rt.DrawRoundedRectangle(
@@ -1396,14 +1417,42 @@ impl CardPainter {
                             );
                         }
                         brush.SetColor(&ink.d2d());
-                        rt.DrawText(
-                            &label,
-                            &button_font,
-                            &b.rect,
-                            &*brush,
-                            D2D1_DRAW_TEXT_OPTIONS_NONE,
-                            DWRITE_MEASURING_MODE_NATURAL,
-                        );
+                        if let Look::Chip { icon, trailing } = b.look {
+                            // 字的格式是靠上對齊，鈕的高度是字高加上下留白，往下移一個留白剛好置中。
+                            let (pad_x, pad_y) = (theme::SPACE_2 * s, theme::SPACE_1 * s);
+                            let (glyph, gap) = (CHIP_GLYPH_DIP * s, CHIP_GAP_DIP * s);
+                            let (text_left, glyph_left) = if trailing {
+                                (b.rect.left + pad_x, b.rect.right - pad_x - glyph)
+                            } else {
+                                (b.rect.left + pad_x + glyph + gap, b.rect.left + pad_x)
+                            };
+                            rt.DrawText(
+                                &label,
+                                &caption,
+                                &D2D_RECT_F {
+                                    left: text_left,
+                                    top: b.rect.top + pad_y,
+                                    right: b.rect.right,
+                                    bottom: b.rect.bottom,
+                                },
+                                &*brush,
+                                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                DWRITE_MEASURING_MODE_NATURAL,
+                            );
+                            if let Some(doc) = icons.doc(icon, ink, glyph) {
+                                let at = Matrix3x2::translation(glyph_left, center.Y - glyph / 2.0);
+                                icons.draw(&doc, &(at * transform));
+                            }
+                        } else {
+                            rt.DrawText(
+                                &label,
+                                &button_font,
+                                &b.rect,
+                                &*brush,
+                                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                DWRITE_MEASURING_MODE_NATURAL,
+                            );
+                        }
                     }
                     Look::Badge => {
                         let fill = match (down, over) {
@@ -1412,24 +1461,6 @@ impl CardPainter {
                             _ => palette.accent,
                         };
                         draw_badge(rt, brush, b.rect, &label, &badge_font, fill, palette, s);
-                    }
-                    Look::Link => {
-                        brush.SetColor(
-                            &match (down, over) {
-                                (true, _) => palette.accent_pressed,
-                                (false, true) => palette.accent_hover,
-                                _ => palette.accent,
-                            }
-                            .d2d(),
-                        );
-                        rt.DrawText(
-                            &label,
-                            &caption,
-                            &b.rect,
-                            &*brush,
-                            D2D1_DRAW_TEXT_OPTIONS_NONE,
-                            DWRITE_MEASURING_MODE_NATURAL,
-                        );
                     }
                     Look::Close | Look::Check => {
                         let fill = match (down, over) {

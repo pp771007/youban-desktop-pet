@@ -37,6 +37,7 @@ pub enum Icon {
     #[serde(alias = "CircleCheck")]
     Check,
     ChevronRight,
+    ChevronLeft,
     Clock,
     Stop,
     Tomato,
@@ -80,6 +81,7 @@ impl Icon {
             Icon::Power => include_str!("../../petsettings/ui/icons/power.svg"),
             Icon::Check => include_str!("../../petsettings/ui/icons/check.svg"),
             Icon::ChevronRight => include_str!("../../petsettings/ui/icons/chevron-right.svg"),
+            Icon::ChevronLeft => include_str!("../../petsettings/ui/icons/chevron-left.svg"),
             Icon::Clock => include_str!("../../petsettings/ui/icons/clock.svg"),
             Icon::Stop => include_str!("../../petsettings/ui/icons/x.svg"),
             Icon::Tomato => include_str!("../../petsettings/ui/icons/tomato.svg"),
@@ -167,11 +169,15 @@ impl Icons {
     }
 
     /// 畫在 `transform` 的位置（左上角）。會改掉畫布的 transform，呼叫端畫別的之前要自己設回去。
+    /// 畫完把畫布原本的座標位移換回去：同一張畫布接著畫的字、框才不會跟著跑掉。
     pub fn draw(&self, doc: &ID2D1SvgDocument, transform: &Matrix3x2) {
         if let Some(target) = &self.target {
             unsafe {
+                let mut before = Matrix3x2::default();
+                target.GetTransform(&mut before);
                 target.SetTransform(transform);
                 target.DrawSvgDocument(doc);
+                target.SetTransform(&before);
             }
         }
     }

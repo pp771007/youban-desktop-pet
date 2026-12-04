@@ -550,7 +550,9 @@ button, input, select { font: inherit; color: inherit; }
 .mock-tile .icon { width: 22px; height: 22px; }
 .mock-text { flex: 1; min-width: 0; }
 .mock-time { display: flex; justify-content: space-between; color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
-.mock-back { color: var(--color-accent-text); }
+/* 跟桌寵頭上的一樣是小一號的次要鈕；上下多出來的伸進框的留白，不撐高時間那一行。 */
+.mock-back { display: inline-flex; align-items: center; gap: 2px; margin: calc(var(--space-1) * -1px) 0; padding: calc(var(--space-1) * 1px) calc(var(--space-2) * 1px); border-radius: calc(var(--radius-sm) * 1px); background: var(--color-button-secondary); box-shadow: inset 0 0 0 1.5px var(--color-button-secondary-edge); color: var(--color-text); }
+.mock-back .icon { width: 14px; height: 14px; }
 .mock-title { font-size: calc(var(--font-size-subtitle) * 1px); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mock-head:has(.mock-close) .mock-text { padding-right: 28px; }
 .mock-buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--space-2) * 1px); margin-top: calc(var(--space-4) * 1px); }
@@ -826,6 +828,9 @@ button, input, select { font: inherit; color: inherit; }
 .setting-title { font-weight: 700; display: flex; align-items: center; gap: calc(var(--space-2) * 1px); }
 .setting-title .icon { color: var(--color-accent); }
 .setting-error { color: var(--color-danger); font-size: calc(var(--font-size-caption) * 1px); }
+/* 錯誤說明＋「接下來怎麼辦」的鈕排一行；紅字只包說明，鈕照平常的顏色。 */
+.error-action { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space-3) * 1px); margin-top: calc(var(--space-1) * 1px); }
+.setting-action { margin-top: calc(var(--space-2) * 1px); }
 /* 範圍那幾列：滑過時桌面上會框出那塊範圍，這裡用同一個顏色呼應（禁止＝紅、活動＝主題色）。 */
 .area-row { --area: var(--color-danger); cursor: pointer; transition: background calc(var(--motion-fast) * 1ms); }
 .area-row.area-allowed { --area: var(--color-accent); }
@@ -842,9 +847,6 @@ button, input, select { font: inherit; color: inherit; }
 .more[open] > summary .icon { transform: rotate(90deg); }
 .more[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .more-what { color: var(--color-text-muted); font-weight: 400; font-size: calc(var(--font-size-caption) * 1px); }
-/* 文字樣子的按鈕（打開網頁那種），放在設定列標題底下。 */
-.link { padding: 0; border: 0; background: none; color: var(--color-accent-text);font-size: calc(var(--font-size-caption) * 1px); cursor: pointer; }
-.link:hover { text-decoration: underline; }
 .input-key { width: 220px; font-family: ui-monospace, Consolas, monospace; }
 .key-tail { color: var(--color-text-muted); font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.08em; }
 .attribution { margin: calc(var(--space-4) * 1px) 0 0; text-align: center; color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
