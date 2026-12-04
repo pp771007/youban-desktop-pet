@@ -414,13 +414,19 @@ pub enum Input {
     },
 }
 
+/// 落地的煙照這個落差（以身高計）畫成原本的大小；冒紙箱、變分身「噗」一下也用它。
+pub const DUST_NORMAL_DROP: f32 = 2.0;
+
 /// 頭上冒出來的表情特效（由繪圖層用向量畫）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Emote {
     Hearts,
     Sweat,
     Alert,
-    Dust,
+    /// 腳邊噴出一陣煙。`drop`：從多高落下來（以身高計，從落地速度換算，被丟下來的力道也算進去）：越高煙越大。
+    Dust {
+        drop: f32,
+    },
     Note,
     Question,
     /// 紀念日的閃亮星星。
@@ -851,7 +857,9 @@ impl Pet {
         ) {
             return false;
         }
-        self.emote(Emote::Dust);
+        self.emote(Emote::Dust {
+            drop: DUST_NORMAL_DROP,
+        });
         self.set_mode(
             Mode::Boxed {
                 until: now + secs as f64,
@@ -869,7 +877,9 @@ impl Pet {
         ) {
             return false;
         }
-        self.emote(Emote::Dust);
+        self.emote(Emote::Dust {
+            drop: DUST_NORMAL_DROP,
+        });
         self.set_mode(Mode::Clones { merged: false }, now);
         true
     }
@@ -1227,7 +1237,9 @@ impl Pet {
                 self.stand(env, now);
                 let inside = t > BOX_HOP_SECS && (until - now) as f32 > BOX_HOP_SECS;
                 if now >= until {
-                    self.emote(Emote::Dust);
+                    self.emote(Emote::Dust {
+                        drop: DUST_NORMAL_DROP,
+                    });
                     self.set_idle(now);
                 } else if inside && (t / BOX_PEEK_SECS).floor() > ((t - dt) / BOX_PEEK_SECS).floor()
                 {
@@ -1478,7 +1490,10 @@ impl Pet {
                     self.grab = None;
                     self.miss_y = None;
                     self.y = top;
-                    self.emote(Emote::Dust);
+                    let g = GRAVITY_DIP * env.px_per_dip;
+                    self.emote(Emote::Dust {
+                        drop: vy.max(0.0).powi(2) / (2.0 * g) / env.pet_height,
+                    });
                     self.set_mode(Mode::Land, now);
                     landed = true;
                 } else {
@@ -2998,7 +3013,9 @@ pub(crate) mod tests {
         assert_eq!(pet.y, env.ground_y);
         assert_ne!(pet.state(), states::FALL);
         assert!(
-            pet.drain_emotes().contains(&Emote::Dust),
+            pet.drain_emotes()
+                .iter()
+                .any(|e| matches!(e, Emote::Dust { .. })),
             "landing kicks up dust"
         );
     }

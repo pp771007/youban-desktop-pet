@@ -184,7 +184,15 @@ pub fn pet(out: &Path, dpi: u32) -> Result<()> {
     sim.input(Input::PointerUp);
     sim.until(states::LAND);
     sim.step(0.1);
-    shots.push((sim.pose(), Some((Emote::Dust, 0.15))));
+    shots.push((
+        sim.pose(),
+        Some((
+            Emote::Dust {
+                drop: crate::behavior::DUST_NORMAL_DROP,
+            },
+            0.15,
+        )),
+    ));
     sim.until(states::IDLE);
     sim.pet.set_attention(true, sim.now);
     sim.step(0.2);

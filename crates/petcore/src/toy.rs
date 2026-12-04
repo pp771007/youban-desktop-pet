@@ -257,10 +257,10 @@ impl Toy {
         self.on_surface = false;
     }
 
-    /// 推進一格；回傳 `true` = 這一格剛落地（呼叫端可以趁機出聲音或灰塵）。
-    pub fn update(&mut self, dt: f32, w: &World) -> bool {
+    /// 推進一格；這一格剛落地就回傳從多高落下來（實體像素，從落地速度換算），呼叫端拿來冒煙。
+    pub fn update(&mut self, dt: f32, w: &World) -> Option<f32> {
         if self.held.is_some() {
-            return false;
+            return None;
         }
         let s = w.px_per_dip;
         let r = self.size / 2.0;
@@ -271,7 +271,7 @@ impl Toy {
                     (p.y - self.y).abs() <= SNAP_PX && self.x >= p.left && self.x <= p.right
                 });
             if supported {
-                return false;
+                return None;
             }
             self.resting = false;
         }
@@ -297,11 +297,12 @@ impl Toy {
                     .min_by(f32::total_cmp)
             })
             .flatten();
-        let mut landed = false;
+        let mut landed = None;
         if let Some(top) = floor.or((self.y >= w.ground_y).then_some(w.ground_y)) {
             self.y = top;
             let bounce = self.kind.bounce();
-            landed = self.vy > REST_SPEED_DIP * s * 4.0;
+            landed = (self.vy > REST_SPEED_DIP * s * 4.0)
+                .then(|| self.vy.powi(2) / (2.0 * GRAVITY_DIP * s));
             self.vy = if self.vy * bounce > REST_SPEED_DIP * s * 3.0 {
                 -self.vy * bounce
             } else {
@@ -550,7 +551,7 @@ mod tests {
         t.kick(1.0, 1.0);
         let mut bounced = 0;
         for _ in 0..(10.0 / DT) as usize {
-            bounced += t.update(DT, &w) as u32;
+            bounced += t.update(DT, &w).is_some() as u32;
         }
         assert!(bounced >= 2, "a ball bounces, got {bounced}");
         assert!(t.resting, "comes to rest");
@@ -573,7 +574,7 @@ mod tests {
         assert_eq!(t.kicks, 0, "a fresh throw is a new round of play");
         for i in 1..=10 {
             t.drag_to(500.0 + 25.0 * i as f32, 980.0 - 30.0 * i as f32, DT);
-            assert!(!t.update(DT, &w), "no physics while held");
+            assert!(t.update(DT, &w).is_none(), "no physics while held");
         }
         assert_eq!((t.x, t.y), (750.0, 700.0), "follows the hand");
         t.release(1.0);

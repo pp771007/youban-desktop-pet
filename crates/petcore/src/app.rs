@@ -2982,10 +2982,12 @@ impl App {
             platforms: &platforms,
             px_per_dip: self.sprites.dpi as f32 / BASE_DPI as f32,
         };
-        let landed = slot.toy.update(dt, &world);
         // 煙冒在落地的地方；還沒散完的那陣不蓋掉（接著的小彈跳不再冒）。
-        if landed && !self.puff.active() {
-            self.puff.spawn(slot.toy.x, slot.toy.y, slot.toy.size, now);
+        if let Some(drop) = slot.toy.update(dt, &world)
+            && !self.puff.active()
+        {
+            self.puff
+                .spawn(slot.toy.x, slot.toy.y, slot.toy.size, drop, now);
         }
         let played_out =
             !slot.toy.kind.is_food() && slot.toy.kicks >= BALL_MAX_KICKS && slot.toy.resting;

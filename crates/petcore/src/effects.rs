@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
 };
 
-use crate::behavior::Emote;
+use crate::behavior::{DUST_NORMAL_DROP, Emote};
 use crate::render::{Canvas, Gfx, TRANSPARENT};
 use crate::sprites::Wic;
 use crate::theme;
@@ -38,7 +38,8 @@ struct Puff {
 }
 
 /// 低而遠的大團、斜一點的中團、陡而近的小團：三團錯開，看起來是一陣煙而不是兩張貼圖。
-const DUST_PUFFS: [Puff; 3] = [
+/// 落得越高冒出越多團（照順序加上去，`dust_look`）；最後那團貼著地面衝最遠，只有摔得重才有。
+const DUST_PUFFS: [Puff; 4] = [
     Puff {
         delay: 0.0,
         angle_deg: 10.0,
@@ -60,7 +61,31 @@ const DUST_PUFFS: [Puff; 3] = [
         size: 0.15,
         spin_deg: 35.0,
     },
+    Puff {
+        delay: 0.03,
+        angle_deg: 4.0,
+        reach: 0.5,
+        size: 0.2,
+        spin_deg: -15.0,
+    },
 ];
+/// 落差是 `DUST_NORMAL_DROP` 時冒幾團（其他落差照落地速度的比例增減）。
+const DUST_PUFFS_AT_NORMAL: f32 = 3.0;
+/// 煙最小、最大放到原本的幾倍。最大受桌寵視窗寬度限制（爬牆用的半寬至少 1.1 個身高）：
+/// 再大最遠那團會被視窗兩側切掉。
+const DUST_MIN_SCALE: f32 = 0.5;
+const DUST_MAX_SCALE: f32 = 1.25;
+
+/// 從多高落下來（以身高計）→ (煙放大幾倍, 每一團多濃)。看的是落地速度（落差的平方根）跟一般落地比：
+/// 速度快一倍就多一倍的團數；大小只跟著速度的平方根長，摔得再重也不會大到蓋住桌寵。
+fn dust_look(drop: f32) -> (f32, [f32; DUST_PUFFS.len()]) {
+    let speed = (drop.max(0.0) / DUST_NORMAL_DROP).sqrt();
+    let scale = speed.sqrt().clamp(DUST_MIN_SCALE, DUST_MAX_SCALE);
+    (
+        scale,
+        std::array::from_fn(|i| (DUST_PUFFS_AT_NORMAL * speed - i as f32).clamp(0.0, 1.0)),
+    )
+}
 /// 煙從腳邊多遠的地方冒出來（以桌寵身高計：往旁邊、往上）。往上至少半團最大的煙，
 /// 不然撐到最大時下半截超出地面，被視窗底邊切掉。
 const DUST_START_X: f32 = 0.32;
@@ -76,7 +101,7 @@ fn lifetime(kind: Emote) -> f32 {
         Emote::Hearts => 1.3,
         Emote::Sweat => 0.8,
         Emote::Alert => 1.2,
-        Emote::Dust => 0.7,
+        Emote::Dust { .. } => 0.7,
         Emote::Note => 1.6,
         Emote::Question => 1.3,
         Emote::Star => 1.4,
@@ -301,17 +326,18 @@ impl Effects {
     }
 }
 
-/// 一團落地的煙往外、往上、往下各伸到多遠（以 `Anchor::height` 計，從腳底中心算）。
+/// 最大的那陣煙往外、往上、往下各伸到多遠（以 `Anchor::height` 計，從腳底中心算）。
 fn dust_reach() -> (f32, f32, f32) {
+    let k = DUST_MAX_SCALE;
     DUST_PUFFS
         .iter()
         .fold((0.0f32, 0.0f32, 0.0f32), |(side, up, down), p| {
             let (sin, cos) = p.angle_deg.to_radians().sin_cos();
             let half = p.size / 2.0;
             (
-                side.max(DUST_START_X + p.reach * cos + half),
-                up.max(DUST_START_Y + p.reach * sin + half),
-                down.max(half - DUST_START_Y),
+                side.max(DUST_START_X + (p.reach * cos + half) * k),
+                up.max((DUST_START_Y + p.reach * sin + half) * k),
+                down.max((half - DUST_START_Y) * k),
             )
         })
 }
@@ -339,12 +365,17 @@ impl GroundPuff {
         })
     }
 
-    /// `width`：落地的東西多寬（實體像素）。
-    pub fn spawn(&mut self, x: f32, y: f32, width: f32, now: f64) {
-        self.effects = Effects::default();
-        self.effects.spawn(Emote::Dust, now);
-        self.at = (x, y);
+    /// `width`：落地的東西多寬；`drop`：從多高落下來（都是實體像素）。
+    pub fn spawn(&mut self, x: f32, y: f32, width: f32, drop: f32, now: f64) {
         self.height = width / (2.0 * DUST_START_X);
+        self.effects = Effects::default();
+        self.effects.spawn(
+            Emote::Dust {
+                drop: drop / self.height,
+            },
+            now,
+        );
+        self.at = (x, y);
     }
 
     pub fn active(&self) -> bool {
@@ -658,23 +689,27 @@ impl EffectPainter {
                         );
                     }
                 }
-                Emote::Dust => {
+                Emote::Dust { drop } => {
                     // 落地時從腳邊往兩側噴出一陣煙（不放在身體正下方，那裡會被視窗底邊切掉）：
                     // 每邊幾團大小不一、稍微錯開，先快後慢往外衝，先撐大再縮小，後半段才淡掉。
                     // 圖的尾巴朝左下 = 往右上 45 度飄：每團轉到尾巴對著它飛出來的方向；左邊左右翻。
+                    // 離地多高跟著放大：放大後的煙一樣不會超出地面。
+                    let (k, strength) = dust_look(drop);
                     for side in [-1.0f32, 1.0] {
-                        for puff in &DUST_PUFFS {
-                            if p < puff.delay {
+                        for (puff, &shown) in DUST_PUFFS.iter().zip(&strength) {
+                            if p < puff.delay || shown <= 0.0 {
                                 continue;
                             }
                             let q = (p - puff.delay) / (1.0 - puff.delay);
                             let go = 1.0 - (1.0 - q).powi(3);
                             let (sin, cos) = puff.angle_deg.to_radians().sin_cos();
-                            let x = a.feet.X + side * (DUST_START_X + go * puff.reach * cos) * h;
-                            let y = a.feet.Y - (DUST_START_Y + go * puff.reach * sin) * h;
+                            let x =
+                                a.feet.X + side * (DUST_START_X + go * puff.reach * cos * k) * h;
+                            let y = a.feet.Y - (DUST_START_Y + go * puff.reach * sin) * k * h;
                             let pop = 1.0 - (1.0 - (q / DUST_POP).min(1.0)).powi(2);
-                            let size = puff.size * h * (0.45 + 0.55 * pop) * (1.0 - 0.3 * q);
-                            let alpha = 1.0 - ((q - DUST_HOLD) / (1.0 - DUST_HOLD)).max(0.0);
+                            let size = puff.size * k * h * (0.45 + 0.55 * pop) * (1.0 - 0.3 * q);
+                            let alpha =
+                                shown * (1.0 - ((q - DUST_HOLD) / (1.0 - DUST_HOLD)).max(0.0));
                             let turn = side * (DUST_ART_DEG - puff.angle_deg + puff.spin_deg * go);
                             self.put(rt, Art::Dust, at(x, y), size, alpha, side < 0.0, turn);
                         }
@@ -986,5 +1021,22 @@ mod tests {
         assert_eq!(fx.list.len(), MAX_EFFECTS);
         fx.prune(10.0);
         assert!(!fx.active());
+    }
+
+    #[test]
+    fn dust_grows_with_the_drop_and_a_normal_landing_keeps_the_original_look() {
+        let total = |s: [f32; DUST_PUFFS.len()]| s.iter().sum::<f32>();
+        let (k, normal) = dust_look(DUST_NORMAL_DROP);
+        assert_eq!(k, 1.0);
+        assert_eq!(normal, [1.0, 1.0, 1.0, 0.0], "the three original puffs");
+        // 摔得再重也只到上限（視窗寬度），所以只要求不會變小，最低跟最高看得出差別。
+        let mut last = (0.0, 0.0);
+        for drop in [0.1, 0.5, 1.0, 2.0, 4.0, 10.0] {
+            let (k, s) = dust_look(drop);
+            assert!(k >= last.0 && total(s) >= last.1, "drop {drop}");
+            last = (k, total(s));
+        }
+        let (low_k, low) = dust_look(0.1);
+        assert!(low_k < last.0 && total(low) < 1.0 && last.1 == 4.0);
     }
 }
