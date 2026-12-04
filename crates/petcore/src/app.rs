@@ -1961,7 +1961,11 @@ impl App {
             entries.extend(features);
         }
         entries.push(Entry::Separator);
-        entries.push(Item::entry(MENU_SETTINGS, "設定…", Icon::Settings));
+        entries.push(Item::entry(
+            MENU_SETTINGS,
+            paths::mark_dev_build("設定…"),
+            Icon::Settings,
+        ));
         entries.push(Item::entry(MENU_EXIT, "結束", Icon::Power));
         entries
     }

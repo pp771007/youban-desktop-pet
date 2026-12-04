@@ -16,6 +16,8 @@ pub const CORE_EXE: &str = "Youban.exe";
 pub const SETTINGS_EXE: &str = "YoubanSettings.exe";
 /// `cargo build` 的輸出資料夾。
 const CARGO_TARGET_DIR: &str = "target";
+/// 開發版在設定視窗的標題、右鍵選單的「設定…」後面加的字。
+const DEV_BUILD_NOTE: &str = "（開發版）";
 
 fn base_dir(var: &str) -> PathBuf {
     env::var_os(var)
@@ -143,7 +145,7 @@ pub fn pets_dir() -> Option<PathBuf> {
         .find(|d| d.is_dir())
 }
 
-/// 放在 `cargo build` 輸出資料夾裡的是開發中的版本：不自動更新，設定程式的版號旁標出來。
+/// 放在 `cargo build` 輸出資料夾裡的是開發中的版本：不自動更新，標題與選單上標出來（`mark_dev_build`）。
 pub fn is_dev_build(path: &Path) -> bool {
     path.components().any(|c| c.as_os_str() == CARGO_TARGET_DIR)
 }
@@ -153,6 +155,15 @@ pub fn running_dev_build() -> bool {
     env::current_exe().is_ok_and(|exe| is_dev_build(&exe))
 }
 
+/// 開發版在 `name` 後面標「開發版」，跟裝好的那份分得出來；不是開發版原樣回傳。
+pub fn mark_dev_build(name: &str) -> String {
+    if running_dev_build() {
+        format!("{name}{DEV_BUILD_NOTE}")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// 跟目前這支程式放在同一個資料夾的另一支程式（核心找設定程式、設定程式找核心）。
 pub fn sibling_exe(name: &str) -> Option<PathBuf> {
     env::current_exe()
@@ -160,4 +171,24 @@ pub fn sibling_exe(name: &str) -> Option<PathBuf> {
         .parent()
         .map(|d| d.join(name))
         .filter(|p| p.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_build_in_the_cargo_output_folder_is_a_dev_build() {
+        assert!(is_dev_build(Path::new(
+            r"D:\src\pet\target\debug\Youban.exe"
+        )));
+        assert!(is_dev_build(Path::new(r"D:\src\pet\target\release")));
+        assert!(!is_dev_build(Path::new(
+            r"C:\Program Files\Youban\Youban.exe"
+        )));
+        assert!(
+            !is_dev_build(Path::new(r"D:\targets\Youban\Youban.exe")),
+            "a folder that only starts with target is not the cargo output"
+        );
+    }
 }

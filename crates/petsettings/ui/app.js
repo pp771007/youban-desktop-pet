@@ -79,7 +79,6 @@ const state = {
   downloading: null,
   sizes: [],
   version: '',
-  devBuild: false,
   coreRunning: false,
   /** 專注／休息中「停止專注」按鈕的文字，沒在專注是 null。 */
   focusStopLabel: null,
@@ -2054,14 +2053,9 @@ function updateRow() {
     : h('button', { class: 'btn btn-secondary btn-small', disabled: busy || !state.coreRunning, onclick: checkUpdate }, '檢查更新');
   return h('div', { class: 'setting' },
     h('div', { class: 'setting-main' },
-      h('div', { class: 'setting-title' }, `目前版本 ${versionLabel()}`),
+      h('div', { class: 'setting-title' }, `目前版本 ${state.version}`),
       text ? h('div', { class: u.state === 'failed' ? 'setting-error' : 'setting-desc', role: 'status' }, text) : null),
     button);
-}
-
-/** 版號；從開發資料夾跑的後面標「開發版」，看得出不是裝好的那份。 */
-function versionLabel() {
-  return state.devBuild ? `${state.version}（開發版）` : state.version;
 }
 
 /** 核心查的進度會寫進檔案，接下來每一步由 `data-changed` 跟上。 */
@@ -2184,10 +2178,9 @@ async function main() {
   state.snoozeMax = constants.snoozeMax;
   state.noticeSecsChoices = constants.noticeSecsChoices;
   state.version = constants.version;
-  state.devBuild = constants.devBuild;
   state.coreExe = constants.coreExe;
   state.workspacesMax = constants.workspacesMax;
-  document.getElementById('app-version').textContent = versionLabel();
+  document.getElementById('app-version').textContent = constants.version;
   state.pets = pets;
   await loadReminders();
   updateBrand();
