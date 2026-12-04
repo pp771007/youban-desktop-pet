@@ -5,7 +5,9 @@
   /* 描邊粗細與「貼紙厚度」：只有設定畫面用，桌寵旁的卡片另有自己的畫法。 */
   --outline: 1.5px;
   --lift: 3px;
-  /* 微軟正黑體的中文字在行高裡偏上：上內距多給這麼多，字往下半個 px，量起來 100%～150% 縮放都在正中間 ±0.5px。 */
+  /* 按鈕的字畫出來偏上一點：字型本身是置中的（字型檔裡中文字墨跡的中心跟行框中心只差 0.005em），
+     偏的是瀏覽器把行高、基準線對齊到整數像素時的取整。上內距多給這麼多，字往下半個 px，
+     量起來 100%～150% 縮放都在正中間 ±0.5px。換字級或按鈕高度要重量。 */
   --glyph-drop: 1px;
   /* 暫停中、關著的東西：還點得到、名字也要讀得到，只是淡一點（停用的按鈕另有一套，不調透明）。
      0.6 讓深色主題的小字對底色還有 3:1。 */
@@ -223,7 +225,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn-danger-solid { background: var(--color-danger); color: var(--color-surface); box-shadow: 0 var(--lift) 0 color-mix(in srgb, var(--color-danger) 70%, #000); }
 .btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--color-danger) 88%, #000); }
 /* 有厚度的按鈕：字對「上面那塊＋底下那條厚度」整顆置中。只對上面那塊置中的話，厚度看起來是按鈕的一部分，字就顯得偏上；
-   再加 `--glyph-drop` 補中文字本身偏上的那一點。停用時沒有厚度（`.btn:disabled` 把它歸零）。 */
+   再加 `--glyph-drop` 補像素取整讓字偏上的那一點。停用時沒有厚度（`.btn:disabled` 把它歸零）。 */
 .btn-primary, .btn-secondary, .btn-danger-solid { padding-top: calc(var(--lift) + var(--glyph-drop)); }
 
 /* 確認框：畫面正中間的小卡片，底下一層淡淡的遮罩（點遮罩 = 取消）。 */
