@@ -128,6 +128,7 @@ fn constants() -> serde_json::Value {
         // 刪掉正在用的那隻下載的圖時，換回這隻（它的圖跟著程式發）。
         "defaultPet": petkit::config::DEFAULT_PET,
         "version": env!("CARGO_PKG_VERSION"),
+        "devBuild": paths::running_dev_build(),
         "lunarMonths": anniversary::LUNAR_MONTHS,
         "lunarDays": anniversary::LUNAR_DAYS,
         // 「稍後」可以挑的時間與按鈕上的字（跟提醒卡同一份）。

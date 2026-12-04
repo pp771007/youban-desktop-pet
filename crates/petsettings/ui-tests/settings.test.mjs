@@ -78,7 +78,7 @@ function mockBackend(tokens) {
   const handlers = {
     initial_page: () => null,
     tokens: () => tokens,
-    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [[5, '5 分鐘'], [10, '10 分鐘'], [15, '15 分鐘'], [30, '30 分鐘'], [60, '1 小時'], [120, '2 小時']], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update'] }),
+    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', devBuild: Boolean(window.__devBuild), lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [[5, '5 分鐘'], [10, '10 分鐘'], [15, '15 分鐘'], [30, '30 分鐘'], [60, '1 小時'], [120, '2 小時']], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update'] }),
     // 真的換算在 Rust（petkit::anniversary 有測）；這裡只回固定的「下一次在 2027/4/11、還有 12 天」。
     anniversary_info: ({ anniversary: a }) => ({
       label: a.date.calendar === 'lunar' ? `農曆${a.date.leap ? '閏' : ''}${LUNAR_MONTHS[a.date.month - 1]}${LUNAR_DAYS[a.date.day - 1]}` : `國曆 ${a.date.month}/${a.date.day}`,
@@ -734,6 +734,18 @@ for (const scheme of ['light', 'dark']) {
     await page.evaluate(() => { state.locate = { busy: false, error: null }; render(); });
   }
   check(errors.length === 0, `no page errors (${scheme}) ${errors.join(' | ')}`);
+  await ctx.close();
+}
+{
+  // 從開發資料夾跑的：版號旁標「開發版」，跟裝好的那份分得出來
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 700 }, locale: 'zh-TW' });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => { window.__devBuild = true; });
+  await page.addInitScript(mockBackend, tokens);
+  await page.goto(pageUrl);
+  await page.waitForFunction(() => document.getElementById('app-version').textContent);
+  check((await page.locator('.sidebar-foot').innerText()).includes('0.1.0（開發版）'), 'a dev build says so next to the version');
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-dev-build.png') });
   await ctx.close();
 }
 await browser.close();

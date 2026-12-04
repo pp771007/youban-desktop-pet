@@ -70,10 +70,9 @@ pub fn due(dir: &Path) -> bool {
         .is_none_or(|age| age >= CHECK_INTERVAL)
 }
 
-/// 從 `cargo build` 的輸出資料夾跑的是開發中的版本，不要被網路上的正式版蓋掉。
+/// 開發中的版本（`petkit::paths::is_dev_build`）不要被網路上的正式版蓋掉。
 pub fn enabled_for(install_dir: &Path) -> bool {
-    std::env::var_os(URL_ENV).is_some()
-        || !install_dir.components().any(|c| c.as_os_str() == "target")
+    std::env::var_os(URL_ENV).is_some() || !petkit::paths::is_dev_build(install_dir)
 }
 
 /// `v1.2.3` / `1.2.3` → 比目前版本新嗎（數字逐段比）。
