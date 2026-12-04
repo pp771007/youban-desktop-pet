@@ -21,12 +21,56 @@ const ART_PER_HEIGHT: f32 = 0.3;
 const ZZZ_COUNT: usize = 3;
 const ZZZ_CYCLE_SECS: f32 = 2.4;
 
+/// 落地的煙：一邊的每一團。`delay`：晚多少才噴（占整段的比例）；`angle_deg`：往外飛的方向（離地面幾度）；
+/// `reach`：飛多遠、`size`：多大（以桌寵身高計，不超過 `ART_PER_HEIGHT` 才不會放大變糊）；`spin_deg`：飛的途中轉多少。
+struct Puff {
+    delay: f32,
+    angle_deg: f32,
+    reach: f32,
+    size: f32,
+    spin_deg: f32,
+}
+
+/// 低而遠的大團、斜一點的中團、陡而近的小團：三團錯開，看起來是一陣煙而不是兩張貼圖。
+const DUST_PUFFS: [Puff; 3] = [
+    Puff {
+        delay: 0.0,
+        angle_deg: 10.0,
+        reach: 0.42,
+        size: 0.3,
+        spin_deg: 20.0,
+    },
+    Puff {
+        delay: 0.06,
+        angle_deg: 32.0,
+        reach: 0.3,
+        size: 0.22,
+        spin_deg: -25.0,
+    },
+    Puff {
+        delay: 0.12,
+        angle_deg: 58.0,
+        reach: 0.2,
+        size: 0.15,
+        spin_deg: 35.0,
+    },
+];
+/// 煙從腳邊多遠的地方冒出來（以桌寵身高計：往旁邊、往上）。往上至少半團最大的煙，
+/// 不然撐到最大時下半截超出地面，被視窗底邊切掉。
+const DUST_START_X: f32 = 0.32;
+const DUST_START_Y: f32 = 0.12;
+/// 每團花多少比例的時間撐到最大、前多少比例不淡（之後一路淡到沒有）。
+const DUST_POP: f32 = 0.3;
+const DUST_HOLD: f32 = 0.45;
+/// 灰塵圖本身往哪個方向飄（尾巴朝左下 = 往右上 45 度）。
+const DUST_ART_DEG: f32 = 45.0;
+
 fn lifetime(kind: Emote) -> f32 {
     match kind {
         Emote::Hearts => 1.3,
         Emote::Sweat => 0.8,
         Emote::Alert => 1.2,
-        Emote::Dust => 0.5,
+        Emote::Dust => 0.7,
         Emote::Note => 1.6,
         Emote::Question => 1.3,
         Emote::Star => 1.4,
@@ -503,20 +547,25 @@ impl EffectPainter {
                     }
                 }
                 Emote::Dust => {
-                    // 落地時從腳邊往兩側噴出、邊飄高邊散開（不放在身體正下方，那裡會被視窗底邊切掉）。
-                    // 圖的尾巴朝左下 = 往右上飄：右邊照原樣，左邊左右翻。
+                    // 落地時從腳邊往兩側噴出一陣煙（不放在身體正下方，那裡會被視窗底邊切掉）：
+                    // 每邊幾團大小不一、稍微錯開，先快後慢往外衝，先撐大再縮小，後半段才淡掉。
+                    // 圖的尾巴朝左下 = 往右上 45 度飄：每團轉到尾巴對著它飛出來的方向；左邊左右翻。
                     for side in [-1.0f32, 1.0] {
-                        let x = a.feet.X + side * (0.4 + p * 0.22) * h;
-                        let y = a.feet.Y - (0.1 + p * 0.1) * h;
-                        self.put(
-                            rt,
-                            Art::Dust,
-                            at(x, y),
-                            0.2 * h * (0.8 + 0.6 * p),
-                            1.0 - p,
-                            side < 0.0,
-                            0.0,
-                        );
+                        for puff in &DUST_PUFFS {
+                            if p < puff.delay {
+                                continue;
+                            }
+                            let q = (p - puff.delay) / (1.0 - puff.delay);
+                            let go = 1.0 - (1.0 - q).powi(3);
+                            let (sin, cos) = puff.angle_deg.to_radians().sin_cos();
+                            let x = a.feet.X + side * (DUST_START_X + go * puff.reach * cos) * h;
+                            let y = a.feet.Y - (DUST_START_Y + go * puff.reach * sin) * h;
+                            let pop = 1.0 - (1.0 - (q / DUST_POP).min(1.0)).powi(2);
+                            let size = puff.size * h * (0.45 + 0.55 * pop) * (1.0 - 0.3 * q);
+                            let alpha = 1.0 - ((q - DUST_HOLD) / (1.0 - DUST_HOLD)).max(0.0);
+                            let turn = side * (DUST_ART_DEG - puff.angle_deg + puff.spin_deg * go);
+                            self.put(rt, Art::Dust, at(x, y), size, alpha, side < 0.0, turn);
+                        }
                     }
                 }
                 Emote::Alert => {
