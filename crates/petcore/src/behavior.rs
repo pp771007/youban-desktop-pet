@@ -106,6 +106,9 @@ const TEASE_REVERSALS: usize = 3;
 const TEASE_WINDOW_SECS: f64 = 1.0;
 /// 每一下至少要晃這麼遠（以身高計），手抖不算。
 const TEASE_STEP_HEIGHTS: f32 = 0.05;
+/// 引誘爬牆：滑鼠貼著螢幕邊或視窗側邊（這麼多個身高以內）快速晃，牠就跑過去沿著那條邊爬上去。
+/// 怎樣算晃、離多遠注意得到都跟逗牠一樣（`TEASE_*`），只是牆是直的，上下晃也算。
+const LURE_EDGE_HEIGHTS: f32 = 0.5;
 const CHASE_SPEED_MUL: f32 = 2.4;
 const CHASE_SECS: f32 = 6.0;
 /// 追到離滑鼠這麼近（以身高計）就撲上去。
@@ -491,6 +494,15 @@ pub enum Demo {
     Dizzy,
 }
 
+/// 被滑鼠引誘去爬的那條邊。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Lure {
+    /// 螢幕邊（`side`：左 -1、右 1），爬到滑鼠的高度 `y`。
+    Screen { side: f32, y: f32 },
+    /// 視窗側邊 `at`，往 `dir` 走過去、沿著它爬上頂端 `top`。
+    Window { at: f32, dir: f32, top: f32 },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {
     Idle {
@@ -565,6 +577,10 @@ enum Mode {
     Chase {
         until: f64,
         critter: bool,
+    },
+    /// 被牆邊晃的滑鼠引過去，跑到那條邊就爬上去。沒有時限：每一格都往那條邊前進，走不動就放棄。
+    Lured {
+        lure: Lure,
     },
     /// 撲向滑鼠或小蟲。
     Pounce {
@@ -678,9 +694,9 @@ pub struct Pet {
     hover_last_x: Option<f32>,
     hover_dir: f32,
     reversals: Vec<f64>,
-    /// 逗牠：上一次算進去的滑鼠位置、方向、最近幾次換方向的時間。
-    tease_anchor_x: Option<f32>,
-    tease_dir: f32,
+    /// 逗牠：上一次算進去的滑鼠位置、那一下往哪晃、最近幾次換方向的時間。
+    tease_anchor: Option<(f32, f32)>,
+    tease_dir: (f32, f32),
     tease_reversals: Vec<f64>,
     lean: f32,
     /// 開始張望時面向哪邊（張望完要轉回來）。
@@ -745,8 +761,8 @@ impl Pet {
             hover_last_x: None,
             hover_dir: 0.0,
             reversals: Vec::new(),
-            tease_anchor_x: None,
-            tease_dir: 0.0,
+            tease_anchor: None,
+            tease_dir: (0.0, 0.0),
             tease_reversals: Vec::new(),
             lean: 0.0,
             look_origin_left: false,
@@ -802,7 +818,7 @@ impl Pet {
             Mode::Dance { .. } | Mode::Boxed { .. } | Mode::Clones { .. } => states::IDLE,
             Mode::Spin => states::SPIN,
             Mode::Roll { .. } => states::ROLL,
-            Mode::Chase { .. } => states::WALK,
+            Mode::Chase { .. } | Mode::Lured { .. } => states::WALK,
             Mode::Pounce { .. } => states::HOP,
             Mode::Fetch { stepping: true } => states::WALK,
             Mode::Fetch { stepping: false } => states::IDLE,
@@ -1042,6 +1058,7 @@ impl Pet {
                 | Mode::Spin
                 | Mode::Roll { .. }
                 | Mode::Chase { .. }
+                | Mode::Lured { .. }
                 | Mode::Pounce { .. }
                 | Mode::Fetch { .. }
                 | Mode::Eat
@@ -1179,15 +1196,9 @@ impl Pet {
         } else if self.notices_item(env, now) {
             self.emote(Emote::Alert);
             self.set_mode(Mode::Fetch { stepping: true }, now);
-        } else if self.teased(env, now) {
+        } else if let Some(mode) = self.teased(env, now) {
             self.emote(Emote::Alert);
-            self.set_mode(
-                Mode::Chase {
-                    until: now + CHASE_SECS as f64,
-                    critter: false,
-                },
-                now,
-            );
+            self.set_mode(mode, now);
         } else if self.notices_critter(env, now) {
             self.emote(Emote::Alert);
             self.set_mode(
@@ -1555,6 +1566,66 @@ impl Pet {
                     _ => self.give_up_chase(critter, now),
                 }
             }
+            Mode::Lured { lure } => {
+                self.stand(env, now);
+                if !matches!(self.mode, Mode::Lured { .. }) {
+                    return false;
+                }
+                let (lo, hi) = walk_bounds(env);
+                let goal = match lure {
+                    Lure::Screen { side, .. } => {
+                        if side < 0.0 {
+                            lo
+                        } else {
+                            hi
+                        }
+                    }
+                    Lure::Window { at, .. } => at,
+                };
+                if let Lure::Screen { side, y } = lure
+                    && self.x == goal
+                {
+                    // 爬到滑鼠的高度：身體中間對著滑鼠（滑鼠還在牆邊就照現在的高度）。
+                    let y = env
+                        .cursor
+                        .and_then(|c| self.lure_at(c, env))
+                        .and_then(|l| match l {
+                            Lure::Screen { side: s, y } if s == side => Some(y),
+                            _ => None,
+                        })
+                        .unwrap_or(y);
+                    let lowest = self.y - env.pet_height * CLIMB_MIN_RISE_HEIGHTS;
+                    let highest = (env.ceiling + env.pet_height).min(lowest);
+                    let target = (y + env.pet_height / 2.0).clamp(highest, lowest);
+                    self.climb_wall(side, target, env, now);
+                    return false;
+                }
+                let dir = (goal - self.x).signum();
+                self.facing_left = dir < 0.0;
+                let speed = env.walk_speed_dip.unwrap_or(DEFAULT_WALK_SPEED_DIP)
+                    * env.px_per_dip
+                    * CHASE_SPEED_MUL;
+                let x = (self.x + dir * speed * dt).clamp(lo, hi);
+                if let Lure::Window { at, dir, top } = lure
+                    && (x - at) * dir >= 0.0
+                {
+                    self.x = at;
+                    self.riding = None;
+                    // 翻上去就停在邊上（滑鼠剛剛晃的地方），不走過整個頂端。
+                    self.set_mode(
+                        Mode::ClimbOver {
+                            side: dir,
+                            top,
+                            across: 0.0,
+                            glow: false,
+                        },
+                        now,
+                    );
+                } else if x == self.x || !self.slide_to(x, env) {
+                    // 走不過去（隔著禁止範圍）：放棄。
+                    self.give_up_chase(false, now);
+                }
+            }
             Mode::Pounce { dir } => {
                 let p = t / POUNCE_SECS;
                 if (JUMP_CROUCH..1.0 - JUMP_LAND).contains(&p) {
@@ -1737,6 +1808,7 @@ impl Pet {
                 | Mode::Notify
                 | Mode::Talk { .. }
                 | Mode::Chase { .. }
+                | Mode::Lured { .. }
                 | Mode::Fetch { .. }
                 | Mode::Script(_)
         );
@@ -1833,7 +1905,7 @@ impl Pet {
                 pose.rotation_deg = DANCE_SWAY_DEG * beat.sin() * ease;
                 pose.lift = -DANCE_BOUNCE * beat.sin().abs() * ease;
             }
-            Mode::Chase { .. } => {
+            Mode::Chase { .. } | Mode::Lured { .. } => {
                 let step = STEPS_PER_SEC * CHASE_SPEED_MUL;
                 pose.lift = -0.08 * (pi * t * step).sin().abs();
                 pose.rotation_deg = 4.0 * (pi * t * step).sin();
@@ -2392,6 +2464,11 @@ impl Pet {
             .max(env.ground_y - env.pet_height * CLIMB_MAX_RISE_HEIGHTS)
             .min(lowest);
         let target_y = highest + (lowest - highest) * self.rand01();
+        self.climb_wall(side, target_y, env, now);
+    }
+
+    /// 沿著螢幕邊爬到 `target_y`。
+    fn climb_wall(&mut self, side: f32, target_y: f32, env: &Env, now: f64) {
         self.x = if side < 0.0 {
             env.wall_left
         } else {
@@ -2422,8 +2499,9 @@ impl Pet {
         self.lean += (target - self.lean) * 0.15;
     }
 
-    /// 有人拿滑鼠在牠旁邊快速左右晃（像拿逗貓棒）：牠正閒著、不是安靜模式就要撲過去。
-    fn teased(&mut self, env: &Env, now: f64) -> bool {
+    /// 有人拿滑鼠在牠旁邊快速左右晃（像拿逗貓棒）：牠正閒著、不是安靜模式就要撲過去；
+    /// 晃在牆邊（螢幕邊、視窗側邊）就跑過去爬上去。回傳要換成的動作。
+    fn teased(&mut self, env: &Env, now: f64) -> Option<Mode> {
         let h = env.pet_height;
         let idle = env.activity != Activity::Calm
             && matches!(
@@ -2438,33 +2516,85 @@ impl Pet {
                     | Mode::Hop
                     | Mode::Talk { .. }
             );
-        let near = env.cursor.filter(|&(cx, cy)| {
-            idle && (cx - self.x).abs() > env.pet_half_width
-                && self.cursor_reachable((cx, cy), env, h * TEASE_NOTICE_HEIGHTS)
-        });
-        let Some((cx, _)) = near else {
-            self.tease_anchor_x = None;
-            self.tease_reversals.clear();
-            return false;
+        let cursor = env.cursor.filter(|_| idle);
+        let lure = cursor.and_then(|c| self.lure_at(c, env));
+        // 牆是直的：上下晃也算。地上照舊只看左右晃。
+        let (c, axes) = match (cursor, lure) {
+            (Some(c), Some(_)) => (c, (1.0, 1.0)),
+            (Some(c), None)
+                if (c.0 - self.x).abs() > env.pet_half_width
+                    && self.cursor_reachable(c, env, h * TEASE_NOTICE_HEIGHTS) =>
+            {
+                (c, (1.0, 0.0))
+            }
+            _ => {
+                self.tease_anchor = None;
+                self.tease_reversals.clear();
+                return None;
+            }
         };
-        let anchor = self.tease_anchor_x.get_or_insert(cx);
-        let dx = cx - *anchor;
-        if dx.abs() < h * TEASE_STEP_HEIGHTS {
-            return false;
+        let anchor = self.tease_anchor.get_or_insert(c);
+        let d = ((c.0 - anchor.0) * axes.0, (c.1 - anchor.1) * axes.1);
+        if d.0.hypot(d.1) < h * TEASE_STEP_HEIGHTS {
+            return None;
         }
-        *anchor = cx;
-        let dir = dx.signum();
-        if self.tease_dir != 0.0 && dir != self.tease_dir {
+        *anchor = c;
+        if d.0 * self.tease_dir.0 + d.1 * self.tease_dir.1 < 0.0 {
             self.tease_reversals.push(now);
         }
-        self.tease_dir = dir;
+        self.tease_dir = d;
         self.tease_reversals
             .retain(|t| now - t <= TEASE_WINDOW_SECS);
         if self.tease_reversals.len() < TEASE_REVERSALS {
-            return false;
+            return None;
         }
         self.tease_reversals.clear();
-        true
+        Some(match lure {
+            Some(lure) => Mode::Lured { lure },
+            None => Mode::Chase {
+                until: now + CHASE_SECS as f64,
+                critter: false,
+            },
+        })
+    }
+
+    /// 滑鼠 `(cx, cy)` 貼著一條牠爬得上去的邊：螢幕邊（只從地面爬、滑鼠比牠爬得到的最低點高），
+    /// 或視窗側邊（規則跟自己走過去爬一樣，見 `climb_window_edge`）。都要在 `TEASE_NOTICE_HEIGHTS` 以內。
+    fn lure_at(&self, (cx, cy): (f32, f32), env: &Env) -> Option<Lure> {
+        let h = env.pet_height;
+        let (notice, near) = (h * TEASE_NOTICE_HEIGHTS, h * LURE_EDGE_HEIGHTS);
+        let (lo, hi) = walk_bounds(env);
+        let on_ground = (self.y - env.ground_y).abs() < 1.0;
+        let screen = [(-1.0, env.wall_left, lo), (1.0, env.wall_right, hi)]
+            .into_iter()
+            .find_map(|(side, wall, stop)| {
+                (on_ground
+                    && (cx - wall).abs() <= near
+                    && cy < self.y - h * CLIMB_MIN_RISE_HEIGHTS
+                    && (stop - self.x).abs() <= notice)
+                    .then_some(Lure::Screen { side, y: cy })
+            });
+        let standing_on = self.riding.map(|(w, _)| w);
+        screen.or_else(|| {
+            env.platforms.iter().find_map(|p| {
+                if Some(p.window) == standing_on || p.y > self.y - h || p.y - h < env.ceiling {
+                    return None;
+                }
+                [(p.left, p.sides.0, 1.0), (p.right, p.sides.1, -1.0)]
+                    .into_iter()
+                    .find_map(|(at, side, dir)| {
+                        let reach = side?;
+                        ((at - self.x) * dir > 0.0
+                            && (at - self.x).abs() <= notice
+                            && reach >= self.y - h
+                            && self.block_at(at, self.y, env).is_none()
+                            && (cx - at).abs() <= near
+                            && cy >= p.y - near
+                            && cy <= reach.min(self.y))
+                        .then_some(Lure::Window { at, dir, top: p.y })
+                    })
+            })
+        })
     }
 
     /// 有人把點心或球拿起來重丟：之前搆不到放棄了也不再賭氣，看到就去拿。
@@ -3961,6 +4091,70 @@ pub(crate) mod tests {
                 "a cursor high up the screen is out of reach"
             );
         }
+    }
+
+    #[test]
+    fn shaking_the_cursor_on_the_screen_edge_lures_it_up_the_wall() {
+        let mut env = env();
+        // 站在注意得到的最遠處（跑過去要比追滑鼠的時限久）。
+        let x = env.min_x + env.pet_height * TEASE_NOTICE_HEIGHTS - 1.0;
+        let (mut now, mut pet) = (0.0, Pet::new(x, 1000.0, 0.0, 5));
+        // 貼著左邊螢幕邊、離地四個身高，上下晃。
+        let cy = 1000.0 - 4.0 * env.pet_height;
+        let mut clung = None;
+        for _ in 0..(30.0 / DT) as usize {
+            now += DT as f64;
+            let y = if (now / 0.15) as i64 % 2 == 0 {
+                cy - 40.0
+            } else {
+                cy + 40.0
+            };
+            env.cursor = Some((env.wall_left + 10.0, y));
+            pet.update(now, DT, &env);
+            if matches!(pet.mode, Mode::Cling { side, .. } if side < 0.0) {
+                clung = Some(pet.y);
+                break;
+            }
+        }
+        let y = clung.expect("climbed the left wall and clung there");
+        assert!(
+            (y - env.pet_height / 2.0 - cy).abs() < 50.0,
+            "clings by the cursor (y {y}, cursor {cy})"
+        );
+    }
+
+    #[test]
+    fn shaking_the_cursor_on_a_window_side_lures_it_onto_the_window() {
+        let mut env = env();
+        env.platforms = vec![Platform {
+            left: 900.0,
+            right: 1400.0,
+            y: 600.0,
+            window: 7,
+            window_left: 900.0,
+            sides: (Some(1000.0), Some(1000.0)),
+            bottom: 1000.0,
+        }];
+        let (mut now, mut pet) = (0.0, Pet::new(500.0, 1000.0, 0.0, 5));
+        let mut on_top = false;
+        for _ in 0..(30.0 / DT) as usize {
+            now += DT as f64;
+            env.cursor = Some((
+                900.0,
+                800.0
+                    + if (now / 0.15) as i64 % 2 == 0 {
+                        -40.0
+                    } else {
+                        40.0
+                    },
+            ));
+            pet.update(now, DT, &env);
+            if pet.y == 600.0 && pet.riding_window() == Some(7) {
+                on_top = true;
+                break;
+            }
+        }
+        assert!(on_top, "climbed the window side onto its top");
     }
 
     #[test]
