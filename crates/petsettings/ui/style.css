@@ -5,6 +5,8 @@
   /* 描邊粗細與「貼紙厚度」：只有設定畫面用，桌寵旁的卡片另有自己的畫法。 */
   --outline: 1.5px;
   --lift: 3px;
+  /* 微軟正黑體的中文字在行高裡偏上：上內距多給這麼多，字往下半個 px，量起來 100%～150% 縮放都在正中間 ±0.5px。 */
+  --glyph-drop: 1px;
   /* 暫停中、關著的東西：還點得到、名字也要讀得到，只是淡一點（停用的按鈕另有一套，不調透明）。
      0.6 讓深色主題的小字對底色還有 3:1。 */
   --off-opacity: 0.6;
@@ -197,7 +199,7 @@ button, input, select { font: inherit; color: inherit; }
 /* 停用：每種按鈕都變成凹下去的平底膠囊、字換停用色（跟核心畫的停用按鈕同一套）。
    不用整顆調透明 —— 底色會跟著變淡，深色主題的橘底變成一片咖啡色、上面的深色字幾乎看不見。
    沒底色的按鈕也要有那塊底：停用字色跟它平常的淡字色太接近，只換字色分不出來。 */
-.btn:disabled { cursor: not-allowed; background: var(--color-surface-sunken); border-color: var(--color-border); color: var(--color-text-disabled); box-shadow: none; }
+.btn:disabled { cursor: not-allowed; background: var(--color-surface-sunken); border-color: var(--color-border); color: var(--color-text-disabled); box-shadow: none; padding-top: 0; }
 .btn-small { height: 34px; padding: 0 calc(var(--space-4) * 1px); }
 .btn-primary { background: var(--color-accent); color: var(--color-on-accent); box-shadow: 0 var(--lift) 0 var(--color-accent-pressed); }
 .btn-primary:hover:not(:disabled) { background: var(--color-accent-hover); }
@@ -220,6 +222,9 @@ button, input, select { font: inherit; color: inherit; }
 /* 字用頁面底色：淺色主題是米白、深色主題是深棕（深色的紅偏淺，白字會看不清楚）。 */
 .btn-danger-solid { background: var(--color-danger); color: var(--color-surface); box-shadow: 0 var(--lift) 0 color-mix(in srgb, var(--color-danger) 70%, #000); }
 .btn-danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--color-danger) 88%, #000); }
+/* 有厚度的按鈕：字對「上面那塊＋底下那條厚度」整顆置中。只對上面那塊置中的話，厚度看起來是按鈕的一部分，字就顯得偏上；
+   再加 `--glyph-drop` 補中文字本身偏上的那一點。停用時沒有厚度（`.btn:disabled` 把它歸零）。 */
+.btn-primary, .btn-secondary, .btn-danger-solid { padding-top: calc(var(--lift) + var(--glyph-drop)); }
 
 /* 確認框：畫面正中間的小卡片，底下一層淡淡的遮罩（點遮罩 = 取消）。 */
 .modal-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--color-shadow) 35%, transparent); animation: fade calc(var(--motion-fast) * 1ms) ease-out; }
