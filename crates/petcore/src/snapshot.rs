@@ -307,7 +307,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         (Card::Speech { text: "已經連續用電腦 50 分鐘了，起來走走吧".into() }, None),
         (Card::Speech { text: "早安！今天也一起加油吧。昨天睡得好嗎？我做了一個很長很長的夢，夢到一大片橘子園，還有溫泉可以泡，真想再睡一次".into() }, None),
     ];
-    // 會自己消失的放上面那區（倒數走了三分之一），其他放下面那區。
+    // 會自己消失的放上面那區（倒數走了三分之一），其他放下面那區；講話泡泡在下面那區，一樣倒數走了三分之一。
     let mut scenes: Vec<(CardScene, Option<usize>)> = samples
         .into_iter()
         .map(|(card, hover)| {
@@ -323,6 +323,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                     ..
                 } | Card::NoticeList { .. }
             );
+            let speech = matches!(card, Card::Speech { .. });
             let shown = Some(Shown { id: 1, card, opens });
             let scene = if transient {
                 CardScene {
@@ -333,6 +334,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             } else {
                 CardScene {
                     front: shown,
+                    progress: if speech { 0.35 } else { 0.0 },
                     // 「稍後」展開的那張用不是預設的時間：看得到「分鐘」「小時」兩種字放不放得下。
                     snooze: Snooze(vec![10, 90, 120]),
                     ..CardScene::default()

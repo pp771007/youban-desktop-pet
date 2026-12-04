@@ -122,7 +122,7 @@ pub enum Card {
         detail: Option<String>,
         tone: Tone,
     },
-    /// 桌寵講的話：沒有圖示、沒有按鈕，寬度跟著字數；點一下收掉（`Dismiss`）。
+    /// 桌寵講的話：沒有圖示，寬度跟著字數，右邊一顆跟提示框一樣倒數的 ✕；點 ✕ 或框本身都收掉（`Dismiss`）。
     Speech { text: String },
 }
 
@@ -223,7 +223,7 @@ pub struct Shown {
 pub struct Scene {
     /// 上面那區：會自己消失的框。
     pub top: Option<Shown>,
-    /// 上面那區倒數到哪裡（0～1）。
+    /// 會自己消失的那則（上面那區的框，或講話泡泡）倒數到哪裡（0～1）。
     pub progress: f32,
     /// 上面那區排在現在這則後面的則數（畫成疊起來的框加「+N」，只給看、點不了）。
     pub top_waiting: usize,
@@ -1066,7 +1066,7 @@ impl CardPainter {
         })
     }
 
-    /// 講話泡泡：一段字置中，左右留白比上下多一點，寬度貼著字。
+    /// 講話泡泡：一段字置中，左右留白比上下多一點，寬度貼著字，右邊一顆倒數的 ✕。
     fn layout_speech(&mut self, text: &str, s: f32, tail_frac: f32) -> Result<()> {
         let margin = (theme::SHADOW_POPUP_BLUR * s).ceil();
         let (pad_x, pad_y) = (theme::SPACE_4 * s, theme::SPACE_3 * s);
@@ -1093,14 +1093,31 @@ impl CardPainter {
                 try_w = w - step;
             }
         }
+        // 右邊是跟提示框一樣的 ✕（外圈倒數）：離右邊框的距離同提示框，跟字之間空一小格。
+        let (close, inset) = (CLOSE_DIP * s, CLOSE_INSET_DIP * s);
+        let close_area = theme::SPACE_2 * s + close + inset;
         // 太短的字（「嗯？」）也要寬到放得下兩個圓角和中間的尾巴。
         let min_w = 2.0 * (theme::RADIUS_LG + TAIL_WIDTH_DIP) * s;
-        let card_w = (w + 2.0 * pad_x).max(min_w).ceil();
+        let card_w = (pad_x + w + close_area).max(min_w).ceil();
         let at = Vector2 {
-            X: margin + (card_w - w) / 2.0,
+            X: margin + pad_x + (card_w - pad_x - close_area - w) / 2.0,
             Y: margin + pad_y,
         };
         let bottom = margin + pad_y + h + pad_y;
+        // 一行字時 ✕ 上下置中；好幾行時跟提示框一樣靠右上角。
+        let close_top = margin + inset.min((bottom - margin - close) / 2.0);
+        let close_left = margin + card_w - inset - close;
+        let close_button = Button {
+            rect: D2D_RECT_F {
+                left: close_left,
+                top: close_top,
+                right: close_left + close,
+                bottom: close_top + close,
+            },
+            label: String::new(),
+            press: Press::Front(CardAction::Dismiss),
+            look: Look::Close,
+        };
         let corner = theme::RADIUS_LG * s + TAIL_WIDTH_DIP * s / 2.0;
         let tail_x = (margin + card_w * tail_frac).clamp(margin + corner, margin + card_w - corner);
         self.layout = Some(Layout {
@@ -1122,7 +1139,7 @@ impl CardPainter {
             counts: Vec::new(),
             tail_x,
             card_w,
-            buttons: Vec::new(),
+            buttons: vec![close_button],
         });
         Ok(())
     }
@@ -1151,7 +1168,7 @@ impl CardPainter {
         })
     }
 
-    /// `appear`：三塊各自的出場大小（`Zone` 的順序）；`progress`：上面那區的倒數。
+    /// `appear`：三塊各自的出場大小（`Zone` 的順序）；`progress`：會自己消失的那則的倒數。
     fn paint(
         &mut self,
         palette: &Palette,

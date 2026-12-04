@@ -378,10 +378,23 @@ fn restore_core_card(
     Some(card)
 }
 
-/// 正在講的話。
+/// 正在講的話。倒數用「還剩幾秒」而不是幾點收：滑鼠停在泡泡上時要停住。
 struct Speech {
     text: String,
-    until: f64,
+    secs: f64,
+    left: f64,
+}
+
+impl Speech {
+    /// 跟提示框一樣，滑鼠停在上面就不倒數（停在快淡掉的時候，拉回完整不透明）；
+    /// 差別是人不在照樣倒數：閒聊沒有要人看到的必要。
+    fn tick(&mut self, dt: f64, hovered: bool) {
+        if hovered {
+            self.left = self.left.max(SPEECH_FADE_SECS);
+        } else {
+            self.left -= dt;
+        }
+    }
 }
 
 /// 正在播的動畫：哪個狀態、哪個變化款、第幾張。
@@ -3381,17 +3394,23 @@ impl App {
         self.speech_count += 1;
         self.speech = Some(Speech {
             text: say.text,
-            until: now + say.secs as f64,
+            secs: f64::from(say.secs),
+            left: f64::from(say.secs),
         });
     }
 
     fn update_cards(&mut self, now: f64) -> Result<()> {
+        let dt = (now - self.last_cards_tick).clamp(0.0, MAX_CARD_DT);
+        let hovered = self.bubble.hovered();
+        if let Some(s) = &mut self.speech {
+            s.tick(dt, hovered);
+        }
         // 頭上被比講話優先的佔了（框來了、打開便條紙），講到一半的話直接收掉；講完了也收掉。
         let above_speech = matches!(self.overhead(), Overhead::Decide | Overhead::Cards);
         if self
             .speech
             .as_ref()
-            .is_some_and(|s| above_speech || now >= s.until)
+            .is_some_and(|s| above_speech || s.left <= 0.0)
         {
             self.speech = None;
             self.pet.stop_talking(now);
@@ -3404,7 +3423,6 @@ impl App {
             self.pet.set_attention(false, now);
             return Ok(());
         }
-        let dt = (now - self.last_cards_tick).clamp(0.0, MAX_CARD_DT);
         self.last_cards_tick = now;
         self.cards.notice_secs = f64::from(self.config.notice_linger_secs());
         let hovered = self.bubble.hovered();
@@ -3469,11 +3487,11 @@ impl App {
                             },
                             opens: false,
                         }),
+                        progress: (1.0 - s.left / s.secs).clamp(0.0, 1.0) as f32,
                         ..CardScene::default()
                     };
                     self.bubble.set_scene(scene, now);
-                    self.bubble
-                        .set_fade(((s.until - now) / SPEECH_FADE_SECS) as f32);
+                    self.bubble.set_fade((s.left / SPEECH_FADE_SECS) as f32);
                 }
                 None => {
                     self.bubble.hide();
@@ -3809,6 +3827,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_waits_while_hovered_and_comes_back_from_fading() {
+        let mut s = Speech {
+            text: String::new(),
+            secs: 5.0,
+            left: 5.0,
+        };
+        s.tick(2.0, true);
+        assert_eq!(s.left, 5.0, "hovered: no countdown");
+        s.tick(4.9, false);
+        assert!(s.left < SPEECH_FADE_SECS, "fading out");
+        s.tick(0.1, true);
+        assert_eq!(
+            s.left, SPEECH_FADE_SECS,
+            "hovering mid-fade makes it opaque again"
+        );
+    }
 
     #[test]
     fn bubble_rises_with_poses_taller_than_standing() {
