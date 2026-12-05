@@ -16,10 +16,29 @@
     "我會一直守在你旁邊喔～"
   ],
   "states": {
-    "idle": { "frames": 1, "fps": 1, "procedural": true },
-    "walk": { "frames": 2, "fps": 4, "speed": 32, "procedural": true },
+    "idle": {
+      "variants": [
+        { "id": "default", "weight": 6 },
+        { "id": "chew", "weight": 1, "fps": 3, "heightRatio": 1.0 },
+        { "id": "scratch", "weight": 1, "fps": 8, "heightRatio": 0.98 }
+      ]
+    },
+    "walk": { "heightRatio": 0.7, "fps": 4, "speed": 45, "procedural": false },
     "sleep": { "frames": 2, "fps": 1, "procedural": true },
-    "happy": { "frames": 1, "fps": 1, "procedural": true },
-    "drag": { "frames": 1, "fps": 1, "procedural": true }
+    "happy": { "heightRatio": 1.06 },
+    "drag": { "heightRatio": 1.04, "fps": 4 },
+    "fall": { "heightRatio": 0.97 },
+    "land": { "heightRatio": 0.72 },
+    "sit": { "heightRatio": 0.97 },
+    "look": { "heightRatio": 0.96 },
+    "doze": { "heightRatio": 0.98 },
+    "yawn": { "heightRatio": 1.0 },
+    "wake": { "heightRatio": 0.97, "durations": [550, 550], "procedural": false },
+    "climb": { "heightRatio": 1.16, "fps": 6 },
+    "hop": { "heightRatio": 0.94, "durations": [150, 400] },
+    "dizzy": { "heightRatio": 1.07, "fps": 4 },
+    "notify": { "heightRatio": 1.01 },
+    "talk": { "heightRatio": 1.0 },
+    "eat": { "heightRatio": 1.06, "fps": 3 }
   }
 }
