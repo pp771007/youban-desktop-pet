@@ -1,0 +1,18 @@
+Gemini, 1376x768 JPEG
+References: the border collie frames idle_01, walk_01, happy_01, drag_01, sleep_01 (image 1); the capybara poses of this sheet laid out 2x4 (image 2)
+
+Image 1 shows my desktop pet character in several existing poses. Image 2 is ONLY a pose and layout guide drawn with a different animal (a capybara): copy its poses, framing, relative sizes and grid layout, but never its species — no capybara features and no orange fruit on the head.
+
+Draw a sprite sheet of a cute chibi border collie puppy: fluffy black and white fur, black ears with folded tips, a white stripe down the middle of the face, white muzzle, fluffy white chest, white paws, a fluffy black tail with a white tip, rosy cheeks, 2 rows × 4 columns = 8 poses, landscape 16:9, at the highest resolution you can.
+
+Row 1, all front view: (1) standing, chewing on nothing, both eyes closed happily, mouth closed, (2) the same with the mouth slightly open mid-chew, (3) sitting, scratching behind one ear with a paw, smiling closed eyes (^ ^), (4) the same scratch with the paw in a different position.
+Row 2: a second take of row 1, the same four poses in the same order (image 2 only shows one row; draw it twice).
+
+Rules for every pose:
+- Exactly the character from image 1: same proportions, colors, markings and face, the same dark brown outline thickness, the same flat cel-shaded sticker style.
+- The same character size in every cell, with the relative sizes of image 2; in each row the feet of the grounded poses rest on the same horizontal line.
+- Wide empty space between poses (at least half a body width); nothing overlaps or touches. No grid lines, borders, numbers, labels or text.
+- Background: one flat, perfectly uniform pure green (#00FF00) over the whole image. No gradient, no texture, no floor, no shadows.
+- No effects or symbols (stars, hearts, Zzz, sweat drops, motion lines, sparkles, glow): the app draws its own.
+- Whenever the eyes are closed, close BOTH eyes; never a wink.
+- Count the limbs: exactly the normal number of legs, ears and eyes and one tail; a raised paw is the same paw, not an extra one.
