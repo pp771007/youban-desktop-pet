@@ -1,0 +1,10 @@
+AI image, 1069x1008 JPEG
+References: the cat frame walk_01 on a green background (image 1); a cut-and-paste mock-up of walk_01 with the legs swapped (image 2)
+
+Image 1 is one frame of my kitten's walk cycle, drawn cleanly. Image 2 is a rough cut-and-paste mock-up of the NEXT frame, where every leg has swapped:
+- front: the light front leg drawn in front of the chest reaches forward; the darker front leg stands straight down behind it;
+- hind: the light hind leg stands straight down under the hip; the darker hind leg stretches back behind the body.
+
+Redraw image 2 cleanly, in exactly the style of image 1. Copy every leg position from image 2 exactly; do not move any leg back to where it is in image 1. Clean up the cut-and-paste marks: the legs nearest the viewer are light orange with cream paws and sit in front of the body; the far legs are a slightly darker orange with cream paws and tuck behind the body outline. The chest fluff stays soft and fluffy, not cut off. Keep the head, face, body, tail, size and position the same as image 1. Exactly four legs, one tail, two ears, two eyes.
+
+Background: one flat, perfectly uniform pure green (#00FF00) over the whole image. No shadows, no floor, no effects or symbols, no text.
