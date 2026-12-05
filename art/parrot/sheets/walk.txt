@@ -1,0 +1,14 @@
+Gemini, 1376x768 JPEG
+References: the parrot frames idle_01, walk_01, happy_01, drag_01, sleep_01 (image 1); the capybara walk_01-04 in one row (image 2)
+
+Image 1 shows my desktop pet character in several existing poses. Image 2 is ONLY a pose and layout guide drawn with a different animal (a capybara): copy its walking rhythm and layout, but never its species — no capybara features and no orange fruit on the head.
+
+Draw one row of 4 poses of a cute chibi parrot (lime-green body, yellow face and chest, an orange-red hooked beak, wings with teal-blue flight feathers, green tail feathers, short gray feet, rosy cheeks), landscape 16:9, at the highest resolution you can: a walk cycle on its two feet, all four in strict side profile facing right like the second and fourth poses of image 1, wings folded, the same view and the same size in every frame (no front or three-quarter views):
+(1) right foot stepping forward, (2) feet together, body at its highest, (3) left foot stepping forward, (4) feet together again, body at its highest.
+
+Rules:
+- Exactly the character from image 1: same proportions, colors, markings and face, the same dark brown outline thickness, the same flat cel-shaded sticker style.
+- The feet of all four rest on the same horizontal line.
+- Wide empty space between poses; nothing overlaps or touches. No grid lines, borders, numbers, labels or text.
+- Background: one flat, perfectly uniform pure magenta (#FF00FF) over the whole image. No gradient, no texture, no floor, no shadows, no motion lines.
+- Exactly two feet, two wings, two eyes and one tail in every frame.
