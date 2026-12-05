@@ -1,0 +1,18 @@
+Gemini, 1376x768 JPEG
+References: the otter frames idle_01, walk_01, happy_01, drag_01, sleep_01 (image 1); the capybara poses of this sheet laid out 2x4 (image 2)
+
+Image 1 shows my desktop pet character in several existing poses. Image 2 is ONLY a pose and layout guide drawn with a different animal (a capybara): copy its poses, framing, relative sizes and grid layout, but never its species — no capybara features and no orange fruit on the head.
+
+Draw a sprite sheet of a cute chibi river otter: chocolate-brown fur, cream face and belly, small round ears, whiskers, dark brown paws, a long thick tapered brown tail, rosy cheeks, 2 rows × 4 columns = 8 poses, landscape 16:9, at the highest resolution you can.
+
+Row 1, all front view: (1) lifted by the scruff of the neck and dangling in the air (no hand drawn), legs hanging limp, relaxed unbothered face with both eyes closed, (2) the same dangling pose with the legs paddling in the air, eyes open, a little puzzled, (3) falling through the air with all limbs spread out, surprised open mouth, (4) just landed: body squashed flat and wide, legs bent to absorb the impact, eyes squeezed shut (> <).
+Row 2, all front view: (1) crouching low to get ready for a little hop, body squashed, eyes squeezed shut (> <), (2) in the air mid-hop, front paws raised, happy open mouth, (3) standing and waving one front paw, smiling closed eyes (^ ^), blushing, (4) jumping up off the ground with both front paws raised, smiling closed eyes.
+
+Rules for every pose:
+- Exactly the character from image 1: same proportions, colors, markings and face, the same dark brown outline thickness, the same flat cel-shaded sticker style.
+- The same character size in every cell, with the relative sizes of image 2; in each row the feet of the grounded poses rest on the same horizontal line.
+- Wide empty space between poses (at least half a body width); nothing overlaps or touches. No grid lines, borders, numbers, labels or text.
+- Background: one flat, perfectly uniform pure green (#00FF00) over the whole image. No gradient, no texture, no floor, no shadows.
+- No effects or symbols (stars, hearts, Zzz, sweat drops, motion lines, sparkles, glow): the app draws its own.
+- Whenever the eyes are closed, close BOTH eyes; never a wink.
+- Count the limbs: exactly the normal number of legs, ears and eyes and one tail; a raised paw is the same paw, not an extra one.
