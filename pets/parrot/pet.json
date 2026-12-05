@@ -23,7 +23,7 @@
         { "id": "scratch", "weight": 1, "fps": 8, "heightRatio": 0.95 }
       ]
     },
-    "walk": { "frames": 2, "fps": 4, "speed": 32, "procedural": true },
+    "walk": { "fps": 4, "speed": 50, "procedural": false },
     "sleep": { "frames": 2, "fps": 1, "procedural": true },
     "happy": { "heightRatio": 1.13 },
     "drag": { "heightRatio": 1.14, "fps": 4 },
