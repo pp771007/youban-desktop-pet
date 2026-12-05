@@ -30,6 +30,7 @@
     "fall": { "heightRatio": 1.22 },
     "land": { "heightRatio": 0.66 },
     "sit": { "heightRatio": 0.99 },
+    "look": { "heightRatio": 0.99 },
     "doze": { "heightRatio": 0.91 },
     "yawn": { "heightRatio": 1.03 },
     "wake": { "heightRatio": 1.03, "durations": [550, 550], "procedural": false },
