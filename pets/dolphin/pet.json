@@ -96,6 +96,9 @@
     },
     "fall": {
       "heightRatio": 1.13
+    },
+    "eat": {
+      "fps": 3
     }
   }
 }
