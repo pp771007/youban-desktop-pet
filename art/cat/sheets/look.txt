@@ -1,0 +1,8 @@
+Gemini, 1199x1312 PNG
+References: the cat frames idle_01, walk_01, happy_01, drag_01, sleep_01 (image 1); the cat frame idle_01 on a green background (image 2)
+
+Image 1 shows my desktop pet kitten in several poses. Image 2 is its main standing pose.
+
+Draw the kitten from image 2 once, in the same standing pose with all four paws on the ground, same size and same flat cel-shaded sticker style with the same dark brown outline, but with the head clearly turned to look back over its shoulder toward the left side of the image, curious, eyes open. The body, legs and tail stay as in image 2; only the head turns. Do not jump, crouch or lift any paw. Exactly four legs, two ears, two eyes and one tail.
+
+Background: one flat, perfectly uniform pure green (#00FF00) over the whole image. No shadows, no floor, no effects or symbols, no text.
