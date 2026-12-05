@@ -1,0 +1,4 @@
+Gemini, 991x1088 JPEG
+Reference: the border collie frame idle_01 on a green background (the only image)
+
+Edit this image. Keep everything exactly the same — the same dog, pose, size, position, framing, colors, outline and the plain green background — and change only the eyes: close BOTH eyes, like a blink. Draw each closed eye as a clear curved line with two or three short eyelash strokes, so it is easy to see on the black fur. Do not change the mouth, the nose, the ears, the white face stripe or anything else. Output the whole image at the same size.

@@ -1,0 +1,8 @@
+Gemini, 1024x1024 JPEG
+References: the parrot frames idle_01, walk_01, happy_01, drag_01, sleep_01 (image 1); the parrot frame idle_01 on a magenta background (image 2)
+
+Image 1 shows my desktop pet parrot in several poses. Image 2 is its main standing pose.
+
+Draw the parrot from image 2 once, in the same standing pose, same size and same flat cel-shaded sticker style with the same dark brown outline, but with the head clearly turned to look back over its shoulder toward the left side of the image, curious, eyes open. The body, wings, feet and tail stay as in image 2; only the head turns. Exactly two feet, two wings, two eyes and one tail.
+
+Background: one flat, perfectly uniform pure magenta (#FF00FF) over the whole image. No shadows, no floor, no effects or symbols, no text.
