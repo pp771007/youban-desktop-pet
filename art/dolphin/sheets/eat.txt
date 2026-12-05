@@ -1,0 +1,14 @@
+Gemini, 1376x768 JPEG
+References: the dolphin frames idle_01, walk_01, happy_01, talk_01, sleep_01
+
+Image 1 shows my desktop pet character, a cute chibi baby dolphin (pastel sky-blue body, cream-white belly, small dorsal fin, two small pectoral fins, exactly one tail fluke, big round black eyes, rounded snout).
+
+Draw one row of 2 poses of this dolphin, landscape 16:9, at the highest resolution you can. Both are the side view facing right with the body horizontal, exactly the first pose of image 1; only the face changes:
+(1) eyes closed contentedly (^ ^), chewing with the mouth closed,
+(2) the same, mouth slightly open mid-chew.
+No fish and no food anywhere (the app draws the snack).
+
+Rules:
+- Exactly the character from image 1: same proportions, colors, face, the same dark brown outline thickness, the same flat cel-shaded sticker style. The same size in both.
+- Wide empty space between the two; no grid lines, borders, numbers, labels or text.
+- Background: one flat, perfectly uniform pure yellow (#FFFF00) over the whole image. No gradient, no water, no bubbles, no shadows, no glow.

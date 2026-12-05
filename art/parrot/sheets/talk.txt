@@ -1,0 +1,18 @@
+Gemini, 1376x768 JPEG
+References: the parrot frames idle_01, walk_01, happy_01, drag_01, sleep_01 (image 1); the capybara poses of this sheet laid out 2x4 (image 2)
+
+Image 1 shows my desktop pet character in several existing poses. Image 2 is ONLY a pose and layout guide drawn with a different animal (a capybara): copy its poses, framing, relative sizes and grid layout, but never its species — no capybara features and no orange fruit on the head.
+
+Draw a sprite sheet of a cute chibi parrot: lime-green body, yellow face and chest, an orange-red hooked beak, wings with teal-blue flight feathers, green tail feathers, short gray feet, rosy cheeks, 2 rows × 4 columns = 8 poses, landscape 16:9, at the highest resolution you can.
+It is a bird with two feet and two wings: wherever the capybara uses a front paw (waving, holding the bell, pointing, scratching), use a wing; wherever it walks or climbs on four legs, use its two feet and keep the wings folded or half open for balance.
+
+Row 1, all front view standing: (1) holding a small golden bell in one front paw, serious face, (2) the bell raised high and swinging to the other side, mouth open as if calling out, (3) one front paw pointing out to the side as if explaining something, mouth closed, (4) the same pointing pose with the mouth open, talking.
+Row 2, all front view standing: (1) dizzy: swirly spiral eyes, head and body tilted to the left, wobbly, (2) the same dizzy face tilted to the right, (3) the normal standing pose, eyes closed contentedly, chewing with the mouth closed, (4) the same, mouth slightly open mid-chew. No food anywhere (the app draws the snack).
+
+Rules for every pose:
+- Exactly the character from image 1: same proportions, colors, markings and face, the same dark brown outline thickness, the same flat cel-shaded sticker style.
+- The same character size in every cell, with the relative sizes of image 2; in each row the feet of the grounded poses rest on the same horizontal line.
+- Wide empty space between poses (at least half a body width); nothing overlaps or touches. No grid lines, borders, numbers, labels or text.
+- Background: one flat, perfectly uniform pure magenta (#FF00FF) over the whole image. No gradient, no texture, no floor, no shadows.
+- No effects or symbols (stars, hearts, Zzz, sweat drops, motion lines, sparkles, glow): the app draws its own.
+- Count the limbs: exactly the normal number of legs, ears and eyes and one tail; a raised paw is the same paw, not an extra one.
