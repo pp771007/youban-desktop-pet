@@ -66,6 +66,7 @@ use crate::render::{self, Gfx, PetRenderer, Scene};
 use crate::shows::{Show, Shows};
 use crate::soak::{Action, Soak};
 use crate::sprites::{SpriteSet, Wic};
+use crate::sysload::SysLoad;
 use crate::theme::{self, Palette};
 use crate::toy::{self, Toy, ToyKind, ToyPainter};
 use crate::tray::{self, Tray};
@@ -450,6 +451,8 @@ struct App {
     update_ready: bool,
     memwatch: MemWatch,
     tray: Tray,
+    /// 整台電腦的 CPU、記憶體使用率，放在托盤圖示的提示文字。
+    sysload: SysLoad,
     bubble: Bubble,
     cards: CardStack,
     /// 上一次算框的倒數是什麼時候。
@@ -637,6 +640,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         update_ready: false,
         memwatch: MemWatch::new(started),
         tray,
+        sysload: SysLoad::new(),
         bubble: Bubble::new(card_hwnd, &gfx)?,
         cards: CardStack::default(),
         last_cards_tick: 0.0,
@@ -3071,14 +3075,25 @@ impl App {
             Some(name) => format!("{name}（{}）", petkit::APP_NAME),
             None => petkit::APP_NAME.to_owned(),
         };
-        self.tray.set_tip(match session {
+        let mut tip = match session {
             Some(s) => format!(
                 "{who} · {}中，還剩 {} 分",
                 if s.focusing { "專注" } else { "休息" },
                 s.minutes_left
             ),
             None => who,
-        });
+        };
+        let load = match (self.sysload.cpu_percent(), self.sysload.memory_percent()) {
+            (Some(cpu), Some(mem)) => Some(format!("CPU {cpu}% · 記憶體 {mem}%")),
+            (Some(cpu), None) => Some(format!("CPU {cpu}%")),
+            (None, Some(mem)) => Some(format!("記憶體 {mem}%")),
+            (None, None) => None,
+        };
+        if let Some(load) = load {
+            tip.push('\n');
+            tip.push_str(&load);
+        }
+        self.tray.set_tip(tip);
         // 休息提醒放在設定的「提醒」頁，跟著提醒功能一起開關；專注（含中間的休息）進行中先暫停，不跟番茄鐘搶著叫人休息。
         if self.config.features.reminders
             && self.config.rest_reminder

@@ -36,6 +36,7 @@ mod slicer;
 mod snapshot;
 mod soak;
 mod sprites;
+mod sysload;
 mod theme;
 mod toy;
 mod tray;
