@@ -341,7 +341,11 @@ impl Module for WindowRestore {
             self.display_changed = None;
             if monitor_geometry() == self.layout.monitors {
                 log!("display reconnected; restoring layout");
-                self.report_restore(ctx);
+                if ctx.config.announce_restore {
+                    self.report_restore(ctx);
+                } else {
+                    self.restore();
+                }
             } else {
                 log!("display layout differs from saved; not restoring");
             }
@@ -577,6 +581,46 @@ mod tests {
             "title change doesn't matter"
         );
         assert_eq!(windows[&1].left, 500, "recorded where the user left it");
+    }
+
+    #[test]
+    fn auto_restore_card_follows_the_setting() {
+        let path = std::env::temp_dir().join(format!(
+            "petcore-window-restore-{}.json",
+            std::process::id()
+        ));
+        let cards_after_reconnect = |announce_restore: bool| {
+            // 沒記任何視窗：只走「螢幕接回 → 恢復 → 要不要跳框」這段，不會真的搬到這台電腦的視窗。
+            let mut m = WindowRestore {
+                path: path.clone(),
+                layout: Layout {
+                    monitors: monitor_geometry(),
+                    windows: BTreeMap::new(),
+                },
+                pending: BTreeMap::new(),
+                display_changed: Some(Instant::now() - DISPLAY_SETTLE),
+                last_auto: Instant::now(),
+            };
+            let config = petkit::config::Config {
+                announce_restore,
+                ..Default::default()
+            };
+            let mut out = Vec::new();
+            m.tick(&mut Ctx {
+                now: chrono::NaiveDate::from_ymd_opt(2026, 12, 7)
+                    .unwrap()
+                    .and_hms_opt(9, 0, 0)
+                    .unwrap(),
+                config: &config,
+                out: &mut out,
+            });
+            out.iter()
+                .filter(|r| matches!(r, crate::modules::Request::Card { .. }))
+                .count()
+        };
+        assert_eq!(cards_after_reconnect(true), 1, "card shown when on");
+        assert_eq!(cards_after_reconnect(false), 0, "no card when off");
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

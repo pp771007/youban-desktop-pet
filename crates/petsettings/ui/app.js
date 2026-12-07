@@ -1340,8 +1340,9 @@ function renderWindows(page) {
         h('div', { class: 'row-meta' }, w.exe)),
       h('span', { class: 'tag' }, `${w.left}, ${w.top}　${w.width} × ${w.height}`)))));
   }
-  page.append(moreSettings('windows', '記住新視窗時說一聲', [
+  page.append(moreSettings('windows', '記住新視窗、自動搬回時的通知', [
     settingRow('記住新視窗時說一聲', configSwitch('announceNewWindows', '記住新視窗時說一聲')),
+    settingRow('自動搬回時跳通知', configSwitch('announceRestore', '自動搬回時跳通知')),
   ]));
 }
 

@@ -87,6 +87,8 @@ pub struct Config {
     pub color_scheme: ColorScheme,
     /// 視窗歸位自動記下新開的視窗時，桌寵說一聲。
     pub announce_new_windows: bool,
+    /// 螢幕重新接上、視窗歸位自動搬回視窗後跳通知框。手動按「恢復」的不看這個：那是在回應使用者，一定要有回音。
+    pub announce_restore: bool,
     /// 休息提醒：連續用電腦 `rest_every_minutes` 分鐘跳一張卡（中間離開五分鐘算休息過，重新算）。
     pub rest_reminder: bool,
     pub rest_every_minutes: u32,
@@ -257,6 +259,7 @@ impl Default for Config {
             auto_update: true,
             color_scheme: ColorScheme::default(),
             announce_new_windows: true,
+            announce_restore: true,
             rest_reminder: true,
             rest_every_minutes: DEFAULT_REST_EVERY_MINUTES,
             rest_style: Style::Notice,

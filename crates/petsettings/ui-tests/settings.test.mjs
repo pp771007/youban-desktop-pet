@@ -36,7 +36,7 @@ function mockBackend(tokens) {
   const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const LUNAR_DAYS = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
   const db = {
-    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false } },
+    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, announceRestore: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false } },
     // 氣象署授權碼（真的存在 Windows 認證管理員）。
     cwaKey: null,
     // 工作區：一個程式、一個 Claude、一個開在 Claude 那個視窗裡的命令列分頁。
@@ -564,9 +564,13 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.nav-item[data-page="windows"]').click();
     await page.getByRole('button', { name: '記住目前位置' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'saveLayout')), 'save layout sends command');
-    await page.locator('.more > summary', { hasText: '記住新視窗時說一聲' }).click();
+    await page.locator('.more > summary', { hasText: '自動搬回時的通知' }).click();
+    // 「更多設定」展開是在 toggle 事件裡記下的，那個事件晚一拍才到；先切開關的話重畫會把它收起來。
+    await page.evaluate(() => new Promise((r) => setTimeout(r)));
     await page.getByRole('checkbox', { name: '記住新視窗時說一聲' }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.announceNewWindows) === false, 'new-window announcement switch writes config');
+    await page.getByRole('checkbox', { name: '自動搬回時跳通知' }).click({ force: true });
+    check(await page.evaluate(() => window.__mock.config.announceRestore) === false, 'auto-restore notice switch writes config');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-windows-light.png') });
 
     // 專注：開始專注送指令給核心；時間、倒數方式寫進設定
