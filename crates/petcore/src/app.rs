@@ -2804,18 +2804,19 @@ impl App {
             let (lo, hi) = CRITTER_EVERY_SECS;
             self.next_critter_at = now + (lo + (hi - lo) * self.rand01()) as f64;
         }
-        if now >= self.next_box_at && self.free_for_own_things() {
-            self.enter_box(now);
+        // 紙箱、分身輪到時牠常剛好在走路、爬牆：這一輪先留著，每秒再試，等牠停下來就做。
+        // 做成了才排下一次；作廢的話實際間隔會比設定的長好幾倍。
+        if now >= self.next_box_at && self.free_for_own_things() && self.enter_box(now) {
             let (lo, hi) = BOX_EVERY_SECS;
             self.next_box_at = now + (lo + (hi - lo) * self.rand01()) as f64;
         }
         if now >= self.next_clones_at && self.free_for_own_things() {
             // 「安靜」只做小動作，不變分身（時間照樣往後排）。
-            if self.config.activity != Activity::Calm {
-                self.split(now);
+            let calm = self.config.activity == Activity::Calm;
+            if calm || self.split(now) {
+                let (lo, hi) = CLONES_EVERY_SECS;
+                self.next_clones_at = now + (lo + (hi - lo) * self.rand01()) as f64;
             }
-            let (lo, hi) = CLONES_EVERY_SECS;
-            self.next_clones_at = now + (lo + (hi - lo) * self.rand01()) as f64;
         }
         if now >= self.next_weather_fx_at && self.free_for_own_things() {
             let clock = local_now();
@@ -2827,30 +2828,32 @@ impl App {
         }
     }
 
-    /// 旁邊冒出紙箱、鑽進去待一陣子（牠正在忙別的就算了）。
-    fn enter_box(&mut self, now: f64) {
+    /// 旁邊冒出紙箱、鑽進去待一陣子；回傳有沒有鑽（牠正在忙別的就不鑽）。
+    fn enter_box(&mut self, now: f64) -> bool {
         let (lo, hi) = BOX_STAY_SECS;
         let secs = lo + (hi - lo) * self.rand01();
         if !self.pet.enter_box(secs, now) {
-            return;
+            return false;
         }
         log!("box");
         let ctx = self.talk_ctx(now);
         if let Some(say) = self.chatter.box_start(&ctx) {
             self.say(say, now);
         }
+        true
     }
 
-    /// 變出分身（牠正在忙別的就算了）。
-    fn split(&mut self, now: f64) {
+    /// 變出分身；回傳有沒有變（牠正在忙別的就不變）。
+    fn split(&mut self, now: f64) -> bool {
         if !self.pet.split(now) {
-            return;
+            return false;
         }
         log!("clones");
         let ctx = self.talk_ctx(now);
         if let Some(say) = self.chatter.clones_start(&ctx) {
             self.say(say, now);
         }
+        true
     }
 
     /// 頭上演一陣天氣；很熱時順便流汗。
