@@ -23,7 +23,7 @@
         { "id": "scratch", "weight": 1, "fps": 8, "heightRatio": 1.0 }
       ]
     },
-    "walk": { "heightRatio": 0.76, "fps": 4, "speed": 45, "procedural": false },
+    "walk": { "heightRatio": 0.97, "fps": 4, "speed": 57, "procedural": false },
     "sleep": { "frames": 2, "fps": 1, "procedural": true },
     "happy": { "heightRatio": 1.05 },
     "drag": { "heightRatio": 1.12, "fps": 4 },
@@ -34,7 +34,7 @@
     "doze": { "heightRatio": 1.01 },
     "yawn": { "heightRatio": 1.01 },
     "wake": { "heightRatio": 0.99, "durations": [550, 550], "procedural": false },
-    "climb": { "heightRatio": 1.29, "fps": 6 },
+    "climb": { "heightRatio": 1.56, "fps": 6 },
     "hop": { "heightRatio": 1.03, "durations": [150, 400] },
     "dizzy": { "heightRatio": 1.06, "fps": 4 },
     "notify": { "heightRatio": 1.0 },

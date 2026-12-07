@@ -32,7 +32,7 @@
           "id": "scratch",
           "weight": 1,
           "fps": 8,
-          "heightRatio": 1.21
+          "heightRatio": 1.0
         }
       ]
     },
@@ -83,7 +83,7 @@
       "fps": 4
     },
     "happy": {
-      "heightRatio": 1.37
+      "heightRatio": 1.8
     },
     "talk": {
       "heightRatio": 1.82
