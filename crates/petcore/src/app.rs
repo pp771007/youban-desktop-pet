@@ -640,7 +640,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         update_ready: false,
         memwatch: MemWatch::new(started),
         tray,
-        sysload: SysLoad::new(),
+        sysload: SysLoad::default(),
         bubble: Bubble::new(card_hwnd, &gfx)?,
         cards: CardStack::default(),
         last_cards_tick: 0.0,
