@@ -12,7 +12,7 @@ use windows::core::{Error, Result};
 
 use crate::app::{anchor, window_size};
 use crate::behavior::{Emote, Env, Input, Pet, Pose};
-use crate::bubble::{Card, CardPainter, Scene as CardScene, Shown, Snooze};
+use crate::bubble::{Card, CardPainter, Scene as CardScene, Shown, Snooze, ZONES};
 use crate::card_stack;
 use crate::decide_note::{NoteHit, NotePainter, NoteScene, NoteText};
 use crate::decide_paper::{self, PaperButton, PaperPainter, PaperScene};
@@ -434,10 +434,97 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             None,
         ));
     }
+    // 頭上放不下：內容那段削矮、可以捲動（視窗最高多高 DIP、各區捲到哪 DIP）。
+    let long_rows: Vec<(String, String)> = (1..=9)
+        .map(|i| {
+            (
+                format!("第 {i} 件：明天晴時多雲，記得帶件薄外套，傍晚可能有短暫陣雨喔～"),
+                format!("那瑪夏區 · 18～24 度 · 降雨 {}0%", i),
+            )
+        })
+        .collect();
+    let long_title = "繳信用卡費：這個月記得用網銀轉帳，順便確認自動扣款有沒有設定成功，\
+        還有把上個月的帳單對一下，看有沒有重複扣款，有的話要打電話給銀行客服處理，\
+        順便問一下年費能不能減免，最後把收據存進記帳本裡喔～";
+    let list = |id| Shown {
+        id,
+        card: Card::NoticeList {
+            rows: long_rows.clone(),
+            more: 0,
+        },
+        opens: false,
+    };
+    let confirm = |id| Shown {
+        id,
+        card: Card::Confirm {
+            title: long_title.into(),
+            time: "10:30".into(),
+            snooze_open: false,
+            icon: Icon::BellRing,
+        },
+        opens: false,
+    };
+    let scrolled: Vec<(CardScene, f32, [f32; ZONES])> = vec![
+        (
+            CardScene {
+                top: Some(list(1)),
+                ..CardScene::default()
+            },
+            360.0,
+            [0.0; ZONES],
+        ),
+        (
+            CardScene {
+                top: Some(list(1)),
+                ..CardScene::default()
+            },
+            360.0,
+            [120.0, 0.0, 0.0],
+        ),
+        (
+            CardScene {
+                front: Some(confirm(2)),
+                ..CardScene::default()
+            },
+            200.0,
+            [0.0; ZONES],
+        ),
+        (
+            CardScene {
+                top: Some(list(1)),
+                front: Some(confirm(2)),
+                behind: long_rows
+                    .iter()
+                    .take(3)
+                    .map(|(title, time)| Card::Notice {
+                        title: title.clone(),
+                        time: time.clone(),
+                        icon: Icon::CloudSun,
+                    })
+                    .collect(),
+                expanded: true,
+                ..CardScene::default()
+            },
+            560.0,
+            [0.0; ZONES],
+        ),
+    ];
     let mut sheet = Sheet { tiles: Vec::new() };
     for palette in [&theme::LIGHT, &theme::DARK] {
         for (scene, hover) in &scenes {
-            let (w, h) = painter.render(scene, palette, s, *hover, None)?;
+            let (w, h) = painter.render(scene, palette, s, *hover, None, f32::MAX, [0.0; ZONES])?;
+            sheet.push(w, h, painter.canvas.pixels());
+        }
+        for (scene, room, scroll) in &scrolled {
+            let (w, h) = painter.render(
+                scene,
+                palette,
+                s,
+                None,
+                None,
+                room * s,
+                scroll.map(|d| d * s),
+            )?;
             sheet.push(w, h, painter.canvas.pixels());
         }
     }

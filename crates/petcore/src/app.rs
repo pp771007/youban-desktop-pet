@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-    MonitorFromPoint,
+    MonitorFromPoint, ScreenToClient,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -1272,6 +1272,18 @@ extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
             }
             WM_MOUSELEAVE => {
                 push(Event::Card(Pointer::Leave, 0.0, 0.0));
+                LRESULT(0)
+            }
+            // 滾輪的座標是螢幕座標，要換成視窗裡的。
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+                let (x, y) = client_xy(lparam);
+                let mut p = POINT {
+                    x: x as i32,
+                    y: y as i32,
+                };
+                let _ = ScreenToClient(hwnd, &mut p);
+                push(Event::Card(Pointer::Wheel(delta), p.x as f32, p.y as f32));
                 LRESULT(0)
             }
             WM_SETCURSOR if OVER_BUTTON.get() => {

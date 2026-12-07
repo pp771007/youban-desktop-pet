@@ -38,16 +38,25 @@ const TAIL_WIDTH_DIP: f32 = 24.0;
 const TAIL_HEIGHT_DIP: f32 = 12.0;
 /// 尾巴尖端離桌寵頭頂的距離。
 const TAIL_GAP_DIP: f32 = 2.0;
-const TITLE_MAX_LINES: f32 = 2.0;
 const SHADOW_LAYERS: usize = 16;
 /// 出現時從這個大小彈到原尺寸。
 const APPEAR_FROM_SCALE: f32 = 0.92;
 const LOCALE: &str = "zh-tw";
 /// 清單型的卡（錯過的提醒、提示清單）最多列幾則，其餘收成「還有 N 則」。
 pub const LIST_MAX_ROWS: usize = 4;
-/// 講話泡泡：文字最寬多少、最多幾行（超過用刪節號）。
+/// 講話泡泡：文字最寬多少。
 const SPEECH_MAX_TEXT_DIP: f32 = 240.0;
-const SPEECH_MAX_LINES: f32 = 3.0;
+/// 字一律整段排出來、不截斷；整個畫面比桌寵頭上放得下的高時，每塊框裡的內容那段（清單、長標題）
+/// 削矮成可以捲動。削到最矮留多高、滾輪一格捲多少、捲軸多寬、離框右邊多遠、捲軸頭最短多長。
+const SCROLL_MIN_DIP: f32 = 72.0;
+const WHEEL_STEP_DIP: f32 = 48.0;
+const SCROLLBAR_DIP: f32 = 4.0;
+const SCROLLBAR_INSET_DIP: f32 = 6.0;
+const SCROLL_THUMB_MIN_DIP: f32 = 24.0;
+/// 頭上能放多高算到這個單位：桌寵走路時頭頂上下晃，不用每一格都重排。
+const ROOM_STEP_DIP: f32 = 8.0;
+/// 一格滾輪（`WHEEL_DELTA`）。
+const WHEEL_NOTCH: f32 = 120.0;
 /// 框與講話泡泡的外框（桌寵的強調色）粗細；點得下去的框滑過、按下時加粗。
 const OUTLINE_DIP: f32 = 2.0;
 const OUTLINE_HOVER_DIP: f32 = 3.0;
@@ -70,7 +79,7 @@ const EDGE_STEP_DIP: f32 = theme::SPACE_2;
 const EDGE_INSET_DIP: f32 = theme::SPACE_3;
 /// 「+N」小膠囊的高度（騎在框的上緣，一半在框外）。
 const BADGE_HEIGHT_DIP: f32 = 20.0;
-/// 攤開的清單：最多列幾則、每列多高、列首圖示多大、列尾 ✓ 多大。
+/// 攤開的清單：最多列幾則、每列最矮多高、列首圖示多大、列尾 ✓ 多大。
 const ROWS_MAX: usize = 5;
 const ROW_HEIGHT_DIP: f32 = 32.0;
 const ROW_GLYPH_DIP: f32 = 16.0;
@@ -215,6 +224,8 @@ pub enum Pointer {
     Down,
     Up,
     Leave,
+    /// 滾輪：往上推是正的，一格 `WHEEL_NOTCH`。
+    Wheel(i16),
 }
 
 /// 畫面上的一則：`id` 換了 = 換成另一則（重播出場動畫、按鈕先擋一下）。
@@ -312,7 +323,7 @@ enum Zone {
     Front,
 }
 
-const ZONES: usize = 3;
+pub const ZONES: usize = 3;
 
 impl Zone {
     fn index(self) -> usize {
@@ -361,6 +372,8 @@ struct Button {
     label: String,
     press: Press,
     look: Look,
+    /// 在捲動的那段裡：只畫、只點得到這個範圍裡的部分。
+    clip: Option<D2D_RECT_F>,
 }
 
 struct Formats {
@@ -390,6 +403,120 @@ struct Block {
     tile: Option<(D2D_RECT_F, Icon, Tint)>,
     /// 清單列首的小圖示（左上角位置）。
     glyphs: Vec<(Vector2, Icon)>,
+    /// 內容那段（清單、長標題）：太高時只有它削矮、捲動，上面的標題列與下面的按鈕不動。
+    region: Option<Region>,
+    /// 內容那段被削矮了：露出哪裡、捲到哪。
+    scroll: Option<Scroll>,
+}
+
+/// 一塊框裡內容那段整段排開時的範圍，與哪幾個字、小圖示屬於它。
+#[derive(Clone)]
+struct Region {
+    top: f32,
+    bottom: f32,
+    texts: std::ops::Range<usize>,
+    glyphs: std::ops::Range<usize>,
+}
+
+struct Scroll {
+    clip: D2D_RECT_F,
+    content_h: f32,
+    offset: f32,
+}
+
+impl Scroll {
+    fn max(&self) -> f32 {
+        self.content_h - (self.clip.bottom - self.clip.top)
+    }
+}
+
+impl Block {
+    /// 第 `i` 個字在捲動的那段裡：畫的時候只露出這個範圍。
+    fn text_clip(&self, i: usize) -> Option<D2D_RECT_F> {
+        self.clip_if(|r| r.texts.contains(&i))
+    }
+
+    fn glyph_clip(&self, i: usize) -> Option<D2D_RECT_F> {
+        self.clip_if(|r| r.glyphs.contains(&i))
+    }
+
+    fn clip_if(&self, inside: impl Fn(&Region) -> bool) -> Option<D2D_RECT_F> {
+        let scroll = self.scroll.as_ref()?;
+        self.region.as_ref().filter(|r| inside(r))?;
+        Some(scroll.clip)
+    }
+}
+
+fn contains(r: &D2D_RECT_F, x: f32, y: f32) -> bool {
+    x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+}
+
+/// 內容那段比 `cap` 高：只露出 `cap` 那麼高、捲到 `offset`，它下面的字與按鈕跟著往上收。
+/// `buttons` 是這塊框的按鈕。
+fn fit(block: &mut Block, buttons: &mut [Button], cap: Option<f32>, offset: f32) {
+    let Some(r) = block.region.clone() else {
+        return;
+    };
+    let h = r.bottom - r.top;
+    let Some(cap) = cap.filter(|c| h > *c) else {
+        return;
+    };
+    let cut = h - cap;
+    let offset = offset.clamp(0.0, cut);
+    let clip = D2D_RECT_F {
+        left: block.rect.left,
+        top: r.top,
+        right: block.rect.right,
+        bottom: r.top + cap,
+    };
+    // 浮點誤差：排在內容那段正下方的東西，起點會跟它的底邊差一點點。
+    let below = r.bottom - 0.5;
+    for (i, (_, at, _)) in block.texts.iter_mut().enumerate() {
+        if r.texts.contains(&i) {
+            at.Y -= offset;
+        } else if at.Y >= below {
+            at.Y -= cut;
+        }
+    }
+    for (i, (at, _)) in block.glyphs.iter_mut().enumerate() {
+        if r.glyphs.contains(&i) {
+            at.Y -= offset;
+        }
+    }
+    for b in buttons {
+        let dy = if b.rect.top >= r.top && b.rect.bottom <= r.bottom + 0.5 {
+            b.clip = Some(clip);
+            offset
+        } else if b.rect.top >= below {
+            cut
+        } else {
+            continue;
+        };
+        b.rect.top -= dy;
+        b.rect.bottom -= dy;
+    }
+    block.rect.bottom -= cut;
+    block.scroll = Some(Scroll {
+        clip,
+        content_h: h,
+        offset,
+    });
+}
+
+/// 整個畫面要再矮 `over`：所有內容那段削成同一個高度上限（最高的先削，削到跟下一段一樣高再一起削），
+/// 最矮留 `min`。`heights`：每段整段排開時多高。
+fn scroll_cap(heights: &[f32], over: f32, min: f32) -> f32 {
+    let mut hs: Vec<f32> = heights.iter().copied().filter(|h| *h > min).collect();
+    hs.sort_by(|a, b| b.total_cmp(a));
+    let mut sum = 0.0;
+    for (i, h) in hs.iter().enumerate() {
+        sum += h;
+        let cap = (sum - over) / (i + 1) as f32;
+        if cap >= hs.get(i + 1).copied().unwrap_or(min) {
+            return cap;
+        }
+    }
+    min
 }
 
 /// 排版結果（實體像素，座標相對於視窗左上角）。
@@ -416,6 +543,7 @@ fn card_button(rect: D2D_RECT_F, press: Press) -> Button {
         label: String::new(),
         press,
         look: Look::Card,
+        clip: None,
     }
 }
 
@@ -525,14 +653,47 @@ impl CardPainter {
         }
     }
 
-    /// 排整個畫面；`tail_frac` 是尾巴在卡片寬度裡的位置（0～1，0.5 = 正中間）。
-    fn layout_scene(&mut self, scene: &Scene, s: f32, tail_frac: f32) -> Result<()> {
+    /// 排整個畫面；`tail_frac` 是尾巴在卡片寬度裡的位置（0～1，0.5 = 正中間）。`room`：視窗最高可以多高，
+    /// 整段排開比它高的話，各塊框的內容那段削矮成可以捲動；`scroll`：各區內容那段捲到哪。
+    /// 回傳整段排開時視窗要多高。
+    fn layout_scene(
+        &mut self,
+        scene: &Scene,
+        s: f32,
+        tail_frac: f32,
+        room: f32,
+        scroll: [f32; ZONES],
+    ) -> Result<f32> {
+        self.build_scene(scene, s, tail_frac, None, scroll)?;
+        let l = self.layout.as_ref().expect("just laid out");
+        let full = l.height as f32;
+        if full > room {
+            let heights: Vec<f32> = l
+                .blocks
+                .iter()
+                .filter_map(|b| b.region.as_ref().map(|r| r.bottom - r.top))
+                .collect();
+            let cap = scroll_cap(&heights, full - room, SCROLL_MIN_DIP * s);
+            self.build_scene(scene, s, tail_frac, Some(cap), scroll)?;
+        }
+        Ok(full)
+    }
+
+    /// 排一次；各塊框的內容那段最高 `cap`。
+    fn build_scene(
+        &mut self,
+        scene: &Scene,
+        s: f32,
+        tail_frac: f32,
+        cap: Option<f32>,
+        scroll: [f32; ZONES],
+    ) -> Result<()> {
         if let Some(Shown {
             card: Card::Speech { text },
             ..
         }) = &scene.front
         {
-            return self.layout_speech(text, s, tail_frac);
+            return self.layout_speech(text, s, tail_frac, cap, scroll[Zone::Front.index()]);
         }
         self.formats(s)?;
         let margin = (theme::SHADOW_POPUP_BLUR * s).ceil();
@@ -564,6 +725,8 @@ impl CardPainter {
                 reserve,
                 &scene.snooze,
                 &mut own,
+                cap,
+                scroll[Zone::Top.index()],
             )?;
             for k in (1..=edge_count).rev() {
                 let (dy, dx) = (k as f32 * EDGE_STEP_DIP * s, k as f32 * EDGE_INSET_DIP * s);
@@ -592,6 +755,7 @@ impl CardPainter {
                 label: String::new(),
                 press: Press::Top(CardAction::Dismiss),
                 look: Look::Close,
+                clip: None,
             });
             buttons.extend(own);
             if top.opens {
@@ -604,7 +768,15 @@ impl CardPainter {
         if let Some(front) = &scene.front {
             let stack = scene.has_stack();
             if stack && scene.expanded {
-                let block = self.rows_block(scene, s, margin, y, &mut buttons)?;
+                let block = self.rows_block(
+                    scene,
+                    s,
+                    margin,
+                    y,
+                    &mut buttons,
+                    cap,
+                    scroll[Zone::Rows.index()],
+                )?;
                 y = block.rect.bottom + gap;
                 blocks.push(block);
             }
@@ -626,6 +798,8 @@ impl CardPainter {
                 0.0,
                 &scene.snooze,
                 &mut own,
+                cap,
+                scroll[Zone::Front.index()],
             )?;
             for k in (1..=edge_count).rev() {
                 let (dy, dx) = (k as f32 * EDGE_STEP_DIP * s, k as f32 * EDGE_INSET_DIP * s);
@@ -646,6 +820,7 @@ impl CardPainter {
                     label,
                     press: Press::Toggle,
                     look: Look::Badge,
+                    clip: None,
                 });
             }
             buttons.extend(own);
@@ -687,7 +862,7 @@ impl CardPainter {
     }
 
     /// 一個框；左上角在 (`x0`, `y0`)。版型：左上角一個圓形圖示，文字排在它右邊，按鈕橫跨整個框的寬度。
-    /// `reserve`：標題右邊再讓出多寬（給 ✕）。
+    /// `reserve`：標題右邊再讓出多寬（給 ✕）。`cap`、`offset`：內容那段最高多高、捲到哪（見 `fit`）。
     #[allow(clippy::too_many_arguments)]
     fn card_block(
         &mut self,
@@ -699,6 +874,8 @@ impl CardPainter {
         reserve: f32,
         snooze: &Snooze,
         buttons: &mut Vec<Button>,
+        cap: Option<f32>,
+        offset: f32,
     ) -> Result<Block> {
         let pad = theme::SPACE_4 * s;
         let card_w = CARD_WIDTH_DIP * s;
@@ -754,13 +931,14 @@ impl CardPainter {
                         } else {
                             Look::Secondary
                         },
+                        clip: None,
                     });
                 }
                 y + rows * row_h + (rows - 1.0) * gap
             };
 
-        // 清單型的卡：一列一則，左邊名稱、右邊時間，超過的收成「還有 N 則」（點了做 `link`）；
-        // 回傳排到哪裡。
+        // 清單型的卡：一則兩行，上面名稱、下面淡色的時間或細節（來源、天氣），各自佔滿整寬 ——
+        // 擠在同一行的話兩邊都會被截掉；超過的收成「還有 N 則」（點了做 `link`）。回傳排到哪裡。
         let list_rows = |rows: &[(String, String)],
                          more: usize,
                          link: More,
@@ -769,23 +947,15 @@ impl CardPainter {
                          buttons: &mut Vec<Button>|
          -> Result<f32> {
             for (name, when) in rows {
-                // 右欄（時間、來源）至少半寬；左邊名稱短的話，把用不到的寬度讓給右欄（天氣的「降雨 0%」才不會被截掉）。
-                let (_, name_w, _) = self.text(name, &body, inner_w, Some(1.0))?;
-                let when_max = (inner_w - name_w - theme::SPACE_3 * s).max(inner_w / 2.0);
-                let (w_layout, w_w, w_h) = self.text(when, &caption, when_max, Some(1.0))?;
-                let (n_layout, _, n_h) =
-                    self.text(name, &body, inner_w - w_w - theme::SPACE_3 * s, Some(1.0))?;
-                let row_h = n_h.max(w_h);
+                let (n_layout, _, n_h) = self.text(name, &body, inner_w, None)?;
                 texts.push((n_layout, Vector2 { X: left, Y: y }, Ink::Text));
-                texts.push((
-                    w_layout,
-                    Vector2 {
-                        X: left + inner_w - w_w,
-                        Y: y + (row_h - w_h) / 2.0,
-                    },
-                    Ink::Muted,
-                ));
-                y += row_h + theme::SPACE_1 * s;
+                y += n_h;
+                if !when.is_empty() {
+                    let (w_layout, _, w_h) = self.text(when, &caption, inner_w, None)?;
+                    texts.push((w_layout, Vector2 { X: left, Y: y }, Ink::Muted));
+                    y += w_h;
+                }
+                y += theme::SPACE_2 * s;
             }
             if more > 0 {
                 let label = format!("還有 {more} 則");
@@ -804,12 +974,23 @@ impl CardPainter {
                         icon: Icon::ChevronRight,
                         trailing: true,
                     },
+                    clip: None,
                 });
                 y = bottom;
             }
             Ok(y)
         };
 
+        // 內容那段：從 `y` 排到哪，屬於它的字從第幾個開始。
+        let mut region = None;
+        let mut mark = |top: f32, bottom: f32, from: usize, texts: &Vec<_>| {
+            region = Some(Region {
+                top,
+                bottom,
+                texts: from..texts.len(),
+                glyphs: 0..0,
+            });
+        };
         let tile = match card {
             Card::Confirm {
                 title,
@@ -837,14 +1018,16 @@ impl CardPainter {
                             icon: Icon::ChevronLeft,
                             trailing: false,
                         },
+                        clip: None,
                     });
                     time_w = (text_w - width - theme::SPACE_2 * s).max(0.0);
                 }
-                let (t, _, h) = self.text(time, &caption, time_w, Some(1.0))?;
+                let (t, _, h) = self.text(time, &caption, time_w, None)?;
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Muted));
                 y += h;
-                let (t, _, h) = self.text(title, &title_fmt, text_w, Some(TITLE_MAX_LINES))?;
+                let (t, _, h) = self.text(title, &title_fmt, text_w, None)?;
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Text));
+                mark(y, y + h, texts.len() - 1, &texts);
                 y = (y + h).max(tile_rect.bottom) + theme::SPACE_4 * s;
                 let items = if *snooze_open {
                     snooze
@@ -862,11 +1045,12 @@ impl CardPainter {
                 (*icon, Tint::Accent)
             }
             Card::Notice { title, time, icon } => {
-                let (t, _, h) = self.text(time, &caption, text_w, Some(1.0))?;
+                let (t, _, h) = self.text(time, &caption, text_w, None)?;
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Muted));
                 y += h;
-                let (t, _, h) = self.text(title, &title_fmt, text_w, Some(TITLE_MAX_LINES))?;
+                let (t, _, h) = self.text(title, &title_fmt, text_w, None)?;
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Text));
+                mark(y, y + h, texts.len() - 1, &texts);
                 y = (y + h).max(tile_rect.bottom);
                 (*icon, Tint::Accent)
             }
@@ -881,7 +1065,9 @@ impl CardPainter {
                     Ink::Text,
                 ));
                 y = tile_rect.bottom + theme::SPACE_3 * s;
+                let (from, top) = (texts.len(), y);
                 y = list_rows(rows, *more, More::Reminders, y, &mut texts, buttons)?;
+                mark(top, y, from, &texts);
                 y += theme::SPACE_3 * s;
                 y = button_row(
                     y,
@@ -907,7 +1093,9 @@ impl CardPainter {
                     Ink::Text,
                 ));
                 y = tile_rect.bottom + theme::SPACE_3 * s;
+                let (from, top) = (texts.len(), y);
                 y = list_rows(rows, *more, More::Expand, y, &mut texts, buttons)?;
+                mark(top, y, from, &texts);
                 (Icon::MessageDots, Tint::Accent)
             }
             Card::Speech { .. } => unreachable!("laid out by layout_speech"),
@@ -916,16 +1104,16 @@ impl CardPainter {
                 detail,
                 tone,
             } => {
-                let (t, _, title_h) =
-                    self.text(title, &body_bold, text_w, Some(TITLE_MAX_LINES))?;
+                let (t, _, title_h) = self.text(title, &body_bold, text_w, None)?;
                 let detail_layout = match detail {
-                    Some(d) => Some(self.text(d, &caption, text_w, Some(TITLE_MAX_LINES))?),
+                    Some(d) => Some(self.text(d, &caption, text_w, None)?),
                     None => None,
                 };
                 let gap = theme::SPACE_1 * s;
                 let block_h = title_h + detail_layout.as_ref().map_or(0.0, |(_, _, h)| gap + h);
                 // 文字比圖示矮時，整塊文字跟圖示垂直置中。
                 let mut ty = y + ((tile_size - block_h) / 2.0).max(0.0);
+                let (from, top) = (texts.len(), ty);
                 texts.push((
                     t,
                     Vector2 {
@@ -947,6 +1135,7 @@ impl CardPainter {
                     ));
                     ty += dh;
                 }
+                mark(top, ty, from, &texts);
                 y = ty.max(tile_rect.bottom);
                 match tone {
                     Tone::Success => (Icon::Check, Tint::Success),
@@ -954,7 +1143,7 @@ impl CardPainter {
                 }
             }
         };
-        Ok(Block {
+        let mut block = Block {
             zone,
             rect: D2D_RECT_F {
                 left: x0,
@@ -965,10 +1154,15 @@ impl CardPainter {
             texts,
             tile: Some((tile_rect, tile.0, tile.1)),
             glyphs: Vec::new(),
-        })
+            region,
+            scroll: None,
+        };
+        fit(&mut block, buttons, cap, offset);
+        Ok(block)
     }
 
     /// 攤開的清單：疊在後面的每則一列（圖示、標題、時間，確認框列尾有 ✓），點一列讓它當最前面。
+    #[allow(clippy::too_many_arguments)]
     fn rows_block(
         &mut self,
         scene: &Scene,
@@ -976,6 +1170,8 @@ impl CardPainter {
         x0: f32,
         y0: f32,
         buttons: &mut Vec<Button>,
+        cap: Option<f32>,
+        offset: f32,
     ) -> Result<Block> {
         let pad = theme::SPACE_2 * s;
         let card_w = CARD_WIDTH_DIP * s;
@@ -990,22 +1186,39 @@ impl CardPainter {
         let mut glyphs = Vec::new();
         let mut y = y0 + pad;
         let shown = scene.behind.len().min(ROWS_MAX);
+        let first_button = buttons.len();
+        let top = y;
         for (i, card) in scene.behind.iter().take(shown).enumerate() {
             let (icon, title, time, can_done) = row_parts(card);
-            let mut text_right = right - inner;
+            let text_left = left + inner + glyph + theme::SPACE_2 * s;
+            let text_right = if can_done {
+                right - inner / 2.0 - check - theme::SPACE_1 * s
+            } else {
+                right - inner
+            };
+            // 一則兩行：上面標題、下面淡色的時間或細節，都整段排開。
+            let text_w = (text_right - text_left).max(0.0);
+            let (n_layout, _, n_h) = self.text(&title, &body, text_w, None)?;
+            let (t_layout, _, t_h) = if time.is_empty() {
+                (None, 0.0, 0.0)
+            } else {
+                let (l, w, h) = self.text(&time, &caption, text_w, None)?;
+                (Some(l), w, h)
+            };
+            let this_h = row_h.max(n_h + t_h + 2.0 * theme::SPACE_1 * s);
+            let text_top = y + (this_h - n_h - t_h) / 2.0;
             if can_done {
-                let rect = D2D_RECT_F {
-                    left: right - inner / 2.0 - check,
-                    top: y + (row_h - check) / 2.0,
-                    right: right - inner / 2.0,
-                    bottom: y + (row_h + check) / 2.0,
-                };
-                text_right = rect.left - theme::SPACE_1 * s;
                 buttons.push(Button {
-                    rect,
+                    rect: D2D_RECT_F {
+                        left: right - inner / 2.0 - check,
+                        top: y + (this_h - check) / 2.0,
+                        right: right - inner / 2.0,
+                        bottom: y + (this_h + check) / 2.0,
+                    },
                     label: String::new(),
                     press: Press::Done(i),
                     look: Look::Check,
+                    clip: None,
                 });
             }
             buttons.push(Button {
@@ -1013,46 +1226,39 @@ impl CardPainter {
                     left,
                     top: y,
                     right,
-                    bottom: y + row_h,
+                    bottom: y + this_h,
                 },
                 label: String::new(),
                 press: Press::Pick(i),
                 look: Look::Row,
+                clip: None,
             });
             glyphs.push((
                 Vector2 {
                     X: left + inner,
-                    Y: y + (row_h - glyph) / 2.0,
+                    Y: y + (this_h - glyph) / 2.0,
                 },
                 icon,
             ));
-            let text_left = left + inner + glyph + theme::SPACE_2 * s;
-            let (t_layout, t_w, t_h) =
-                self.text(&time, &caption, (text_right - text_left) / 2.0, Some(1.0))?;
-            let gap = if t_w > 0.0 { theme::SPACE_2 * s } else { 0.0 };
-            let (n_layout, _, n_h) = self.text(
-                &title,
-                &body,
-                (text_right - text_left - t_w - gap).max(0.0),
-                Some(1.0),
-            )?;
             texts.push((
                 n_layout,
                 Vector2 {
                     X: text_left,
-                    Y: y + (row_h - n_h) / 2.0,
+                    Y: text_top,
                 },
                 Ink::Text,
             ));
-            texts.push((
-                t_layout,
-                Vector2 {
-                    X: text_right - t_w,
-                    Y: y + (row_h - t_h) / 2.0,
-                },
-                Ink::Muted,
-            ));
-            y += row_h;
+            if let Some(t_layout) = t_layout {
+                texts.push((
+                    t_layout,
+                    Vector2 {
+                        X: text_left,
+                        Y: text_top + n_h,
+                    },
+                    Ink::Muted,
+                ));
+            }
+            y += this_h;
         }
         let rest = scene.more() - shown;
         if rest > 0 {
@@ -1060,7 +1266,7 @@ impl CardPainter {
                 &format!("還有 {rest} 則"),
                 &caption,
                 right - left - 2.0 * inner,
-                Some(1.0),
+                None,
             )?;
             y += theme::SPACE_1 * s;
             texts.push((
@@ -1073,7 +1279,13 @@ impl CardPainter {
             ));
             y += h + theme::SPACE_1 * s;
         }
-        Ok(Block {
+        let region = Some(Region {
+            top,
+            bottom: y,
+            texts: 0..texts.len(),
+            glyphs: 0..glyphs.len(),
+        });
+        let mut block = Block {
             zone: Zone::Rows,
             rect: D2D_RECT_F {
                 left: x0,
@@ -1084,17 +1296,28 @@ impl CardPainter {
             texts,
             tile: None,
             glyphs,
-        })
+            region,
+            scroll: None,
+        };
+        fit(&mut block, &mut buttons[first_button..], cap, offset);
+        Ok(block)
     }
 
     /// 講話泡泡：一段字置中，左右留白比上下多一點，寬度貼著字，右邊一顆倒數的 ✕。
-    fn layout_speech(&mut self, text: &str, s: f32, tail_frac: f32) -> Result<()> {
+    fn layout_speech(
+        &mut self,
+        text: &str,
+        s: f32,
+        tail_frac: f32,
+        cap: Option<f32>,
+        offset: f32,
+    ) -> Result<()> {
         let margin = (theme::SHADOW_POPUP_BLUR * s).ceil();
         let (pad_x, pad_y) = (theme::SPACE_4 * s, theme::SPACE_3 * s);
         self.formats(s)?;
         let body = self.formats.as_ref().expect("formats ready").speech.clone();
         let max_w = SPEECH_MAX_TEXT_DIP * s;
-        let (mut layout, mut w, mut h) = self.text(text, &body, max_w, Some(SPEECH_MAX_LINES))?;
+        let (mut layout, mut w, mut h) = self.text(text, &body, max_w, None)?;
         // 換行時把每行排平均：一直縮窄到行數會多一行為止，不要第二行只剩兩個字。
         let lines = |l: &IDWriteTextLayout| -> Result<u32> {
             let mut m = DWRITE_TEXT_METRICS::default();
@@ -1102,11 +1325,11 @@ impl CardPainter {
             Ok(m.lineCount)
         };
         let n = lines(&layout)?;
-        if n > 1 && (n as f32) < SPEECH_MAX_LINES {
+        if n > 1 {
             let step = SPEECH_BALANCE_STEP_DIP * s;
             let mut try_w = w - step;
             while try_w > 0.0 {
-                let candidate = self.text(text, &body, try_w, Some(SPEECH_MAX_LINES))?;
+                let candidate = self.text(text, &body, try_w, None)?;
                 if lines(&candidate.0)? > n {
                     break;
                 }
@@ -1138,24 +1361,35 @@ impl CardPainter {
             label: String::new(),
             press: Press::Front(CardAction::Dismiss),
             look: Look::Close,
+            clip: None,
         };
         let corner = theme::RADIUS_LG * s + TAIL_WIDTH_DIP * s / 2.0;
         let tail_x = (margin + card_w * tail_frac).clamp(margin + corner, margin + card_w - corner);
+        let mut block = Block {
+            zone: Zone::Front,
+            rect: D2D_RECT_F {
+                left: margin,
+                top: margin,
+                right: margin + card_w,
+                bottom,
+            },
+            texts: vec![(layout, at, Ink::Text)],
+            tile: None,
+            glyphs: Vec::new(),
+            region: Some(Region {
+                top: at.Y,
+                bottom: at.Y + h,
+                texts: 0..1,
+                glyphs: 0..0,
+            }),
+            scroll: None,
+        };
+        // ✕ 在右上角、跟字一樣高的地方開始，不跟著捲。
+        fit(&mut block, &mut [], cap, offset);
         self.layout = Some(Layout {
             width: (card_w + 2.0 * margin).ceil() as i32,
-            height: (bottom + TAIL_HEIGHT_DIP * s + margin).ceil() as i32,
-            blocks: vec![Block {
-                zone: Zone::Front,
-                rect: D2D_RECT_F {
-                    left: margin,
-                    top: margin,
-                    right: margin + card_w,
-                    bottom,
-                },
-                texts: vec![(layout, at, Ink::Text)],
-                tile: None,
-                glyphs: Vec::new(),
-            }],
+            height: (block.rect.bottom + TAIL_HEIGHT_DIP * s + margin).ceil() as i32,
+            blocks: vec![block],
             edges: Vec::new(),
             counts: Vec::new(),
             tail_x,
@@ -1176,17 +1410,15 @@ impl CardPainter {
 
     fn hit(&self, x: f32, y: f32) -> Option<usize> {
         let l = self.layout.as_ref()?;
-        l.buttons.iter().position(|b| {
-            x >= b.rect.left && x <= b.rect.right && y >= b.rect.top && y <= b.rect.bottom
-        })
+        l.buttons
+            .iter()
+            .position(|b| contains(&b.rect, x, y) && b.clip.is_none_or(|c| contains(&c, x, y)))
     }
 
     fn inside_card(&self, x: f32, y: f32) -> bool {
-        self.layout.as_ref().is_some_and(|l| {
-            l.blocks.iter().any(|b| {
-                x >= b.rect.left && x <= b.rect.right && y >= b.rect.top && y <= b.rect.bottom
-            })
-        })
+        self.layout
+            .as_ref()
+            .is_some_and(|l| l.blocks.iter().any(|b| contains(&b.rect, x, y)))
     }
 
     /// `appear`：三塊各自的出場大小（`Zone` 的順序）；`progress`：會自己消失的那則的倒數。
@@ -1317,6 +1549,9 @@ impl CardPainter {
                     if let Some(fill) = fill {
                         let r = theme::RADIUS_SM * s;
                         brush.SetColor(&fill.d2d());
+                        if let Some(c) = &b.clip {
+                            rt.PushAxisAlignedClip(c, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        }
                         rt.FillRoundedRectangle(
                             &D2D1_ROUNDED_RECT {
                                 rect: b.rect,
@@ -1325,6 +1560,9 @@ impl CardPainter {
                             },
                             &*brush,
                         );
+                        if b.clip.is_some() {
+                            rt.PopAxisAlignedClip();
+                        }
                     }
                 }
                 if let Some((rect, glyph, tint)) = block.tile {
@@ -1350,24 +1588,67 @@ impl CardPainter {
                         rt.SetTransform(&transform);
                     }
                 }
-                for (at, glyph) in &block.glyphs {
+                for (gi, (at, glyph)) in block.glyphs.iter().enumerate() {
                     let size = ROW_GLYPH_DIP * s;
                     if let Some(doc) = icons.doc(*glyph, palette.accent, size) {
+                        let clip = block.glyph_clip(gi);
+                        if let Some(c) = &clip {
+                            rt.PushAxisAlignedClip(c, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        }
                         icons.draw(&doc, &(Matrix3x2::translation(at.X, at.Y) * transform));
                         rt.SetTransform(&transform);
+                        if clip.is_some() {
+                            rt.PopAxisAlignedClip();
+                        }
                     }
                 }
-                for (layout, at, ink) in &block.texts {
+                for (ti, (layout, at, ink)) in block.texts.iter().enumerate() {
                     brush.SetColor(&match ink {
                         Ink::Text => palette.text.d2d(),
                         Ink::Muted => palette.text_muted.d2d(),
                     });
+                    let clip = block.text_clip(ti);
+                    if let Some(c) = &clip {
+                        rt.PushAxisAlignedClip(c, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    }
                     rt.DrawTextLayout(*at, layout, &*brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                    if clip.is_some() {
+                        rt.PopAxisAlignedClip();
+                    }
+                }
+                // 內容那段削矮了：右邊一條細捲軸，看得出還有多少、捲到哪。
+                if let Some(sc) = &block.scroll {
+                    let view = sc.clip.bottom - sc.clip.top;
+                    let thumb = (view * view / sc.content_h)
+                        .max(SCROLL_THUMB_MIN_DIP * s)
+                        .min(view);
+                    let top = sc.clip.top + (view - thumb) * sc.offset / sc.max();
+                    let (w, right) = (
+                        SCROLLBAR_DIP * s,
+                        block.rect.right - SCROLLBAR_INSET_DIP * s,
+                    );
+                    brush.SetColor(&palette.border_strong.d2d());
+                    rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: right - w,
+                                top,
+                                right,
+                                bottom: top + thumb,
+                            },
+                            radiusX: w / 2.0,
+                            radiusY: w / 2.0,
+                        },
+                        &*brush,
+                    );
                 }
             }
             for (i, b) in l.buttons.iter().enumerate() {
                 let transform = transform_of(b.press.zone());
                 rt.SetTransform(&transform);
+                if let Some(c) = &b.clip {
+                    rt.PushAxisAlignedClip(c, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                }
                 let (down, over) = state(i);
                 let center = Vector2 {
                     X: (b.rect.left + b.rect.right) / 2.0,
@@ -1516,6 +1797,9 @@ impl CardPainter {
                     }
                     Look::Row | Look::Card => {}
                 }
+                if b.clip.is_some() {
+                    rt.PopAxisAlignedClip();
+                }
             }
             rt.SetTransform(&transform_of(Zone::Top));
             for (rect, text) in &l.counts {
@@ -1537,6 +1821,8 @@ impl CardPainter {
     }
 
     /// 截圖工具用：排版並畫一個畫面（不開視窗）。`hover`：滑過第幾顆按鈕（找按鈕的順序）。
+    /// `room`：視窗最高多高（實體像素，超過就削矮內容那段），`scroll`：各區捲到哪。
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         scene: &Scene,
@@ -1544,8 +1830,10 @@ impl CardPainter {
         s: f32,
         hover: Option<usize>,
         pressed: Option<usize>,
+        room: f32,
+        scroll: [f32; ZONES],
     ) -> Result<(i32, i32)> {
-        self.layout_scene(scene, s, 0.5)?;
+        self.layout_scene(scene, s, 0.5, room, scroll)?;
         self.paint(palette, s, hover, pressed, [1.0; ZONES], scene.progress)?;
         Ok(self.canvas.size())
     }
@@ -1769,6 +2057,11 @@ pub struct Bubble {
     last_tail_frac: f32,
     /// 收掉前淡出：0～1，乘在整張卡的透明度上。
     fade: f32,
+    /// 各區內容那段捲到哪（實體像素）；那區換了一則就回到最上面。
+    scroll: [f32; ZONES],
+    /// 上一次排版時視窗最高可以多高，與整段排開要多高：兩個都比內容高的話，頭頂上下移動不用重排。
+    room: f32,
+    full_h: f32,
 }
 
 impl Bubble {
@@ -1794,6 +2087,9 @@ impl Bubble {
             },
             last_tail_frac: -1.0,
             fade: 1.0,
+            scroll: [0.0; ZONES],
+            room: f32::MAX,
+            full_h: 0.0,
         })
     }
 
@@ -1835,6 +2131,7 @@ impl Bubble {
                     if c {
                         self.since[z] = now;
                         self.painted_age_ms = 0.0;
+                        self.scroll[z] = 0.0;
                     }
                 }
                 // 講話泡泡淡出到一半換成框：框要完整不透明。
@@ -1847,6 +2144,7 @@ impl Bubble {
                 self.since = [now; ZONES];
                 self.painted_age_ms = 0.0;
                 self.fade = 1.0;
+                self.scroll = [0.0; ZONES];
             }
         }
         self.scene = Some(scene);
@@ -1883,21 +2181,28 @@ impl Bubble {
         // 更新得很慢的時候（桌寵躲起來，一秒只更新兩次）出場動畫可能整段被跳過：
         // 動畫結束後一定再畫一次最後那一格，不然會停在剛出現、幾乎全透明的那格。
         let animating = age_ms < theme::MOTION_MEDIUM || self.painted_age_ms < theme::MOTION_MEDIUM;
+        let margin = (theme::SHADOW_POPUP_BLUR * s).ceil() as i32;
+        let tip_y = head.Y - TAIL_GAP_DIP * s;
+        // 視窗上緣最高到工作區頂端（外圍那圈陰影可以超出去）。
+        let step = ROOM_STEP_DIP * s;
+        let room = ((tip_y - work.top as f32 + 2.0 * margin as f32) / step).floor() * step;
+        let room_changed = room != self.room && (self.full_h > room || self.full_h > self.room);
         // 先用正中間排一次拿到寬度，再依螢幕邊緣決定尾巴要偏哪邊。
-        if self.dirty || s != self.scale {
-            self.painter.layout_scene(&scene, s, 0.5)?;
+        if self.dirty || s != self.scale || room_changed {
+            self.full_h = self
+                .painter
+                .layout_scene(&scene, s, 0.5, room, self.scroll)?;
+            self.room = room;
         }
         let (w, h, card_w) = {
             let l = self.painter.layout.as_ref().expect("layout");
             (l.width, l.height, l.card_w)
         };
-        let margin = (theme::SHADOW_POPUP_BLUR * s).ceil() as i32;
         let x = ((head.X - w as f32 / 2.0).round() as i32).clamp(
             work.left - margin,
             (work.right - w + margin).max(work.left - margin),
         );
         let tail_frac = ((head.X - x as f32 - margin as f32) / card_w).clamp(0.0, 1.0);
-        let tip_y = head.Y - TAIL_GAP_DIP * s;
         let y = (tip_y - (h - margin) as f32).round() as i32;
         let origin = POINT {
             x,
@@ -1907,11 +2212,12 @@ impl Bubble {
         let moved = origin.x != self.last_origin.x
             || origin.y != self.last_origin.y
             || (tail_frac - self.last_tail_frac).abs() > 1e-3;
-        if !(self.dirty || self.repaint || animating || moved || s != self.scale) {
+        if !(self.dirty || self.repaint || animating || moved || s != self.scale || room_changed) {
             return Ok(());
         }
-        if (tail_frac - 0.5).abs() > 1e-3 || self.dirty || s != self.scale {
-            self.painter.layout_scene(&scene, s, tail_frac)?;
+        if (tail_frac - 0.5).abs() > 1e-3 || self.dirty || s != self.scale || room_changed {
+            self.painter
+                .layout_scene(&scene, s, tail_frac, room, self.scroll)?;
         }
         let appear = self.since.map(|since| {
             let p = (((now - since) * 1000.0) as f32 / theme::MOTION_MEDIUM).clamp(0.0, 1.0);
@@ -1963,6 +2269,26 @@ impl Bubble {
             Pointer::Down => {
                 self.pressed = hit;
                 self.repaint = true;
+                None
+            }
+            Pointer::Wheel(delta) => {
+                let block = self
+                    .painter
+                    .layout
+                    .as_ref()?
+                    .blocks
+                    .iter()
+                    .find(|b| contains(&b.rect, x, y))?;
+                let sc = block.scroll.as_ref()?;
+                let step = WHEEL_STEP_DIP * self.scale * delta as f32 / WHEEL_NOTCH;
+                let next = (sc.offset - step).clamp(0.0, sc.max());
+                if next != sc.offset {
+                    self.scroll[block.zone.index()] = next;
+                    // 捲動後游標底下換了一顆，等下一次移動再重新找。
+                    self.hover = None;
+                    self.pressed = None;
+                    self.dirty = true;
+                }
                 None
             }
             Pointer::Up => {
