@@ -1,7 +1,8 @@
 //! 工作區：一鍵把一整套視窗開回來（資料格式與純邏輯在 `petkit::workspace`，設計在 `docs/PLAN.md`）。
 //!
-//! 全部同時開，不排順序：每一項各自等自己的視窗出現再搬過去，慢的程式自己慢慢開。
-//! 只有 Windows Terminal 一次開一個 —— 它所有的視窗都屬於同一個行程，
+//! 一項一項開，中間隔 `LAUNCH_GAP`（一起開會把 CPU 塞滿），每開一個桌寵講一句在開哪個；
+//! 開出去之後不等它好，每一項各自等自己的視窗出現再搬過去，慢的程式自己慢慢開。
+//! Windows Terminal 還要等上一個視窗出現了才開下一個 —— 它所有的視窗都屬於同一個行程，
 //! 要等上一個視窗出現了，才認得出新冒出來的是哪一套分頁的。
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -70,6 +71,10 @@ const CARD_REPORT: &str = "info";
 const CARD_LATE: &str = "workspace-late";
 /// 結果框最多念幾個名字，其餘講「等 N 個」。
 const NAMES_IN_REPORT: usize = 3;
+/// 開完一個隔多久開下一個：程式剛啟動那幾秒最吃 CPU，全部擠在同一刻會把整台電腦卡住。
+const LAUNCH_GAP: Duration = Duration::from_secs(2);
+/// 每開一個講一句（輪流用，`{}` 換成名字）。
+const LAUNCH_LINES: [&str; 3] = ["我來開「{}」囉～", "換「{}」囉～", "接著開「{}」喔～"];
 const TERMINAL_EXE: &str = "windowsterminal.exe";
 /// 認得的命令列：Claude 在哪一種裡面跑（開回來用同一種），沒跑 Claude 的分頁也只記這幾種。
 const SHELLS: [&str; 3] = ["powershell.exe", "pwsh.exe", "cmd.exe"];
@@ -314,6 +319,8 @@ impl WorkspaceModule {
         self.track();
         let scan = Scan::now();
         let running = scan.running();
+        // 要開的照工作區裡的順序排隊。
+        let mut queue: Vec<Queued> = Vec::new();
 
         let apps: Vec<&Item> = items.iter().filter(|i| !i.is_terminal()).collect();
         let open = open_windows();
@@ -344,7 +351,11 @@ impl WorkspaceModule {
                     job.opened += new_tabs.len();
                     add_explorer_tabs(h, new_tabs);
                 }
-                None => job.launch_app(item, new_tabs),
+                None => queue.push(Queued::App {
+                    item: item.clone(),
+                    tabs: new_tabs,
+                    late: false,
+                }),
             }
         }
 
@@ -388,13 +399,20 @@ impl WorkspaceModule {
                 });
             }
             if !tabs.is_empty() {
-                job.terminals.push_back(TerminalLaunch {
+                queue.push(Queued::Terminal(TerminalLaunch {
                     owner: owner.clone(),
                     tabs,
                     late: false,
-                });
+                }));
             }
         }
+        let order: HashMap<&str, usize> = items
+            .iter()
+            .enumerate()
+            .map(|(n, i)| (i.id.as_str(), n))
+            .collect();
+        queue.sort_by_key(|q| order.get(q.owner().id.as_str()).copied());
+        job.queue.extend(queue);
         if let Some(old) = self.job.take() {
             job.adopt(old);
         }
@@ -407,7 +425,11 @@ impl WorkspaceModule {
             return;
         };
         let windows = window_restore::list_windows(true);
-        let bound = job.step(&windows, &process_table());
+        let (bound, launched) = job.step(&windows, &process_table());
+        if let Some(name) = launched {
+            let line = LAUNCH_LINES[(job.launches - 1) % LAUNCH_LINES.len()];
+            ctx.say(line.replace("{}", &name));
+        }
         if !job.reported && (job.opening().is_empty() || job.started.elapsed() >= REPORT_AFTER) {
             job.report(ctx);
         }
@@ -567,7 +589,11 @@ struct Job {
     started: Instant,
     reported: bool,
     apps: Vec<Waiting>,
-    terminals: VecDeque<TerminalLaunch>,
+    /// 還沒開的，一次開一個（`LAUNCH_GAP`）。
+    queue: VecDeque<Queued>,
+    last_launch: Option<Instant>,
+    /// 開出去幾個了（輪流挑 `LAUNCH_LINES`）。
+    launches: usize,
     terminal: Option<Waiting>,
     /// 已經給了某一項的視窗（同一支程式開好幾個時不會搶到同一個）。
     claimed: HashSet<i64>,
@@ -584,6 +610,46 @@ struct TerminalLaunch {
     owner: Item,
     tabs: Vec<PlannedTab>,
     late: bool,
+}
+
+/// 排隊等著開的一項：一般程式（`tabs` 是檔案總管視窗出來後要加的分頁），或一整個終端機視窗連分頁。
+enum Queued {
+    App {
+        item: Item,
+        tabs: Vec<String>,
+        late: bool,
+    },
+    Terminal(TerminalLaunch),
+}
+
+impl Queued {
+    fn owner(&self) -> &Item {
+        match self {
+            Queued::App { item, .. } => item,
+            Queued::Terminal(t) => &t.owner,
+        }
+    }
+
+    fn late(&self) -> bool {
+        match self {
+            Queued::App { late, .. } | Queued::Terminal(TerminalLaunch { late, .. }) => *late,
+        }
+    }
+
+    fn set_late(&mut self) {
+        match self {
+            Queued::App { late, .. } | Queued::Terminal(TerminalLaunch { late, .. }) => {
+                *late = true
+            }
+        }
+    }
+
+    fn ids(&self) -> Vec<String> {
+        match self {
+            Queued::App { item, .. } => vec![item.id.clone()],
+            Queued::Terminal(t) => t.tabs.iter().map(|p| p.item.id.clone()).collect(),
+        }
+    }
 }
 
 /// 要開的一個分頁：在哪個資料夾（命令列是它最後的資料夾）、Claude 接哪一場。
@@ -620,7 +686,9 @@ impl Job {
             started: Instant::now(),
             reported: false,
             apps: Vec::new(),
-            terminals: VecDeque::new(),
+            queue: VecDeque::new(),
+            last_launch: None,
+            launches: 0,
             terminal: None,
             claimed: HashSet::new(),
             opened: 0,
@@ -631,12 +699,13 @@ impl Job {
         }
     }
 
-    /// 接手上一次還在開的（它的結果框已經跳過了）。要在這一次開任何終端機之前叫。
+    /// 接手上一次還在開的（它的結果框已經跳過了），排在這一次前面。這一次開任何東西前先叫它。
     fn adopt(&mut self, old: Job) {
         self.apps.extend(old.apps);
-        let mut queue = old.terminals;
-        queue.append(&mut self.terminals);
-        self.terminals = queue;
+        let mut queue = old.queue;
+        queue.append(&mut self.queue);
+        self.queue = queue;
+        self.last_launch = old.last_launch;
         self.terminal = old.terminal;
         self.claimed.extend(old.claimed);
     }
@@ -653,10 +722,10 @@ impl Job {
         }
     }
 
-    /// 開一個程式；`tabs` 是檔案總管視窗出現後要加的分頁。
-    fn launch_app(&mut self, item: &Item, tabs: Vec<String>) {
+    /// 開一個程式；`tabs` 是檔案總管視窗出現後要加的分頁。回傳有沒有開出去。
+    fn launch_app(&mut self, item: Item, tabs: Vec<String>, late: bool) -> bool {
         let ItemKind::App { exe, args, cwd, .. } = &item.kind else {
-            return;
+            return false;
         };
         let web_app = workspace::web_app_from_args(args);
         let name = workspace::file_name(workspace::launch_exe(exe));
@@ -667,7 +736,7 @@ impl Job {
             Ok(pid) => {
                 log!("workspace: launched {name}");
                 self.apps.push(Waiting {
-                    item: item.clone(),
+                    item,
                     before,
                     launch: Launch::new(pid, at, &watch),
                     exe: watch,
@@ -676,17 +745,24 @@ impl Job {
                     bind: Vec::new(),
                     count: 1 + tabs.len(),
                     tabs,
-                    late: false,
+                    late,
                 });
+                true
             }
             Err(e) => {
                 log!("workspace: launch {exe} failed: {e}");
-                self.failed.push(item.title.clone());
+                if late {
+                    self.late_missing.push(item.title);
+                } else {
+                    self.failed.push(item.title);
+                }
+                false
             }
         }
     }
 
-    fn launch_terminal(&mut self, t: TerminalLaunch) {
+    /// 回傳有沒有開出去。
+    fn launch_terminal(&mut self, t: TerminalLaunch) -> bool {
         let tabs: Vec<Tab> = t
             .tabs
             .iter()
@@ -725,6 +801,7 @@ impl Job {
                     count: t.tabs.len(),
                     late: t.late,
                 });
+                true
             }
             Err(e) => {
                 log!("workspace: launch wt failed: {e}");
@@ -734,16 +811,18 @@ impl Job {
                 } else {
                     self.failed.extend(titles);
                 }
+                false
             }
         }
     }
 
-    /// 往前推一步：找新出現的視窗搬過去、開下一個終端機。回傳這一步綁到視窗的項目。
+    /// 往前推一步：找新出現的視窗搬過去、隔夠久了就開排隊的下一個。
+    /// 回傳這一步綁到視窗的項目，和這一步開出去的那個的名字。
     fn step(
         &mut self,
         windows: &[(i64, Entry)],
         procs: &HashMap<u32, (u32, String)>,
-    ) -> Vec<(String, i64)> {
+    ) -> (Vec<(String, i64)>, Option<String>) {
         let mut bound = Vec::new();
         let mut times: HashMap<u32, Option<i64>> = HashMap::new();
         let mut started = |pid: u32| *times.entry(pid).or_insert_with(|| process_started_ms(pid));
@@ -771,12 +850,26 @@ impl Job {
         {
             self.terminal = Some(t);
         }
-        if self.terminal.is_none()
-            && let Some(next) = self.terminals.pop_front()
+        let gap_passed = self.last_launch.is_none_or(|t| t.elapsed() >= LAUNCH_GAP);
+        let terminal_busy =
+            self.terminal.is_some() && matches!(self.queue.front(), Some(Queued::Terminal(_)));
+        let mut launched = None;
+        if gap_passed
+            && !terminal_busy
+            && let Some(next) = self.queue.pop_front()
         {
-            self.launch_terminal(next);
+            self.last_launch = Some(Instant::now());
+            let name = next.owner().title.clone();
+            let ok = match next {
+                Queued::App { item, tabs, late } => self.launch_app(item, tabs, late),
+                Queued::Terminal(t) => self.launch_terminal(t),
+            };
+            if ok {
+                self.launches += 1;
+                launched = Some(name);
+            }
         }
-        bound
+        (bound, launched)
     }
 
     /// 看一個在等的程式；回傳 `false` = 不用再等了（視窗出來搬好了，或程式結束了都沒有視窗）。
@@ -827,11 +920,7 @@ impl Job {
             .chain(self.terminal.iter())
             .flat_map(|w| std::iter::once(w.item.id.clone()).chain(w.bind.iter().cloned()))
             .collect();
-        ids.extend(
-            self.terminals
-                .iter()
-                .flat_map(|t| t.tabs.iter().map(|p| p.item.id.clone())),
-        );
+        ids.extend(self.queue.iter().flat_map(Queued::ids));
         ids
     }
 
@@ -845,16 +934,16 @@ impl Job {
             .map(|w| w.item.title.clone())
             .collect();
         names.extend(
-            self.terminals
+            self.queue
                 .iter()
-                .filter(|t| !t.late)
-                .map(|t| t.owner.title.clone()),
+                .filter(|q| !q.late())
+                .map(|q| q.owner().title.clone()),
         );
         names
     }
 
     fn done(&self) -> bool {
-        self.apps.is_empty() && self.terminal.is_none() && self.terminals.is_empty()
+        self.apps.is_empty() && self.terminal.is_none() && self.queue.is_empty()
     }
 
     /// 跳結果框；之後還在開的都算「結果框跳過了」。
@@ -899,8 +988,8 @@ impl Job {
         for w in self.apps.iter_mut().chain(self.terminal.iter_mut()) {
             w.late = true;
         }
-        for t in &mut self.terminals {
-            t.late = true;
+        for q in &mut self.queue {
+            q.set_late();
         }
     }
 }
