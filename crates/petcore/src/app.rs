@@ -63,6 +63,7 @@ use crate::popup_menu::{Entry, Item, MenuInput, Outcome as MenuOutcome, PopupMen
 use crate::relay_module::{self, RelayModule};
 use crate::reminder_module::{self, ReminderModule};
 use crate::render::{self, Gfx, PetRenderer, Scene};
+use crate::shows::{Show, Shows};
 use crate::soak::{Action, Soak};
 use crate::sprites::{SpriteSet, Wic};
 use crate::theme::{self, Palette};
@@ -167,13 +168,8 @@ const TOY_FADE_SECS: f64 = 0.6;
 const BENTO_FROM: (u32, u32) = (11, 30);
 const BENTO_UNTIL: (u32, u32) = (11, 50);
 const BENTO_CHANCE_PER_SEC: f32 = 1.0 / 90.0;
-/// 小蟲多久飛來一隻（秒，隨機範圍，平均半小時）。
-const CRITTER_EVERY_SECS: (f32, f32) = (20.0 * 60.0, 40.0 * 60.0);
-/// 多久冒一次紙箱讓牠鑽（秒，隨機範圍）、鑽進去待多久。
-const BOX_EVERY_SECS: (f32, f32) = (30.0 * 60.0, 60.0 * 60.0);
+/// 鑽進紙箱待多久（秒，隨機範圍）；多久鑽一次由 `shows` 排。
 const BOX_STAY_SECS: (f32, f32) = (6.0, 10.0);
-/// 多久變一次分身（秒，隨機範圍）。
-const CLONES_EVERY_SECS: (f32, f32) = (40.0 * 60.0, 80.0 * 60.0);
 /// 下雨、打雷、下雪、很熱時，多久在頭上演一次天氣（秒，隨機範圍）。
 const WEATHER_FX_EVERY_SECS: (f32, f32) = (10.0 * 60.0, 20.0 * 60.0);
 /// 站著的視窗剛被拖動過：這段時間內用高更新率，跟得才順。
@@ -339,6 +335,9 @@ struct RuntimeState {
     bento_on: Option<chrono::NaiveDate>,
     /// 上一隻飛來的小蟲：重開之後下一隻也不跟牠一樣。
     last_critter: Option<CritterKind>,
+    /// 隨機節目還剩多久輪到下一齣、上一齣是什麼：重開接著倒數，不從頭等。
+    show_in_secs: Option<f32>,
+    last_show: Option<Show>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -517,14 +516,12 @@ struct App {
     /// 點心、球落地的煙與它的視窗（滑鼠點得穿）。
     puff_hwnd: HWND,
     puff: GroundPuff,
-    /// 下一隻小蟲什麼時候來（這次執行的秒數）、上一隻是哪一種。
-    next_critter_at: f64,
+    /// 上一隻飛來的小蟲是哪一種。
+    last_critter: Option<CritterKind>,
     /// 下一次看要不要在頭上演天氣（這次執行的秒數）。
     next_weather_fx_at: f64,
-    /// 下一次冒紙箱、變分身（這次執行的秒數）。
-    next_box_at: f64,
-    next_clones_at: f64,
-    last_critter: Option<CritterKind>,
+    /// 隨機節目（小蟲、紙箱、分身）什麼時候演、演哪一齣。
+    shows: Shows,
     glow_hwnd: HWND,
     glow: GlowPainter,
     /// 專注時桌寵頭上的倒數。
@@ -684,10 +681,8 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         critter_painter: CritterPainter::new(&gfx)?,
         puff_hwnd,
         puff: GroundPuff::new(&gfx)?,
-        next_critter_at: CRITTER_EVERY_SECS.0 as f64,
         next_weather_fx_at: WEATHER_FX_EVERY_SECS.0 as f64,
-        next_box_at: BOX_EVERY_SECS.0 as f64,
-        next_clones_at: CLONES_EVERY_SECS.0 as f64,
+        shows: Shows::new(0.0, runtime.show_in_secs, runtime.last_show),
         last_critter: runtime.last_critter,
         toy_press: None,
         decide: None,
@@ -2796,26 +2791,15 @@ impl App {
         {
             self.spawn_bento(now);
         }
-        if now >= self.next_critter_at && self.critter.is_none() && self.free_for_own_things() {
-            // 「安靜」是待在原地：不追，也就不叫小蟲來（時間照樣往後排）。
-            if self.config.activity != Activity::Calm {
-                self.spawn_critter(now);
-            }
-            let (lo, hi) = CRITTER_EVERY_SECS;
-            self.next_critter_at = now + (lo + (hi - lo) * self.rand01()) as f64;
-        }
-        // 紙箱、分身輪到時牠常剛好在走路、爬牆：這一輪先留著，每秒再試，等牠停下來就做。
-        // 做成了才排下一次；作廢的話實際間隔會比設定的長好幾倍。
-        if now >= self.next_box_at && self.free_for_own_things() && self.enter_box(now) {
-            let (lo, hi) = BOX_EVERY_SECS;
-            self.next_box_at = now + (lo + (hi - lo) * self.rand01()) as f64;
-        }
-        if now >= self.next_clones_at && self.free_for_own_things() {
-            // 「安靜」只做小動作，不變分身（時間照樣往後排）。
-            let calm = self.config.activity == Activity::Calm;
-            if calm || self.split(now) {
-                let (lo, hi) = CLONES_EVERY_SECS;
-                self.next_clones_at = now + (lo + (hi - lo) * self.rand01()) as f64;
+        if self.shows.due(now) && self.free_for_own_things() {
+            let rand = self.rand01();
+            let show = self.shows.pick(rand);
+            // 輪到時牠常剛好在走路、爬牆：這一輪先留著，每秒再試，等牠停下來就演。
+            // 作廢的話實際間隔會比設定的長好幾倍。
+            let skip = self.config.activity == Activity::Calm && !show.calm_ok();
+            if skip || self.start_show(show, now) {
+                let rand = self.rand01();
+                self.shows.done(now, rand);
             }
         }
         if now >= self.next_weather_fx_at && self.free_for_own_things() {
@@ -2825,6 +2809,21 @@ impl App {
             }
             let (lo, hi) = WEATHER_FX_EVERY_SECS;
             self.next_weather_fx_at = now + (lo + (hi - lo) * self.rand01()) as f64;
+        }
+    }
+
+    /// 開演一齣隨機節目；回傳有沒有演（牠正在忙別的就先不演）。
+    fn start_show(&mut self, show: Show, now: f64) -> bool {
+        match show {
+            Show::Critter => {
+                if self.critter.is_some() {
+                    return false;
+                }
+                self.spawn_critter(now);
+                true
+            }
+            Show::Box => self.enter_box(now),
+            Show::Clones => self.split(now),
         }
     }
 
@@ -3792,6 +3791,8 @@ impl App {
             pet_hidden: self.user_hidden,
             bento_on: self.bento_on,
             last_critter: self.last_critter,
+            show_in_secs: Some(self.shows.in_secs(now)),
+            last_show: self.shows.last(),
         };
         let result = serde_json::to_vec_pretty(&state)
             .map_err(std::io::Error::other)

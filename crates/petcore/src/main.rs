@@ -31,6 +31,7 @@ mod preview;
 mod relay_module;
 mod reminder_module;
 mod render;
+mod shows;
 mod slicer;
 mod snapshot;
 mod soak;
