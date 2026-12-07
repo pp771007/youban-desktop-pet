@@ -86,6 +86,8 @@ const ROW_GLYPH_DIP: f32 = 16.0;
 /// 小一號的次要鈕（`Look::Chip`）：箭頭多大、跟字隔多遠。左右留 `SPACE_2`、上下留 `SPACE_1`。
 const CHIP_GLYPH_DIP: f32 = 14.0;
 const CHIP_GAP_DIP: f32 = 2.0;
+/// 量一行字有多高用的字（CJK 字比英文高，用它量才跟實際的列高一致）。
+const LINE_PROBE: &str = "中";
 
 /// 小一號的次要鈕排得下 `text_w` 寬的字要多寬（含箭頭與左右留白）。
 fn chip_width(text_w: f32, s: f32) -> f32 {
@@ -418,6 +420,13 @@ struct Region {
     glyphs: std::ops::Range<usize>,
 }
 
+/// 清單的一則（`pair` 排好的）：名稱、右欄（字、寬、比名稱往下挪多少），整則多高。
+struct Pair {
+    name: IDWriteTextLayout,
+    when: Option<(IDWriteTextLayout, f32, f32)>,
+    h: f32,
+}
+
 struct Scroll {
     clip: D2D_RECT_F,
     content_h: f32,
@@ -651,6 +660,42 @@ impl CardPainter {
                 m.height.min(max_h),
             ))
         }
+    }
+
+    /// 清單的一則：左邊名稱、右邊淡色的時間或來源，放得下就同一行。放不下時右欄最多佔一半寬、
+    /// 名稱在剩下的寬度裡換行，右欄跟名稱的第一行對齊 —— 兩邊都不截字，短的那則也不會多佔一行。
+    fn pair(&self, name: &str, when: &str, avail: f32, s: f32) -> Result<Pair> {
+        let f = self.formats.as_ref().expect("formats ready");
+        let (body, caption) = (f.body.clone(), f.caption.clone());
+        let (n_layout, n_w, mut n_h) = self.text(name, &body, avail, None)?;
+        if when.is_empty() {
+            return Ok(Pair {
+                name: n_layout,
+                when: None,
+                h: n_h,
+            });
+        }
+        let gap = theme::SPACE_3 * s;
+        let (mut w_layout, mut w_w, mut w_h) = self.text(when, &caption, avail, None)?;
+        // 第一行的字要對齊：名稱那行比較高，右欄往下挪半個差距。
+        let (_, _, body_line) = self.text(LINE_PROBE, &body, avail, None)?;
+        let (_, _, caption_line) = self.text(LINE_PROBE, &caption, avail, None)?;
+        let dy = ((body_line - caption_line) / 2.0).max(0.0);
+        let n_layout = if n_w + gap + w_w <= avail {
+            n_layout
+        } else {
+            if w_w > avail / 2.0 {
+                (w_layout, w_w, w_h) = self.text(when, &caption, avail / 2.0, None)?;
+            }
+            let (l, _, h) = self.text(name, &body, (avail - w_w - gap).max(0.0), None)?;
+            n_h = h;
+            l
+        };
+        Ok(Pair {
+            name: n_layout,
+            h: n_h.max(dy + w_h),
+            when: Some((w_layout, w_w, dy)),
+        })
     }
 
     /// 排整個畫面；`tail_frac` 是尾巴在卡片寬度裡的位置（0～1，0.5 = 正中間）。`room`：視窗最高可以多高，
@@ -894,9 +939,8 @@ impl CardPainter {
         let mut y = top;
         let mut texts = Vec::new();
         let f = self.formats.as_ref().expect("formats ready");
-        let (caption, body, body_bold, subtitle, title_fmt) = (
+        let (caption, body_bold, subtitle, title_fmt) = (
             f.caption.clone(),
-            f.body.clone(),
             f.body_bold.clone(),
             f.subtitle.clone(),
             f.title.clone(),
@@ -937,8 +981,7 @@ impl CardPainter {
                 y + rows * row_h + (rows - 1.0) * gap
             };
 
-        // 清單型的卡：一則兩行，上面名稱、下面淡色的時間或細節（來源、天氣），各自佔滿整寬 ——
-        // 擠在同一行的話兩邊都會被截掉；超過的收成「還有 N 則」（點了做 `link`）。回傳排到哪裡。
+        // 清單型的卡：一則一列（`pair`），超過的收成「還有 N 則」（點了做 `link`）。回傳排到哪裡。
         let list_rows = |rows: &[(String, String)],
                          more: usize,
                          link: More,
@@ -947,15 +990,19 @@ impl CardPainter {
                          buttons: &mut Vec<Button>|
          -> Result<f32> {
             for (name, when) in rows {
-                let (n_layout, _, n_h) = self.text(name, &body, inner_w, None)?;
-                texts.push((n_layout, Vector2 { X: left, Y: y }, Ink::Text));
-                y += n_h;
-                if !when.is_empty() {
-                    let (w_layout, _, w_h) = self.text(when, &caption, inner_w, None)?;
-                    texts.push((w_layout, Vector2 { X: left, Y: y }, Ink::Muted));
-                    y += w_h;
+                let p = self.pair(name, when, inner_w, s)?;
+                texts.push((p.name, Vector2 { X: left, Y: y }, Ink::Text));
+                if let Some((w_layout, w_w, dy)) = p.when {
+                    texts.push((
+                        w_layout,
+                        Vector2 {
+                            X: left + inner_w - w_w,
+                            Y: y + dy,
+                        },
+                        Ink::Muted,
+                    ));
                 }
-                y += theme::SPACE_2 * s;
+                y += p.h + theme::SPACE_1 * s;
             }
             if more > 0 {
                 let label = format!("還有 {more} 則");
@@ -1177,7 +1224,7 @@ impl CardPainter {
         let card_w = CARD_WIDTH_DIP * s;
         let (left, right) = (x0 + pad, x0 + card_w - pad);
         let f = self.formats.as_ref().expect("formats ready");
-        let (caption, body) = (f.caption.clone(), f.body.clone());
+        let caption = f.caption.clone();
         let row_h = ROW_HEIGHT_DIP * s;
         let glyph = ROW_GLYPH_DIP * s;
         let check = ROW_DONE_DIP * s;
@@ -1196,17 +1243,9 @@ impl CardPainter {
             } else {
                 right - inner
             };
-            // 一則兩行：上面標題、下面淡色的時間或細節，都整段排開。
-            let text_w = (text_right - text_left).max(0.0);
-            let (n_layout, _, n_h) = self.text(&title, &body, text_w, None)?;
-            let (t_layout, _, t_h) = if time.is_empty() {
-                (None, 0.0, 0.0)
-            } else {
-                let (l, w, h) = self.text(&time, &caption, text_w, None)?;
-                (Some(l), w, h)
-            };
-            let this_h = row_h.max(n_h + t_h + 2.0 * theme::SPACE_1 * s);
-            let text_top = y + (this_h - n_h - t_h) / 2.0;
+            let p = self.pair(&title, &time, (text_right - text_left).max(0.0), s)?;
+            let this_h = row_h.max(p.h + 2.0 * theme::SPACE_1 * s);
+            let text_top = y + (this_h - p.h) / 2.0;
             if can_done {
                 buttons.push(Button {
                     rect: D2D_RECT_F {
@@ -1241,19 +1280,19 @@ impl CardPainter {
                 icon,
             ));
             texts.push((
-                n_layout,
+                p.name,
                 Vector2 {
                     X: text_left,
                     Y: text_top,
                 },
                 Ink::Text,
             ));
-            if let Some(t_layout) = t_layout {
+            if let Some((w_layout, w_w, dy)) = p.when {
                 texts.push((
-                    t_layout,
+                    w_layout,
                     Vector2 {
-                        X: text_left,
-                        Y: text_top + n_h,
+                        X: text_right - w_w,
+                        Y: text_top + dy,
                     },
                     Ink::Muted,
                 ));
