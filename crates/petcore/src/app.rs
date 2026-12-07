@@ -142,6 +142,8 @@ const UPDATE_CHECK_SECS: f64 = 3600.0;
 /// 自動更新挑的空檔（`quiet_for_update`）：剛打開後多久內、離開電腦多久以上（跟預設睡著的時間一樣）。
 const UPDATE_AT_START_SECS: f64 = 60.0;
 const UPDATE_AWAY_SECS: f32 = petkit::config::DEFAULT_SLEEP_AFTER_SECS as f32;
+/// 換新版前講完那句話之後，桌寵花多久慢慢淡出。
+const UPDATE_FADE_SECS: f64 = 1.5;
 /// 天氣快取超過幾次更新間隔還沒換新（一直抓不到），閒聊與特效就當作不知道現在的天氣。
 const WEATHER_STALE_AFTER_REFRESHES: i32 = 2;
 /// 休息提醒的卡（核心自己的，按「稍後」時核心自己處理）。
@@ -449,6 +451,8 @@ struct App {
     last_update_check: f64,
     /// 新版解好了，等空檔換上（`quiet_for_update`）。
     update_ready: bool,
+    /// 要去換新版了：講完話從這個時間開始淡出，淡完才換（`leave_for_update`）。
+    update_fade_at: Option<f64>,
     memwatch: MemWatch,
     tray: Tray,
     /// 整台電腦的 CPU、記憶體使用率，放在托盤圖示的提示文字。
@@ -638,6 +642,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         pet_download_checked: String::new(),
         last_update_check: f64::NEG_INFINITY,
         update_ready: false,
+        update_fade_at: None,
         memwatch: MemWatch::new(started),
         tray,
         sysload: SysLoad::default(),
@@ -1841,7 +1846,7 @@ impl App {
             }
             ipc::CMD_QUIT => self.exit(),
             ipc::CMD_CHECK_UPDATE => self.check_update_now(),
-            ipc::CMD_APPLY_UPDATE => self.update_now(),
+            ipc::CMD_APPLY_UPDATE => self.leave_for_update(self.now()),
             _ => self.broadcast(&ModuleEvent::Command(&v)),
         }
         Ok(())
@@ -2646,7 +2651,9 @@ impl App {
             own_frames: self.anim.own,
         };
         self.renderer.draw(anchor, &scene)?;
-        self.renderer.canvas.present(self.hwnd, origin, 1.0)?;
+        self.renderer
+            .canvas
+            .present(self.hwnd, origin, self.update_fade_opacity(now))?;
         self.update_decide(now, dt, &env)?;
         self.update_toy(now, dt)?;
         self.puff.update(self.puff_hwnd, now)?;
@@ -3158,6 +3165,14 @@ impl App {
 
     /// 啟動時查一次新版，之後每小時看一次要不要再查（實際一天最多查一次）；新版解好了就挑空檔換上。
     fn check_update(&mut self, now: f64) {
+        // 設定裡按的「現在更新」也走淡出，所以在「自動更新有沒有開」之前看。
+        if self
+            .update_fade_at
+            .is_some_and(|at| now >= at + UPDATE_FADE_SECS)
+        {
+            self.update_fade_at = None;
+            self.update_now();
+        }
         let Some(install) = paths::install_dir() else {
             return;
         };
@@ -3178,8 +3193,27 @@ impl App {
         if self.update_ready && self.quiet_for_update(now) {
             self.update_ready = false;
             log!("applying update in a quiet moment");
-            self.update_now();
+            self.leave_for_update(now);
         }
+    }
+
+    /// 換新版時桌寵會消失十幾秒（安裝程式啟動、換檔），不講一聲看起來像當掉：
+    /// 先講一句「我去更新囉」，講完慢慢淡出，淡完才換（`check_update` 接手）。
+    fn leave_for_update(&mut self, now: f64) {
+        if self.update_fade_at.is_some() || updater::staged(&paths::update_dir()).is_none() {
+            return;
+        }
+        let say = self.chatter.update_leaving(now);
+        self.update_fade_at = Some(now + f64::from(say.secs));
+        self.say(say, now);
+    }
+
+    /// 換新版前的淡出：講話時不透明，之後 `UPDATE_FADE_SECS` 內淡到看不見。
+    fn update_fade_opacity(&self, now: f64) -> f32 {
+        self.update_fade_at.map_or(1.0, |at| {
+            let p = ((now - at) / UPDATE_FADE_SECS).clamp(0.0, 1.0) as f32;
+            1.0 - theme::ease(theme::MOTION_EASE_IN, p)
+        })
     }
 
     /// 自動更新不問人，挑這種時候換上（換的時候桌寵消失一下子）：
@@ -3212,7 +3246,7 @@ impl App {
         updater::spawn(dir, &install, self.hwnd);
     }
 
-    /// 使用者在「新版準備好了」卡上（或設定裡）按了「現在更新」。
+    /// 換上新版、結束自己（講完話、淡出之後由 `check_update` 呼叫）。
     fn update_now(&mut self) {
         let (Some(install), Some(staged)) =
             (paths::install_dir(), updater::staged(&paths::update_dir()))
