@@ -1591,21 +1591,37 @@ function newWorkspaceItem(kind) {
   return { ...base, kind, folder: '', resume: 'latest', session: null, args: '', shell: DEFAULT_SHELL, tabOf: null };
 }
 
-/** 這套裡就是掃到的這個視窗的那一項。Claude、命令列看核心認出的同一個行程（`same`），
- * 同資料夾的另一個 Claude 不算；一般程式看同一支程式、同樣的參數（檔案總管的參數就是資料夾）。 */
-const sameItem = (ws, c, same) => (isTerminal(c)
-  ? ws.items.find((i) => (same[c.id] ?? []).includes(i.id))
-  : ws.items.find((i) => i.kind === c.kind && baseName(i.exe).toLowerCase() === baseName(c.exe).toLowerCase() && i.args === c.args));
-/** 掃到的視窗是不是這套裡已經有的（「加入目前的視窗」不能再勾）。 */
-const alreadyIn = (ws, c, same) => !!sameItem(ws, c, same);
+/** 掃到的每個視窗 → 這套裡就是它的那一項（沒有對到的才勾得到）。Claude、命令列看核心認出的同一個行程（`same`），
+ * 同資料夾的另一個 Claude 不算；一般程式要同一支程式、同樣的參數（檔案總管的參數就是資料夾），
+ * 而且一項只對一個視窗：同一支開了好幾個時給位置最近的，跟開回來時一樣（petkit::workspace::assign_open）。 */
+function matchCaptured(ws, found, same) {
+  const out = new Map();
+  if (!ws) return out;
+  for (const c of found.filter(isTerminal)) {
+    const item = ws.items.find((i) => (same[c.id] ?? []).includes(i.id));
+    if (item) out.set(c.id, item);
+  }
+  const center = (r) => [(r.left ?? 0) * 2 + (r.width ?? 0), (r.top ?? 0) * 2 + (r.height ?? 0)];
+  const distance = (a, b) => {
+    const [ca, cb] = [center(a), center(b)];
+    return (ca[0] - cb[0]) ** 2 + (ca[1] - cb[1]) ** 2;
+  };
+  for (const item of ws.items.filter((i) => i.kind === 'app')) {
+    const best = found
+      .filter((c) => c.kind === 'app' && !out.has(c.id) && baseName(c.exe).toLowerCase() === baseName(item.exe).toLowerCase() && c.args === item.args)
+      .reduce((a, c) => (a && distance(a, item) <= distance(c, item) ? a : c), null);
+    if (best) out.set(best.id, item);
+  }
+  return out;
+}
 
 /** 掃到的分頁跟著它的視窗：那個視窗已經在這套裡 → 加進它；不然選到的第一項當視窗，其他當它的分頁。
  * 掃到的分頁 `tabOf` 指到的是同一次掃到的第一個分頁（不一定有選，也可能本來就在這套裡），所以要換成這套裡的項目。 */
-function placeTabs(ws, chosen, found, same) {
+function placeTabs(ws, chosen, found, matched) {
   const windowOf = (c) => c.tabOf ?? c.id;
   const windowInWs = (key) => {
     for (const c of found.filter((x) => tabFamily(x) && windowOf(x) === key)) {
-      const item = ws && sameItem(ws, c, same);
+      const item = matched.get(c.id);
       if (item && tabFamily(item) === tabFamily(c)) return isTab(ws, item) ? item.tabOf : item.id;
     }
     return null;
@@ -1634,14 +1650,15 @@ async function openCapture(ws) {
   }
   const { items: found, same } = capture;
   Object.assign(state.workspaceIcons, await invoke('workspace_icons', { items: found }));
-  const taken = new Set(ws ? found.filter((c) => alreadyIn(ws, c, same)).map((c) => c.id) : []);
+  const matched = matchCaptured(ws, found, same);
+  const taken = new Set(matched.keys());
   const free = found.filter((c) => !taken.has(c.id)).map((c) => c.id);
   const picked = new Set(free);
   let name = '';
   openDrawer((drawer) => {
     const valid = () => picked.size > 0 && (ws || name.trim());
     const save = async () => {
-      const chosen = placeTabs(ws, found.filter((c) => picked.has(c.id)), found, same);
+      const chosen = placeTabs(ws, found.filter((c) => picked.has(c.id)), found, matched);
       if (ws) ws.items.push(...chosen);
       else state.workspaces.list.push({ id: newId(), name: name.trim(), items: chosen });
       await saveWorkspaces();

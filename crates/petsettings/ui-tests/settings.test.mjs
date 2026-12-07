@@ -771,6 +771,27 @@ for (const scheme of ['light', 'dark']) {
     const folderTabs = await page.evaluate(() => window.__mock.workspaces.list[0].items.filter((i) => i.exe?.endsWith('explorer.exe')).map((i) => `${i.id}:${i.tabOf ?? ''}`).join());
     check(folderTabs === 'a-0:,a-1:a-0,b-2:a-0', `a new explorer tab joins the explorer window already in the workspace (${folderTabs})`);
 
+    // 同一支程式開了好幾個視窗：這套裡有幾項就只算幾個已加入（位置最近的），多開的那個勾得到
+    const chromeCapture = (prefix, lefts) => page.evaluate(([p, list]) => {
+      window.__mock.captured = {
+        items: list.map((left, i) => ({ id: `${p}-${i}`, kind: 'app', title: `Chrome ${left}`, exe: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', args: '', cwd: '', left, top: 0, width: 900, height: 700, maximized: false })),
+        same: {},
+      };
+    }, [prefix, lefts]);
+    await chromeCapture('g', [0, 1000]);
+    await work.getByRole('button', { name: '加入目前的視窗' }).click();
+    await page.waitForSelector('.drawer.open');
+    await page.locator('#capture-save').click();
+    await drawerGone();
+    await chromeCapture('h', [0, 1000, 2000]);
+    await work.getByRole('button', { name: '加入目前的視窗' }).click();
+    await page.waitForSelector('.drawer.open');
+    check(await captureBox('Chrome 0').isDisabled() && await captureBox('Chrome 1000').isDisabled() && !(await captureBox('Chrome 2000').isDisabled()) && await captureBox('Chrome 2000').isChecked(), 'a third window of a program with two items in the workspace can be added');
+    await page.locator('#capture-save').click();
+    await drawerGone();
+    const chromes = await page.evaluate(() => window.__mock.workspaces.list[0].items.filter((i) => i.exe?.endsWith('chrome.exe')).map((i) => i.id).join());
+    check(chromes === 'g-0,g-1,h-2', `the extra window is added as its own item (${chromes})`);
+
     // 加東西的按鈕在清單最上面那一列；手動新增收在「新增」選單裡，滑鼠、鍵盤都能用
     const addMenu = work.locator('.list-head').getByRole('button', { name: '新增' });
     check(await work.locator('.list-head').getByRole('button', { name: '加入目前的視窗' }).isVisible(), 'adding current windows is at the top of the list');
