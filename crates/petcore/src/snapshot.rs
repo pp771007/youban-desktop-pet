@@ -669,6 +669,13 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let recent = [
         vec!["拉麵".to_string(), "便當".into(), "滷肉飯".into()],
         vec!["要不要去運動".to_string()],
+        // 最近用過的一組很長：換行、那條長高。
+        vec![
+            "巷口那家很好吃的咖哩飯".to_string(),
+            "週末跟朋友去爬山然後再吃燒肉好了".into(),
+            "7-11 御飯糰".into(),
+            "滷肉飯".into(),
+        ],
     ];
     let mut typing = NoteText::default();
     typing.insert("麥當");
@@ -710,6 +717,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                 true,
                 Some(NoteHit::Forget(0)),
             ),
+            (&empty, &recent[..], &written[..2], false, None),
         ] {
             note.draw(&NoteScene {
                 text,
@@ -735,6 +743,9 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         ("就決定是…", "拉麵", None),
         ("我抽到的是…", "巷口那家咖哩飯", Some(PaperButton::Reroll)),
         ("要不要去運動？", "先不要好了～", Some(PaperButton::Accept)),
+        // 最長的答案、最長的題目：都整段寫出來。
+        ("我抽到的是…", "週末跟朋友去爬山然後再吃燒肉好了", None),
+        ("週末跟朋友去爬山然後再吃燒肉好了？", "先不要好了～", None),
     ] {
         paper.draw(&PaperScene {
             width: pw.ceil() as i32,

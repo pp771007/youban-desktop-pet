@@ -235,7 +235,7 @@ impl PaperPainter {
         };
         self.formats = Some(Formats {
             scale: s,
-            caption: make(theme::FONT_SIZE_BODY, false, false)?,
+            caption: make(theme::FONT_SIZE_BODY, false, true)?,
             big: make(theme::FONT_SIZE_DISPLAY, true, true)?,
             small: make(theme::FONT_SIZE_TITLE, true, true)?,
             button: make(theme::FONT_SIZE_BODY, true, false)?,
@@ -302,7 +302,13 @@ impl PaperPainter {
                     right: r.right - CONTENT_SIDE * w,
                     bottom: r.bottom - CONTENT_BOTTOM * h,
                 };
-                let caption_h = theme::FONT_SIZE_BODY * 1.6 * s;
+                // 「要不要」的題目是使用者寫的，長的話換到第二行（這時答案只是「要！」這種短句，讓得出位置）。
+                let caption_h = (theme::FONT_SIZE_BODY * 1.6 * s).max(text_height(
+                    &self.gfx,
+                    sc.caption,
+                    &f.caption,
+                    content.right - content.left,
+                )?);
                 let button_h = BUTTON_HEIGHT_DIP * s;
                 let caption_rect = D2D_RECT_F {
                     bottom: content.top + caption_h,
@@ -389,6 +395,19 @@ impl PaperPainter {
             }
             rt.EndDraw(None, None)
         }
+    }
+}
+
+/// 一段字排在 `w` 寬裡（會換行）有多高。
+fn text_height(gfx: &Gfx, text: &str, format: &IDWriteTextFormat, w: f32) -> Result<f32> {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    unsafe {
+        let layout = gfx
+            .dwrite
+            .CreateTextLayout(&wide, format, w.max(1.0), f32::MAX)?;
+        let mut m = DWRITE_TEXT_METRICS::default();
+        layout.GetMetrics(&mut m)?;
+        Ok(m.height)
     }
 }
 

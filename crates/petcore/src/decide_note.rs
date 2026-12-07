@@ -178,6 +178,8 @@ struct Formats {
     title: IDWriteTextFormat,
     body: IDWriteTextFormat,
     chip: IDWriteTextFormat,
+    /// 最近用過的那幾組：整組接成一串，長的換行。
+    chip_wrap: IDWriteTextFormat,
     button: IDWriteTextFormat,
     key: IDWriteTextFormat,
 }
@@ -210,14 +212,40 @@ impl NotePainter {
         })
     }
 
-    /// 視窗多大（卡片加上四周的陰影）：最近用過的組數與寫好的選項排了幾列決定高度。
-    pub fn size(recent: usize, option_rows: usize, s: f32) -> (i32, i32) {
-        let margin = theme::SHADOW_POPUP_BLUR * s;
-        let (w, h) = card_size(recent, option_rows);
-        (
-            (w * s + 2.0 * margin).ceil() as i32,
-            (h * s + 2.0 * margin).ceil() as i32,
-        )
+    /// 視窗多大（卡片加上四周的陰影）：最近用過的那幾組多長、寫好的選項排了幾列決定高度。
+    pub fn size(
+        &mut self,
+        recent: &[Vec<String>],
+        option_rows: usize,
+        s: f32,
+    ) -> Result<(i32, i32)> {
+        let heights = self.recent_heights(recent, s)?;
+        Ok(window_size(&heights, option_rows, s))
+    }
+
+    /// 最近用過的每一組那條多高（DIP）：一行是 `CHIP_DIP`，換行的每多一行加一行字高。
+    fn recent_heights(&mut self, recent: &[Vec<String>], s: f32) -> Result<Vec<f32>> {
+        self.ensure_formats(s)?;
+        let format = &self.formats.as_ref().expect("formats ready").chip_wrap;
+        let label_w = (WIDTH_DIP - 2.0 * PAD_DIP - recent_label_inset()) * s;
+        recent
+            .iter()
+            .map(|set| {
+                let wide: Vec<u16> = set.join(CHIP_JOIN).encode_utf16().collect();
+                let mut m = DWRITE_TEXT_METRICS::default();
+                unsafe {
+                    let layout = self.gfx.dwrite.CreateTextLayout(
+                        &wide,
+                        format,
+                        label_w.max(1.0),
+                        f32::MAX,
+                    )?;
+                    layout.GetMetrics(&mut m)?;
+                }
+                let lines = m.lineCount.max(1) as f32;
+                Ok(CHIP_DIP + (lines - 1.0) * m.height / lines / s)
+            })
+            .collect()
     }
 
     /// 某個可點的地方在哪（測試指令拿來模擬點它）。
@@ -265,6 +293,11 @@ impl NotePainter {
             title: make(theme::FONT_SIZE_SUBTITLE, true, false)?,
             body: make(theme::FONT_SIZE_BODY, false, false)?,
             chip: make(theme::FONT_SIZE_CAPTION, false, false)?,
+            chip_wrap: {
+                let f = make(theme::FONT_SIZE_CAPTION, false, false)?;
+                unsafe { f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)? };
+                f
+            },
             button: make(theme::FONT_SIZE_BODY, true, true)?,
             key: make(theme::FONT_SIZE_CAPTION, true, true)?,
         });
@@ -287,10 +320,11 @@ impl NotePainter {
             .collect::<Result<Vec<bool>>>()?;
         let cells = option_cells(&wide);
         let rows = option_rows(&cells);
-        let (w, h) = Self::size(sc.recent.len(), rows, s);
+        let recent_h = self.recent_heights(sc.recent, s)?;
+        let (w, h) = window_size(&recent_h, rows, s);
         self.canvas.ensure_size(w, h)?;
         let margin = theme::SHADOW_POPUP_BLUR * s;
-        let (cw, ch) = card_size(sc.recent.len(), rows);
+        let (cw, ch) = card_size(&recent_h, rows);
         let card = D2D_RECT_F {
             left: margin,
             top: margin,
@@ -369,14 +403,15 @@ impl NotePainter {
             y += TITLE_DIP * s + theme::SPACE_2 * s;
 
             // 最近用過的幾組。
-            for (i, set) in sc.recent.iter().enumerate() {
-                let top = y + i as f32 * (CHIP_DIP + theme::SPACE_1) * s;
+            let mut top = y;
+            for (i, (set, chip_h)) in sc.recent.iter().zip(&recent_h).enumerate() {
                 let chip = D2D_RECT_F {
                     left: card.left + pad,
                     top,
                     right: card.right - pad,
-                    bottom: top + CHIP_DIP * s,
+                    bottom: top + chip_h * s,
                 };
+                top = chip.bottom + theme::SPACE_1 * s;
                 let st = state(NoteHit::Recent(i));
                 b.SetColor(&[p.surface_sunken, p.border, p.border_strong][st].d2d());
                 rt.FillRoundedRectangle(&round(chip, theme::RADIUS_SM * s), b);
@@ -402,12 +437,12 @@ impl NotePainter {
                     ..chip
                 };
                 b.SetColor(&p.text.d2d());
-                text_trimmed(rt, &self.gfx, &set.join(CHIP_JOIN), &f.chip, label, b)?;
+                text_trimmed(rt, &self.gfx, &set.join(CHIP_JOIN), &f.chip_wrap, label, b)?;
                 // ✕ 排前面：點的判斷先找到它，才不會被整列吃掉。
                 self.hits.push((NoteHit::Forget(i), forget));
                 self.hits.push((NoteHit::Recent(i), chip));
             }
-            y += rows_height(sc.recent.len()) * s;
+            y += recent_height(&recent_h) * s;
 
             // 寫好的選項。
             for (i, (option, &(row, col, span))) in sc.options.iter().zip(&cells).enumerate() {
@@ -633,12 +668,36 @@ impl NotePainter {
     }
 }
 
-/// 卡片大小（DIP）。
-fn card_size(recent: usize, option_rows: usize) -> (f32, f32) {
+/// 視窗大小（實體像素，卡片加上四周的陰影）。
+fn window_size(recent: &[f32], option_rows: usize, s: f32) -> (i32, i32) {
+    let margin = theme::SHADOW_POPUP_BLUR * s;
+    let (w, h) = card_size(recent, option_rows);
+    (
+        (w * s + 2.0 * margin).ceil() as i32,
+        (h * s + 2.0 * margin).ceil() as i32,
+    )
+}
+
+/// 最近用過那條的字離左右兩邊多遠（DIP）：左邊留圖示，右邊留 ✕。
+fn recent_label_inset() -> f32 {
+    theme::SPACE_2 + CHIP_ICON_DIP + theme::SPACE_2 + CHIP_DIP
+}
+
+/// 最近用過的那幾組佔多高（DIP，含底下多空的一點）；沒有就不佔。`heights`：每組那條多高。
+fn recent_height(heights: &[f32]) -> f32 {
+    if heights.is_empty() {
+        0.0
+    } else {
+        heights.iter().map(|h| h + theme::SPACE_1).sum::<f32>() + theme::SPACE_1
+    }
+}
+
+/// 卡片大小（DIP）。`recent`：最近用過的每一組那條多高。
+fn card_size(recent: &[f32], option_rows: usize) -> (f32, f32) {
     let h = PAD_DIP
         + TITLE_DIP
         + theme::SPACE_2
-        + rows_height(recent)
+        + recent_height(recent)
         + rows_height(option_rows)
         + INPUT_DIP
         + theme::SPACE_3

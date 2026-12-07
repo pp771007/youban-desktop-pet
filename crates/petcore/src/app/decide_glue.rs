@@ -250,7 +250,7 @@ impl App {
             drawn_down: false,
         };
         let s = self.dpi_scale();
-        let (w, h) = NotePainter::size(history.recent.len(), 0, s);
+        let (w, h) = note.painter.size(&history.recent, 0, s)?;
         let margin = theme::SHADOW_POPUP_BLUR * s;
         let work = work_area(monitor_at(self.pet.x, self.pet.y - 1.0));
         let card_bottom = self.pet.y - NOTE_ABOVE_HEIGHTS * self.sprites.base_height;
