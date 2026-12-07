@@ -2330,6 +2330,15 @@ impl App {
         self.sprites.dpi as f32 / BASE_DPI as f32
     }
 
+    /// 滑鼠停在桌寵看得到的地方（視窗是逐像素透明的，透明的地方點下去會穿過去，所以只算得到身體）。
+    fn cursor_on_pet(&self) -> bool {
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+            WindowFromPoint(pt) == self.hwnd
+        }
+    }
+
     fn env(&self) -> Env {
         let rect = work_area(monitor_at(self.pet.x, self.pet.y));
         let half = self.idle_width() / 2.0;
@@ -2345,6 +2354,7 @@ impl App {
             music: self.music_on && !self.focusing(),
             walk_speed_dip: self.pack.states.get(states::WALK).and_then(|s| s.speed),
             cursor: Some(cursor()),
+            held: self.bubble.hovered() || self.cursor_on_pet(),
             pet_height: self.sprites.base_height,
             pet_half_width: half,
             platforms: if self.config.stand_on_windows {

@@ -529,6 +529,7 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
         sleep_after_secs: f32::MAX,
         walk_speed_dip: None,
         cursor: None,
+        held: false,
         pet_height: h,
         pet_half_width: half,
         platforms: Vec::new(),

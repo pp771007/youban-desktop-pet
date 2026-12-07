@@ -345,6 +345,8 @@ pub struct Env {
     pub walk_speed_dip: Option<f32>,
     /// 滑鼠位置（螢幕實體像素）。
     pub cursor: Option<(f32, f32)>,
+    /// 滑鼠停在桌寵身上或頭上的框上：使用者要點牠（右鍵選單）或點框，待在原地別走開。
+    pub held: bool,
     /// 桌寵站姿身高、半個身寬（實體像素）。
     pub pet_height: f32,
     pub pet_half_width: f32,
@@ -1214,6 +1216,18 @@ impl Pet {
         let mut landed = false;
         if self.script {
             // 照劇本走：不被點心、滑鼠、小蟲引開。
+        } else if env.held {
+            // 滑鼠停在牠或框上：走到一半的停下來，也不被點心、滑鼠、小蟲引開；移開再繼續。
+            if matches!(
+                self.mode,
+                Mode::Walk { .. }
+                    | Mode::Roll { .. }
+                    | Mode::Chase { .. }
+                    | Mode::Lured { .. }
+                    | Mode::Fetch { .. }
+            ) {
+                self.set_idle(now);
+            }
         } else if self.notices_item(env, now) {
             self.emote(Emote::Alert);
             self.set_mode(Mode::Fetch { stepping: true }, now);
@@ -2905,6 +2919,7 @@ impl Pet {
             0.0
         };
         let walk = match env.activity {
+            _ if env.held => 0.0,
             Activity::Lively => NEXT_WALK * 1.5,
             Activity::Normal => NEXT_WALK,
             Activity::Calm => 0.0,
@@ -2915,7 +2930,7 @@ impl Pet {
         } else {
             NEXT_SIT
         };
-        let moving = env.activity != Activity::Calm;
+        let moving = env.activity != Activity::Calm && !env.held;
         let spin = NEXT_SPIN;
         let roll = if moving { NEXT_ROLL } else { 0.0 };
         let dance = if env.music { NEXT_DANCE } else { 0.0 };
@@ -3098,6 +3113,7 @@ pub(crate) mod tests {
             sleep_after_secs: 300.0,
             walk_speed_dip: None,
             cursor: None,
+            held: false,
             pet_height: 128.0,
             pet_half_width: 50.0,
             platforms: Vec::new(),
@@ -3697,6 +3713,29 @@ pub(crate) mod tests {
             assert_ne!(pet.state(), states::WALK);
         }
         assert_eq!(pet.x, 500.0);
+    }
+
+    #[test]
+    fn holds_still_while_the_cursor_rests_on_it_or_its_cards() {
+        let mut env = env();
+        env.activity = Activity::Lively;
+        let mut now = 0.0;
+        let mut pet = Pet::new(900.0, 1000.0, now, 13);
+        while pet.state() != states::WALK {
+            run(&mut pet, &mut now, 1.0, &env);
+            assert!(now < 600.0, "never went for a walk");
+        }
+        env.held = true;
+        run(&mut pet, &mut now, DT, &env);
+        let x = pet.x;
+        for _ in 0..(300.0 / DT) as usize {
+            now += DT as f64;
+            pet.update(now, DT, &env);
+            assert_eq!(pet.x, x, "moved while held at {now:.1}s ({})", pet.state());
+        }
+        env.held = false;
+        run(&mut pet, &mut now, 120.0, &env);
+        assert_ne!(pet.x, x, "walks again once the cursor leaves");
     }
 
     #[test]

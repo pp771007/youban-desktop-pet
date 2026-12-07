@@ -120,6 +120,7 @@ pub fn pet(out: &Path, dpi: u32) -> Result<()> {
         sleep_after_secs: config.sleep_after_secs as f32,
         walk_speed_dip: None,
         cursor: None,
+        held: false,
         pet_height: sprites.base_height,
         pet_half_width: sprites.states[petkit::states::IDLE].variants[0].frames[0].width / 2.0,
         platforms: Vec::new(),
