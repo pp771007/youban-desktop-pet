@@ -678,10 +678,18 @@ for (const scheme of ['light', 'dark']) {
     await page.getByRole('checkbox', { name: '選 記事本' }).check();
     await work.getByRole('button', { name: '開啟 1 項' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'openWorkspace' && c.items?.join() === 'np')), 'opening checked items sends only those');
-    // 存下目前的視窗：要有名字才能存；掃到的全部先勾好，分頁跟著它的視窗
+    // 存下目前的視窗：沒取名就叫「新增工作區」，被用掉了接「(2)」；掃到的全部先勾好，分頁跟著它的視窗
+    for (const expected of ['新增工作區', '新增工作區 (2)']) {
+      await page.getByRole('button', { name: '存下目前的視窗' }).click();
+      await page.waitForSelector('.drawer.open');
+      check(await page.locator('#ws-name').getAttribute('placeholder') === expected, `the name field shows the default name (${expected})`);
+      if (shotDir && expected === '新增工作區') await page.locator('.drawer').screenshot({ path: path.join(shotDir, 'workspace-unnamed-light.png') });
+      await page.locator('#capture-save').click();
+      await drawerGone();
+      check(await page.evaluate((n) => window.__mock.workspaces.list.some((w) => w.name === n), expected), `an unnamed workspace is saved as ${expected}`);
+    }
     await page.getByRole('button', { name: '存下目前的視窗' }).click();
     await page.waitForSelector('.drawer.open');
-    check(await page.locator('#capture-save').isDisabled(), 'a new workspace needs a name');
     await page.locator('#ws-name').fill('下班');
     check((await page.locator('#capture-save').innerText()).trim() === '存下 4 項', 'the save button says how many will be saved');
     await page.locator('#capture-save').click();
@@ -813,13 +821,22 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.page-head').click();
     check(!(await page.getByRole('menu').count()), 'clicking elsewhere closes the menu');
 
+    // 改名時清空：一樣用預設的名字，自己原本的名字不算被用掉
+    await page.locator('.section', { hasText: '新增工作區 (2)' }).getByRole('button', { name: '編輯' }).click();
+    await page.waitForSelector('.drawer.open');
+    await page.locator('#ws-rename').fill('');
+    await page.locator('#ws-rename-save').click();
+    await drawerGone();
+    const renamed = await page.evaluate(() => window.__mock.workspaces.list.map((w) => w.name).join());
+    check(renamed === '上班,新增工作區,新增工作區 (2),下班', `clearing the name on rename falls back to the default name (${renamed})`);
+
     // 刪掉一套要先確認
     await page.locator('.section', { hasText: '下班' }).getByRole('button', { name: '編輯' }).click();
     await page.waitForSelector('.drawer.open');
     await page.locator('.drawer').getByRole('button', { name: '刪除' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click();
     await drawerGone();
-    check(await page.evaluate(() => window.__mock.workspaces.list.map((w) => w.name).join()) === '上班', 'a workspace is deleted after confirming');
+    check(await page.evaluate(() => window.__mock.workspaces.list.map((w) => w.name).join()) === '上班,新增工作區,新增工作區 (2)', 'a workspace is deleted after confirming');
 
     // 一般：開機啟動失敗要顯示原因、開關回到關
     await page.locator('.nav-item[data-page="general"]').click();

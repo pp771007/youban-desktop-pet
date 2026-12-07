@@ -1392,6 +1392,16 @@ const SESSION_ID_SHOWN = 8;
 const CONFIRM_NAMES_SHOWN = 3;
 
 const newId = () => (crypto.randomUUID && crypto.randomUUID()) || `${Date.now()}${Math.random()}`;
+
+/** 工作區沒取名時叫什麼：跟檔案總管的「新增資料夾」一樣，名字被用掉了就接「(2)」「(3)」。`self` 是正在改名的那套（不算重複）。 */
+const UNNAMED_WORKSPACE = '新增工作區';
+function unnamedWorkspace(self = null) {
+  const taken = new Set(state.workspaces.list.filter((w) => w !== self).map((w) => w.name));
+  if (!taken.has(UNNAMED_WORKSPACE)) return UNNAMED_WORKSPACE;
+  let n = 2;
+  while (taken.has(`${UNNAMED_WORKSPACE} (${n})`)) n += 1;
+  return `${UNNAMED_WORKSPACE} (${n})`;
+}
 const baseName = (p) => (p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 const sameFolder = (a, b) => (a || '').replace(/[\\/]+$/, '').toLowerCase() === (b || '').replace(/[\\/]+$/, '').toLowerCase();
 const sessionLabel = (s) => s.title || s.id.slice(0, SESSION_ID_SHOWN);
@@ -1656,11 +1666,11 @@ async function openCapture(ws) {
   const picked = new Set(free);
   let name = '';
   openDrawer((drawer) => {
-    const valid = () => picked.size > 0 && (ws || name.trim());
+    const valid = () => picked.size > 0;
     const save = async () => {
       const chosen = placeTabs(ws, found.filter((c) => picked.has(c.id)), found, matched);
       if (ws) ws.items.push(...chosen);
-      else state.workspaces.list.push({ id: newId(), name: name.trim(), items: chosen });
+      else state.workspaces.list.push({ id: newId(), name: name.trim() || unnamedWorkspace(), items: chosen });
       await saveWorkspaces();
       closeEditor();
       render();
@@ -1692,9 +1702,8 @@ async function openCapture(ws) {
           h('h2', {}, ws ? `加入「${ws.name}」` : '存下目前的視窗'),
           h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '關閉', onclick: closeEditor }, icon('x'))),
         h('div', { class: 'drawer-body' },
-          ws ? null : field('名稱', h('input', { id: 'ws-name', class: 'input', maxlength: NAME_MAX, placeholder: '上班', value: name, oninput: (e) => {
+          ws ? null : field('名稱', h('input', { id: 'ws-name', class: 'input', maxlength: NAME_MAX, placeholder: unnamedWorkspace(), value: name, oninput: (e) => {
             name = e.target.value;
-            drawer.querySelector('#capture-save').disabled = !valid();
           } }), 'ws-name'),
           found.length
             ? h('div', { class: 'card list' },
@@ -1721,7 +1730,7 @@ function openWorkspaceEdit(ws) {
         h('h2', {}, '編輯工作區'),
         h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '關閉', onclick: closeEditor }, icon('x'))),
       h('div', { class: 'drawer-body' },
-        field('名稱', h('input', { id: 'ws-rename', class: 'input', maxlength: NAME_MAX, value: name, oninput: (e) => { name = e.target.value; drawer.querySelector('#ws-rename-save').disabled = !name.trim(); } }), 'ws-rename')),
+        field('名稱', h('input', { id: 'ws-rename', class: 'input', maxlength: NAME_MAX, placeholder: unnamedWorkspace(ws), value: name, oninput: (e) => { name = e.target.value; } }), 'ws-rename')),
       h('div', { class: 'drawer-foot' },
         h('button', { class: 'btn btn-danger', onclick: async () => {
           if (!await confirmDialog({ title: `刪除「${ws.name}」？`, confirm: '刪除' })) return;
@@ -1734,7 +1743,7 @@ function openWorkspaceEdit(ws) {
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn btn-ghost', onclick: closeEditor }, '取消'),
         h('button', { id: 'ws-rename-save', class: 'btn btn-primary', onclick: async () => {
-          ws.name = name.trim();
+          ws.name = name.trim() || unnamedWorkspace(ws);
           await saveWorkspaces();
           closeEditor();
           render();
