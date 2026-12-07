@@ -86,8 +86,9 @@ const ROW_GLYPH_DIP: f32 = 16.0;
 /// 小一號的次要鈕（`Look::Chip`）：箭頭多大、跟字隔多遠。左右留 `SPACE_2`、上下留 `SPACE_1`。
 const CHIP_GLYPH_DIP: f32 = 14.0;
 const CHIP_GAP_DIP: f32 = 2.0;
-/// 量一行字有多高用的字（CJK 字比英文高，用它量才跟實際的列高一致）。
-const LINE_PROBE: &str = "中";
+/// 「有 N 件事」的清單隔一則鋪一層淡底，一則換好幾行時才分得出哪幾行是同一則。
+/// 用滑過的底色調淡：深淺兩套都看得出來，又比滑過去的淡。
+const STRIPE_ALPHA: f32 = 0.6;
 
 /// 小一號的次要鈕排得下 `text_w` 寬的字要多寬（含箭頭與左右留白）。
 fn chip_width(text_w: f32, s: f32) -> f32 {
@@ -405,6 +406,8 @@ struct Block {
     tile: Option<(D2D_RECT_F, Icon, Tint)>,
     /// 清單列首的小圖示（左上角位置）。
     glyphs: Vec<(Vector2, Icon)>,
+    /// 清單隔一則的淡底（都在內容那段裡）。
+    stripes: Vec<D2D_RECT_F>,
     /// 內容那段（清單、長標題）：太高時只有它削矮、捲動，上面的標題列與下面的按鈕不動。
     region: Option<Region>,
     /// 內容那段被削矮了：露出哪裡、捲到哪。
@@ -491,6 +494,10 @@ fn fit(block: &mut Block, buttons: &mut [Button], cap: Option<f32>, offset: f32)
         if r.glyphs.contains(&i) {
             at.Y -= offset;
         }
+    }
+    for stripe in &mut block.stripes {
+        stripe.top -= offset;
+        stripe.bottom -= offset;
     }
     for b in buttons {
         let dy = if b.rect.top >= r.top && b.rect.bottom <= r.bottom + 0.5 {
@@ -662,12 +669,12 @@ impl CardPainter {
         }
     }
 
-    /// 清單的一則：左邊名稱、右邊淡色的時間或來源，放得下就同一行。放不下時右欄最多佔一半寬、
-    /// 名稱在剩下的寬度裡換行，右欄跟名稱的第一行對齊 —— 兩邊都不截字，短的那則也不會多佔一行。
+    /// 清單的一則：名稱用整個寬度排，淡色的時間或來源靠右、接在名稱最後一行的尾巴；
+    /// 那行剩下的位置放不下，就自己另起一行靠右。兩邊都不截字，名稱也不會被擠成窄窄一條。
     fn pair(&self, name: &str, when: &str, avail: f32, s: f32) -> Result<Pair> {
         let f = self.formats.as_ref().expect("formats ready");
         let (body, caption) = (f.body.clone(), f.caption.clone());
-        let (n_layout, n_w, mut n_h) = self.text(name, &body, avail, None)?;
+        let (n_layout, _, n_h) = self.text(name, &body, avail, None)?;
         if when.is_empty() {
             return Ok(Pair {
                 name: n_layout,
@@ -676,24 +683,22 @@ impl CardPainter {
             });
         }
         let gap = theme::SPACE_3 * s;
-        let (mut w_layout, mut w_w, mut w_h) = self.text(when, &caption, avail, None)?;
-        // 第一行的字要對齊：名稱那行比較高，右欄往下挪半個差距。
-        let (_, _, body_line) = self.text(LINE_PROBE, &body, avail, None)?;
-        let (_, _, caption_line) = self.text(LINE_PROBE, &caption, avail, None)?;
-        let dy = ((body_line - caption_line) / 2.0).max(0.0);
-        let n_layout = if n_w + gap + w_w <= avail {
-            n_layout
+        let (w_layout, w_w, w_h) = self.text(when, &caption, avail, None)?;
+        // 名稱最後一個字的右緣、那一行的上緣與高度。
+        let last = name.encode_utf16().count().saturating_sub(1) as u32;
+        let (mut end_x, mut end_y) = (0.0f32, 0.0f32);
+        let mut m = DWRITE_HIT_TEST_METRICS::default();
+        unsafe { n_layout.HitTestTextPosition(last, true, &mut end_x, &mut end_y, &mut m)? };
+        let (dy, h) = if end_x + gap + w_w <= avail {
+            // 跟最後一行垂直置中（名稱的字比較大，那行比較高）。
+            let dy = m.top + ((m.height - w_h) / 2.0).max(0.0);
+            (dy, n_h.max(dy + w_h))
         } else {
-            if w_w > avail / 2.0 {
-                (w_layout, w_w, w_h) = self.text(when, &caption, avail / 2.0, None)?;
-            }
-            let (l, _, h) = self.text(name, &body, (avail - w_w - gap).max(0.0), None)?;
-            n_h = h;
-            l
+            (n_h, n_h + w_h)
         };
         Ok(Pair {
             name: n_layout,
-            h: n_h.max(dy + w_h),
+            h,
             when: Some((w_layout, w_w, dy)),
         })
     }
@@ -938,6 +943,7 @@ impl CardPainter {
         };
         let mut y = top;
         let mut texts = Vec::new();
+        let mut stripes = Vec::new();
         let f = self.formats.as_ref().expect("formats ready");
         let (caption, body_bold, subtitle, title_fmt) = (
             f.caption.clone(),
@@ -982,27 +988,54 @@ impl CardPainter {
             };
 
         // 清單型的卡：一則一列（`pair`），超過的收成「還有 N 則」（點了做 `link`）。回傳排到哪裡。
+        // 給了 `stripes` 就隔一則鋪淡底：每則上下各留一點，底色伸進框的左右留白，字不貼著底色的邊。
         let list_rows = |rows: &[(String, String)],
                          more: usize,
                          link: More,
                          mut y: f32,
                          texts: &mut Vec<(IDWriteTextLayout, Vector2, Ink)>,
-                         buttons: &mut Vec<Button>|
+                         buttons: &mut Vec<Button>,
+                         mut stripes: Option<&mut Vec<D2D_RECT_F>>|
          -> Result<f32> {
-            for (name, when) in rows {
+            let pad_y = if stripes.is_some() {
+                theme::SPACE_1 * s
+            } else {
+                0.0
+            };
+            for (i, (name, when)) in rows.iter().enumerate() {
                 let p = self.pair(name, when, inner_w, s)?;
-                texts.push((p.name, Vector2 { X: left, Y: y }, Ink::Text));
+                let text_y = y + pad_y;
+                texts.push((p.name, Vector2 { X: left, Y: text_y }, Ink::Text));
                 if let Some((w_layout, w_w, dy)) = p.when {
                     texts.push((
                         w_layout,
                         Vector2 {
                             X: left + inner_w - w_w,
-                            Y: y + dy,
+                            Y: text_y + dy,
                         },
                         Ink::Muted,
                     ));
                 }
-                y += p.h + theme::SPACE_1 * s;
+                let bottom = text_y + p.h + pad_y;
+                if let Some(stripes) = stripes.as_deref_mut()
+                    && i % 2 == 1
+                {
+                    let out = theme::SPACE_2 * s;
+                    stripes.push(D2D_RECT_F {
+                        left: left - out,
+                        top: y,
+                        right: left + inner_w + out,
+                        bottom,
+                    });
+                }
+                y = if stripes.is_some() {
+                    bottom
+                } else {
+                    bottom + theme::SPACE_1 * s
+                };
+            }
+            if stripes.is_some() && more > 0 {
+                y += theme::SPACE_1 * s;
             }
             if more > 0 {
                 let label = format!("還有 {more} 則");
@@ -1113,7 +1146,7 @@ impl CardPainter {
                 ));
                 y = tile_rect.bottom + theme::SPACE_3 * s;
                 let (from, top) = (texts.len(), y);
-                y = list_rows(rows, *more, More::Reminders, y, &mut texts, buttons)?;
+                y = list_rows(rows, *more, More::Reminders, y, &mut texts, buttons, None)?;
                 mark(top, y, from, &texts);
                 y += theme::SPACE_3 * s;
                 y = button_row(
@@ -1141,7 +1174,15 @@ impl CardPainter {
                 ));
                 y = tile_rect.bottom + theme::SPACE_3 * s;
                 let (from, top) = (texts.len(), y);
-                y = list_rows(rows, *more, More::Expand, y, &mut texts, buttons)?;
+                y = list_rows(
+                    rows,
+                    *more,
+                    More::Expand,
+                    y,
+                    &mut texts,
+                    buttons,
+                    Some(&mut stripes),
+                )?;
                 mark(top, y, from, &texts);
                 (Icon::MessageDots, Tint::Accent)
             }
@@ -1201,6 +1242,7 @@ impl CardPainter {
             texts,
             tile: Some((tile_rect, tile.0, tile.1)),
             glyphs: Vec::new(),
+            stripes,
             region,
             scroll: None,
         };
@@ -1335,6 +1377,7 @@ impl CardPainter {
             texts,
             tile: None,
             glyphs,
+            stripes: Vec::new(),
             region,
             scroll: None,
         };
@@ -1415,6 +1458,7 @@ impl CardPainter {
             texts: vec![(layout, at, Ink::Text)],
             tile: None,
             glyphs: Vec::new(),
+            stripes: Vec::new(),
             region: Some(Region {
                 top: at.Y,
                 bottom: at.Y + h,
@@ -1574,6 +1618,27 @@ impl CardPainter {
                     rt.FillRoundedRectangle(&card, &*brush);
                     brush.SetColor(&outline.d2d());
                     rt.DrawRoundedRectangle(&card, &*brush, outline_w, None);
+                }
+                if !block.stripes.is_empty() {
+                    let r = theme::RADIUS_SM * s;
+                    let clip = block.scroll.as_ref().map(|sc| sc.clip);
+                    if let Some(c) = &clip {
+                        rt.PushAxisAlignedClip(c, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    }
+                    brush.SetColor(&palette.hover.with_alpha(STRIPE_ALPHA));
+                    for rect in &block.stripes {
+                        rt.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: *rect,
+                                radiusX: r,
+                                radiusY: r,
+                            },
+                            &*brush,
+                        );
+                    }
+                    if clip.is_some() {
+                        rt.PopAxisAlignedClip();
+                    }
                 }
                 // 清單列滑過的底色在字的下面。
                 for (i, b) in l.buttons.iter().enumerate() {
