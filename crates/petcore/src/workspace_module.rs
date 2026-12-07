@@ -79,11 +79,6 @@ const CLASSIC_CONSOLE_CLASS: &str = "ConsoleWindowClass";
 const TERMINAL_CLASS: &str = "CASCADIA_HOSTING_WINDOW_CLASS";
 /// 往上找幾層父行程去找主控台（claude ← shell ← 終端機，多留兩層給 npx、cmd /c 之類的包裝）。
 const PARENT_DEPTH: usize = 4;
-/// `~/.claude/sessions` 裡的啟動時間跟行程真正的建立時間差在這之內，才算同一個行程（pid 會被重用）。
-const PID_REUSE_SLACK_MS: i64 = 60_000;
-/// FILETIME（1601 年起、100 奈秒）→ epoch 毫秒。
-const FILETIME_TICKS_PER_MS: u64 = 10_000;
-const FILETIME_EPOCH_OFFSET_MS: i64 = 11_644_473_600_000;
 /// 讀別的行程的資料夾與命令列：64 位元行程的 PEB 裡 `ProcessParameters` 的位置，
 /// 以及它裡面 `CurrentDirectory`、`CommandLine` 這兩個 UNICODE_STRING 的位置（Windows 沒有公開的 API 可讀資料夾）。
 const PEB_PARAMETERS: usize = 0x20;
@@ -1213,10 +1208,7 @@ impl Scan {
         let mut hosts: HashSet<u32> = HashSet::new();
         let claudes = workspace::session_files()
             .into_iter()
-            .filter(|s| {
-                process_started_ms(s.pid)
-                    .is_some_and(|t| (t - s.started_at).abs() <= PID_REUSE_SLACK_MS)
-            })
+            .filter(|s| process_started_ms(s.pid).is_some_and(|t| s.written_by(t)))
             .map(|s| {
                 let mut pid = s.pid;
                 let mut window = None;
@@ -1429,7 +1421,7 @@ fn process_started_ms(pid: u32) -> Option<i64> {
             return None;
         }
         let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
-        Some((ticks / FILETIME_TICKS_PER_MS) as i64 - FILETIME_EPOCH_OFFSET_MS)
+        Some(workspace::filetime_to_ms(ticks))
     }
 }
 

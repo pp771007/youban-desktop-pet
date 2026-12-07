@@ -935,6 +935,31 @@ pub struct SessionFile {
     pub cwd: String,
     #[serde(default)]
     pub started_at: i64,
+    /// 行程的建立時間（FILETIME 的數字字串，跟系統記的一字不差）。舊版 Claude 沒有。
+    #[serde(default)]
+    pub proc_start: Option<String>,
+}
+
+/// 沒有 `procStart` 的舊版登記檔：`startedAt` 跟行程真正的建立時間差在這之內，才算同一個行程（pid 會被重用）。
+pub const PID_REUSE_SLACK_MS: i64 = 60_000;
+/// FILETIME（1601 年起、100 奈秒）→ epoch 毫秒。
+const FILETIME_TICKS_PER_MS: u64 = 10_000;
+const FILETIME_EPOCH_OFFSET_MS: i64 = 11_644_473_600_000;
+
+pub fn filetime_to_ms(ticks: u64) -> i64 {
+    (ticks / FILETIME_TICKS_PER_MS) as i64 - FILETIME_EPOCH_OFFSET_MS
+}
+
+impl SessionFile {
+    /// 這份登記檔是不是建立時間 `created_ms` 的那個行程寫的（不是用過同一個 pid 的舊行程留下的）。
+    /// `startedAt` 是寫檔的時間：Claude 要等「信任這個資料夾」按下去才寫，使用者資料夾每次開都會問，
+    /// 停在那個畫面多久，`startedAt` 就比建立時間晚多久，所以有 `procStart` 一定用它比。
+    pub fn written_by(&self, created_ms: i64) -> bool {
+        match self.proc_start.as_deref().and_then(|t| t.parse().ok()) {
+            Some(ticks) => filetime_to_ms(ticks) == created_ms,
+            None => (created_ms - self.started_at).abs() <= PID_REUSE_SLACK_MS,
+        }
+    }
 }
 
 /// Claude Code 的資料夾（`CLAUDE_CONFIG_DIR` 可以改）。
@@ -1812,5 +1837,28 @@ mod tests {
         assert!(text.contains("\"kind\":\"claude\""), "{text}");
         assert!(text.contains("\"tabOf\":\"x\""), "{text}");
         assert_eq!(serde_json::from_str::<Workspaces>(&text).unwrap(), list);
+    }
+
+    #[test]
+    fn a_claude_that_waited_on_the_trust_prompt_is_still_its_own_process() {
+        // 實際的登記檔：在使用者資料夾開，停在「信任這個資料夾」的畫面 10 分鐘才按 Yes。
+        let file = |proc_start: Option<&str>| -> SessionFile {
+            let extra = proc_start.map_or(String::new(), |t| format!(",\"procStart\":\"{t}\""));
+            serde_json::from_str(&format!(
+                "{{\"pid\":13592,\"sessionId\":\"s\",\"cwd\":\"C:\\\\Users\\\\me\",\"startedAt\":1796609033840{extra},\"kind\":\"interactive\"}}"
+            ))
+            .unwrap()
+        };
+        let created = 1_796_608_433_840;
+        assert!(file(Some("134410820338400646")).written_by(created));
+        assert!(
+            !file(Some("134410820338400646")).written_by(created + 1),
+            "another process that reused the pid"
+        );
+        assert!(
+            !file(None).written_by(created),
+            "an old Claude without procStart still goes by startedAt"
+        );
+        assert!(file(None).written_by(1_796_609_000_000));
     }
 }
