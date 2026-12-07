@@ -86,7 +86,7 @@ const ROW_GLYPH_DIP: f32 = 16.0;
 /// 小一號的次要鈕（`Look::Chip`）：箭頭多大、跟字隔多遠。左右留 `SPACE_2`、上下留 `SPACE_1`。
 const CHIP_GLYPH_DIP: f32 = 14.0;
 const CHIP_GAP_DIP: f32 = 2.0;
-/// 「有 N 件事」的清單隔一則鋪一層淡底，一則換好幾行時才分得出哪幾行是同一則。
+/// 清單隔一則鋪一層淡底，一則換好幾行時才分得出哪幾行是同一則。
 /// 用滑過的底色調淡：深淺兩套都看得出來，又比滑過去的淡。
 const STRIPE_ALPHA: f32 = 0.6;
 
@@ -988,20 +988,16 @@ impl CardPainter {
             };
 
         // 清單型的卡：一則一列（`pair`），超過的收成「還有 N 則」（點了做 `link`）。回傳排到哪裡。
-        // 給了 `stripes` 就隔一則鋪淡底：每則上下各留一點，底色伸進框的左右留白，字不貼著底色的邊。
+        // 隔一則鋪淡底（`stripes`）：每則上下各留一點，底色伸進框的左右留白，字不貼著底色的邊。
         let list_rows = |rows: &[(String, String)],
                          more: usize,
                          link: More,
                          mut y: f32,
                          texts: &mut Vec<(IDWriteTextLayout, Vector2, Ink)>,
                          buttons: &mut Vec<Button>,
-                         mut stripes: Option<&mut Vec<D2D_RECT_F>>|
+                         stripes: &mut Vec<D2D_RECT_F>|
          -> Result<f32> {
-            let pad_y = if stripes.is_some() {
-                theme::SPACE_1 * s
-            } else {
-                0.0
-            };
+            let pad_y = theme::SPACE_1 * s;
             for (i, (name, when)) in rows.iter().enumerate() {
                 let p = self.pair(name, when, inner_w, s)?;
                 let text_y = y + pad_y;
@@ -1017,9 +1013,7 @@ impl CardPainter {
                     ));
                 }
                 let bottom = text_y + p.h + pad_y;
-                if let Some(stripes) = stripes.as_deref_mut()
-                    && i % 2 == 1
-                {
+                if i % 2 == 1 {
                     let out = theme::SPACE_2 * s;
                     stripes.push(D2D_RECT_F {
                         left: left - out,
@@ -1028,13 +1022,9 @@ impl CardPainter {
                         bottom,
                     });
                 }
-                y = if stripes.is_some() {
-                    bottom
-                } else {
-                    bottom + theme::SPACE_1 * s
-                };
+                y = bottom;
             }
-            if stripes.is_some() && more > 0 {
+            if more > 0 {
                 y += theme::SPACE_1 * s;
             }
             if more > 0 {
@@ -1146,7 +1136,15 @@ impl CardPainter {
                 ));
                 y = tile_rect.bottom + theme::SPACE_3 * s;
                 let (from, top) = (texts.len(), y);
-                y = list_rows(rows, *more, More::Reminders, y, &mut texts, buttons, None)?;
+                y = list_rows(
+                    rows,
+                    *more,
+                    More::Reminders,
+                    y,
+                    &mut texts,
+                    buttons,
+                    &mut stripes,
+                )?;
                 mark(top, y, from, &texts);
                 y += theme::SPACE_3 * s;
                 y = button_row(
@@ -1181,7 +1179,7 @@ impl CardPainter {
                     y,
                     &mut texts,
                     buttons,
-                    Some(&mut stripes),
+                    &mut stripes,
                 )?;
                 mark(top, y, from, &texts);
                 (Icon::MessageDots, Tint::Accent)
