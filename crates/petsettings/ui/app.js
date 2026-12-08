@@ -1881,7 +1881,7 @@ async function openItemEdit(ws, original, isNew) {
               segmented(WINDOW_STATES, d.state, (v) => { d.state = v; draw(); })),
             h('div', { class: 'row ws-place' },
               h('span', { class: 'spacer' }),
-              h('button', { type: 'button', class: 'btn btn-secondary btn-small', disabled: !state.coreRunning, onclick: grab }, icon('rotate-ccw'), '用它現在的位置')),
+              h('button', { type: 'button', class: 'btn btn-secondary btn-small', disabled: !state.coreRunning, onclick: grab }, icon('window-pin'), '用它現在的位置')),
           ]),
         h('div', { class: 'drawer-foot' },
           isNew ? null : h('button', { class: 'btn btn-danger', onclick: remove }, icon('trash-2'), '刪除'),
