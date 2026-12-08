@@ -35,6 +35,9 @@ const DAY_FROM: u32 = 6;
 const DAY_UNTIL: u32 = 21;
 /// 明天的平均溫度比今天低這麼多就提醒變冷（中央氣象署的冷氣團、寒流都是一天掉 5 度以上）。
 const COLDER_BY: i32 = 5;
+/// 右鍵選單「天氣」那個名稱的圖示，也是還沒有預報時今天、明天小按鈕的圖示。
+/// 名稱不跟著天氣換：今天的天氣已經畫在「今天」那顆上，再畫一次就重複了。
+const WEATHER_ICON: Icon = Icon::CloudSun;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -320,7 +323,7 @@ impl WeatherModule {
                 let until = date.and_hms_opt(DAY_UNTIL, 0, 0)?;
                 weather::summarize(&c.hours, from, until)
             })
-            .map_or(Icon::CloudSun, |s| sky_icon(s.sky))
+            .map_or(WEATHER_ICON, |s| sky_icon(s.sky))
     }
 
     fn ask(&mut self, day: Day, ctx: &mut Ctx) {
@@ -499,10 +502,18 @@ impl Module for WeatherModule {
         }
         vec![MenuRow::Choices {
             label: "天氣".to_owned(),
-            icon: self.summary_icon(config, now, Day::Today),
+            icon: WEATHER_ICON,
             choices: vec![
-                (MENU_TODAY, "今天".to_owned(), None),
-                (MENU_TOMORROW, "明天".to_owned(), None),
+                (
+                    MENU_TODAY,
+                    "今天".to_owned(),
+                    Some(self.summary_icon(config, now, Day::Today)),
+                ),
+                (
+                    MENU_TOMORROW,
+                    "明天".to_owned(),
+                    Some(self.summary_icon(config, now, Day::Tomorrow)),
+                ),
             ],
         }]
     }
@@ -768,6 +779,28 @@ mod tests {
         assert_eq!(
             line(Day::Today, &s(Sky::PartlyCloudy, 0), false, false),
             "今天晴時多雲耶～"
+        );
+    }
+
+    #[test]
+    fn menu_buttons_show_each_days_weather() {
+        let c = config();
+        let icons = |m: &WeatherModule| match m.menu(at(1, 7, 0), &c).pop() {
+            Some(MenuRow::Choices { icon, choices, .. }) => (
+                icon,
+                choices.into_iter().map(|(_, _, i)| i).collect::<Vec<_>>(),
+            ),
+            _ => panic!("weather menu row missing"),
+        };
+        let p = paths();
+        let m = WeatherModule::new(reopen(&p), &c, at(1, 7, 0));
+        assert_eq!(icons(&m), (WEATHER_ICON, vec![Some(WEATHER_ICON); 2]));
+
+        write_cache(&p, Some(at(1, 6, 0)), None);
+        let m = WeatherModule::new(reopen(&p), &c, at(1, 7, 0));
+        assert_eq!(
+            icons(&m),
+            (WEATHER_ICON, vec![Some(Icon::Sun), Some(Icon::CloudRain)])
         );
     }
 }

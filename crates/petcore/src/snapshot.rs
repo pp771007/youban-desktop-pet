@@ -614,8 +614,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             text: "天氣".into(),
             icon: Icon::CloudSun,
         },
-        Item::beside(22, "今天", None),
-        Item::beside(23, "明天", None),
+        Item::beside(22, "今天", Some(Icon::CloudRain)),
+        Item::beside(23, "明天", Some(Icon::Sun)),
         Entry::Label {
             text: "視窗歸位".into(),
             icon: Icon::AppWindow,
