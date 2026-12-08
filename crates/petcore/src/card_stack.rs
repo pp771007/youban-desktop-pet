@@ -17,9 +17,10 @@ const MAX_CARDS: usize = 32;
 /// 一般通知留多久。提示框留多久是使用者設的（`CardStack::notice_secs`）。
 const INFO_SECS: f64 = 5.0;
 
-/// 可以跟別的一起併成提示清單的框：提示框。一般通知（存好了、出錯了）各有自己的樣子，照樣一則一則來。
+/// 可以跟別的一起併成提示清單的框：提示框。一般通知（存好了、出錯了）各有自己的樣子，照樣一則一則來；
+/// 帶降雨條的天氣框也是：併進清單只剩一行字，條子就看不到了。
 fn mergeable(card: &Card) -> bool {
-    matches!(card, Card::Notice { .. })
+    matches!(card, Card::Notice { rain: None, .. })
 }
 
 /// 會自己消失的框（放上面那區）；`false` = 要使用者按掉。
@@ -401,6 +402,30 @@ mod tests {
         assert!(s.tick(s.notice_secs - 1.0, false).is_empty());
         assert_eq!(s.tick(1.0, false).len(), 3);
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn a_weather_notice_with_the_rain_strip_shows_on_its_own() {
+        let weather = Card::Notice {
+            title: "明天下午 2～5 點會下雨，記得帶傘喔～".into(),
+            time: "西屯區 · 17～27 度 · 降雨 70%".into(),
+            icon: Icon::CloudRain,
+            rain: Some(crate::bubble::HourlyRain {
+                chances: vec![Some(70); crate::bubble::HOURS_PER_DAY],
+                past: 0,
+            }),
+        };
+        let mut s = CardStack::default();
+        s.push(reminder_module::ID, "drink".into(), notice("喝水"));
+        s.push("weather", "tomorrow".into(), weather.clone());
+        s.push(reminder_module::ID, "stretch".into(), notice("伸展"));
+        s.refresh(false);
+        // 天氣框沒有併進清單：先來的兩則提示框一起，天氣框排在後面，輪到時原樣顯示。
+        assert_eq!(s.top_items().len(), 2);
+        assert_eq!(s.top_waiting(), 1);
+        assert_eq!(s.tick(s.notice_secs, false).len(), 2);
+        s.refresh(false);
+        assert_eq!(s.top_card(), Some(weather));
     }
 
     #[test]
