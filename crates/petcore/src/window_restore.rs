@@ -359,24 +359,32 @@ impl WindowRestore {
         };
         (e.left, e.top, e.width, e.height) = (left, top, width, height);
         if let Placed::Denied = place(hwnd, e) {
-            ctx.info(
+            ctx.warning(
                 "這個視窗太重了，我搬不動耶",
                 Some("要用系統管理員身分開柚伴才行".into()),
-            );
+            )
+            .reply();
         }
         self.persist();
     }
 
-    fn report_restore(&mut self, ctx: &mut Ctx) {
+    /// `asked`：使用者按了「恢復」（插隊馬上顯示）；螢幕重新接上自動搬回的不插隊。
+    fn report_restore(&mut self, ctx: &mut Ctx, asked: bool) {
         let (restored, denied) = self.restore();
-        let detail =
-            (denied > 0).then(|| format!("有 {denied} 個太重搬不動，要用系統管理員身分開柚伴才行"));
         let title = if restored == 0 {
             "沒有要搬的視窗喔".to_owned()
         } else {
             format!("幫你把 {restored} 個視窗搬回原位囉～")
         };
-        ctx.info(title, detail);
+        let post = if denied > 0 {
+            let detail = format!("有 {denied} 個太重搬不動，要用系統管理員身分開柚伴才行");
+            ctx.warning(title, Some(detail))
+        } else {
+            ctx.info(title, None)
+        };
+        if asked {
+            post.reply();
+        }
     }
 
     fn report_save(&mut self, ctx: &mut Ctx) {
@@ -386,7 +394,7 @@ impl WindowRestore {
         } else {
             format!("{n} 個視窗的位置，我都記好囉！")
         };
-        ctx.info(title, None);
+        ctx.info(title, None).reply();
     }
 }
 
@@ -410,7 +418,7 @@ impl Module for WindowRestore {
             if monitor_geometry() == self.layout.monitors {
                 log!("display reconnected; restoring layout");
                 if ctx.config.announce_restore {
-                    self.report_restore(ctx);
+                    self.report_restore(ctx, false);
                 } else {
                     self.restore();
                 }
@@ -433,10 +441,10 @@ impl Module for WindowRestore {
         match event {
             ModuleEvent::DisplayChanged => self.display_changed = Some(Instant::now()),
             ModuleEvent::Menu(MENU_SAVE) => self.report_save(ctx),
-            ModuleEvent::Menu(MENU_RESTORE) => self.report_restore(ctx),
+            ModuleEvent::Menu(MENU_RESTORE) => self.report_restore(ctx, true),
             ModuleEvent::Command(v) => match v["cmd"].as_str() {
                 Some(CMD_SAVE) => self.report_save(ctx),
-                Some(CMD_RESTORE) => self.report_restore(ctx),
+                Some(CMD_RESTORE) => self.report_restore(ctx, true),
                 Some(CMD_EDIT) => self.edit(v, ctx),
                 _ => {}
             },

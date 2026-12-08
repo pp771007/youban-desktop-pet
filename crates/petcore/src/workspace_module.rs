@@ -305,7 +305,7 @@ impl WorkspaceModule {
     /// 開一套工作區（`only` 有給就只開那幾項）。
     fn open(&mut self, ws: Workspace, only: Option<HashSet<String>>, ctx: &mut Ctx) {
         if self.job.as_ref().is_some_and(|j| !j.reported) {
-            ctx.info("上一套還在開，等我一下喔～", None);
+            ctx.info("上一套還在開，等我一下喔～", None).reply();
             return;
         }
         // 上一次開了還在開的不再開一份。
@@ -998,7 +998,8 @@ impl Job {
         } else {
             Card::success(title, detail)
         };
-        ctx.card(CARD_REPORT, card);
+        // 開工作區一定是使用者按的（選單或設定），開完的回報插隊；後來才發現沒開起來的（`CARD_LATE`）不插隊。
+        ctx.card(CARD_REPORT, card).reply();
         self.reported = true;
         for w in self.apps.iter_mut().chain(self.terminal.iter_mut()) {
             w.late = true;

@@ -210,7 +210,11 @@ impl WeatherModule {
             match self.card(want.day, ctx.config, now) {
                 Some(card) => {
                     let key = format!("{}:{}", want.day.key_prefix(), now.date());
-                    ctx.card(key, card);
+                    let post = ctx.card(key, card);
+                    // 右鍵選單按的插隊；時間到自己講的照順序。
+                    if !want.scheduled {
+                        post.reply();
+                    }
                     if want.scheduled {
                         self.mark_said(want.day, now.date());
                     }
@@ -235,7 +239,7 @@ impl WeatherModule {
         for want in wants {
             if !want.scheduled || key_problem(error) {
                 if !told {
-                    ctx.card(
+                    let post = ctx.card(
                         "error",
                         Card::Info {
                             title: error_line(error).to_owned(),
@@ -243,6 +247,9 @@ impl WeatherModule {
                             tone: Tone::Warning,
                         },
                     );
+                    if !want.scheduled {
+                        post.reply();
+                    }
                     told = true;
                 }
                 if want.scheduled {

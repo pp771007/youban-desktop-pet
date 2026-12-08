@@ -10,14 +10,19 @@ use chrono::NaiveDateTime;
 use petkit::config::Config;
 
 use crate::bubble::{Card, CardAction};
+use crate::card_stack::Showing;
 use crate::icons::Icon;
 use crate::log;
 
 /// 模組丟給核心的請求。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    /// 顯示一張卡；`key` 讓模組之後認得是哪一張（例如提醒的 id）。
-    Card { key: String, card: Card },
+    /// 顯示一張卡；`key` 讓模組之後認得是哪一張（例如提醒的 id）。`show`：能不能併、要不要插隊。
+    Card {
+        key: String,
+        card: Card,
+        show: Showing,
+    },
     /// 收掉自己丟出去、還沒被處理的卡（例如提醒被刪掉了）。
     Withdraw { key: String },
     /// 讓桌寵講一句（沒空講就算了：在全螢幕、有卡片、睡著時都不講）。
@@ -34,16 +39,54 @@ pub struct Ctx<'a> {
     pub out: &'a mut Vec<Request>,
 }
 
+/// 剛丟出去的那張卡：要跟預設（`Showing::of`）不一樣就在這裡改，例如 `ctx.card(key, card).alone()`。
+pub struct CardPost<'a>(&'a mut Showing);
+
+#[allow(
+    dead_code,
+    reason = "alone / merge 是給功能改預設用的，現在每個功能都剛好用預設"
+)]
+impl CardPost<'_> {
+    /// 單獨顯示，不跟別的併成提示清單。
+    pub fn alone(self) -> Self {
+        self.0.merge = false;
+        self
+    }
+
+    /// 可以跟別的併成提示清單（只剩一行字：有第二行的通知只留短短一句時才用）。
+    /// 帶降雨條的框照樣單獨顯示（`card_stack::mergeable`）。
+    pub fn merge(self) -> Self {
+        self.0.merge = true;
+        self
+    }
+
+    /// 使用者剛做的事的結果（按了選單、設定裡改了什麼）：馬上顯示。排程、系統自己發生的事不要用。
+    pub fn reply(self) -> Self {
+        self.0.reply = true;
+        self
+    }
+}
+
 impl Ctx<'_> {
-    pub fn card(&mut self, key: impl Into<String>, card: Card) {
+    pub fn card(&mut self, key: impl Into<String>, card: Card) -> CardPost<'_> {
+        let show = Showing::of(&card);
         self.out.push(Request::Card {
             key: key.into(),
             card,
+            show,
         });
+        match self.out.last_mut() {
+            Some(Request::Card { show, .. }) => CardPost(show),
+            _ => unreachable!("just pushed a card"),
+        }
     }
 
-    pub fn info(&mut self, title: impl Into<String>, detail: Option<String>) {
-        self.card("info", Card::success(title, detail));
+    pub fn info(&mut self, title: impl Into<String>, detail: Option<String>) -> CardPost<'_> {
+        self.card("info", Card::success(title, detail))
+    }
+
+    pub fn warning(&mut self, title: impl Into<String>, detail: Option<String>) -> CardPost<'_> {
+        self.card("info", Card::warning(title, detail))
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
@@ -320,14 +363,16 @@ impl ModuleHost {
         }
         for (i, name) in failed.into_iter().rev() {
             self.modules.remove(i);
+            let card = Card::warning(
+                format!("「{name}」出了問題，已暫時停用"),
+                Some("重新啟動柚伴後會再試一次".into()),
+            );
             out.push((
                 "core",
                 Request::Card {
                     key: "info".into(),
-                    card: Card::warning(
-                        format!("「{name}」出了問題，已暫時停用"),
-                        Some("重新啟動柚伴後會再試一次".into()),
-                    ),
+                    show: Showing::of(&card),
+                    card,
                 },
             ));
         }

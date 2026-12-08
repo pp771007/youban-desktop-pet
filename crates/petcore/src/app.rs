@@ -44,7 +44,7 @@ use crate::behavior::{self, Emote, Env, Happening, Input, ItemView, Pet, Platfor
 use crate::bubble::{
     self, Bubble, Card, CardAction, More, Pointer, Press, Scene as CardScene, Shown, Snooze,
 };
-use crate::card_stack::{self, CardStack};
+use crate::card_stack::{self, CardStack, Showing};
 use crate::chatter::{self, Chatter, ChatterSaved, Moment, Say};
 use crate::countdown::{self, Countdown};
 use crate::critter::{Critter, CritterKind, CritterPainter, Sky};
@@ -1523,7 +1523,7 @@ impl App {
     fn apply(&mut self, requests: Vec<(&'static str, Request)>) {
         for (owner, request) in requests {
             match request {
-                Request::Card { key, card } => self.enqueue(owner, key, card),
+                Request::Card { key, card, show } => self.enqueue_with(owner, key, card, show),
                 Request::Withdraw { key } => self.cards.withdraw(owner, &key),
                 Request::OpenSettings { page } => self.open_settings(Some(page)),
                 Request::FetchWeather => {
@@ -1581,6 +1581,20 @@ impl App {
     }
 
     fn enqueue(&mut self, owner: &'static str, key: String, card: Card) {
+        let show = Showing::of(&card);
+        self.enqueue_with(owner, key, card, show);
+    }
+
+    /// 使用者剛做的事的結果：插隊馬上顯示（`Showing::reply`）。
+    fn enqueue_reply(&mut self, owner: &'static str, key: String, card: Card) {
+        let show = Showing {
+            reply: true,
+            ..Showing::of(&card)
+        };
+        self.enqueue_with(owner, key, card, show);
+    }
+
+    fn enqueue_with(&mut self, owner: &'static str, key: String, card: Card, show: Showing) {
         let chimes = matches!(
             card,
             Card::Confirm { .. }
@@ -1588,7 +1602,7 @@ impl App {
                 | Card::NoticeList { .. }
                 | Card::Missed { .. }
         );
-        if self.cards.push(owner, key, card) && chimes {
+        if self.cards.push_with(owner, key, card, show) && chimes {
             self.chime_due = true;
         }
     }
@@ -2152,7 +2166,7 @@ impl App {
 
     fn open_settings(&mut self, page: Option<&str>) {
         let Some(exe) = paths::settings_exe() else {
-            self.enqueue(
+            self.enqueue_reply(
                 "core",
                 "info".into(),
                 Card::warning(
@@ -3708,7 +3722,7 @@ impl App {
         let pack = match pack::load(&self.pets_dir.join(id)) {
             Ok(p) => p,
             Err(e) => {
-                self.enqueue(
+                self.enqueue_reply(
                     "core",
                     "info".into(),
                     Card::warning("這隻桌寵讀不進來", Some(e.to_string())),
@@ -3724,7 +3738,7 @@ impl App {
         let (pack, sprites) = match self.wic.load_pet(&pack, &target, height, dpi) {
             Ok(s) => (pack, s),
             Err(e) => {
-                self.enqueue(
+                self.enqueue_reply(
                     "core",
                     "info".into(),
                     Card::warning("這隻桌寵的圖讀不進來", Some(e.message())),

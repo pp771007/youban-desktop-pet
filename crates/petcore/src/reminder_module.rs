@@ -572,7 +572,7 @@ mod tests {
     fn cards(reqs: &[Request]) -> Vec<(String, Card)> {
         reqs.iter()
             .filter_map(|r| match r {
-                Request::Card { key, card } => Some((key.clone(), card.clone())),
+                Request::Card { key, card, .. } => Some((key.clone(), card.clone())),
                 _ => None,
             })
             .collect()
