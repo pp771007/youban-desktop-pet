@@ -135,6 +135,8 @@ fn constants() -> serde_json::Value {
             .map(|m| (m, petkit::config::snooze_label(m))),
         "snoozeMax": petkit::config::SNOOZE_MAX,
         "noticeSecsChoices": petkit::config::NOTICE_SECS_CHOICES,
+        "relayKeepDaysChoices": petkit::relay_log::KEEP_DAYS_CHOICES,
+        "relayMaxEntriesChoices": petkit::relay_log::MAX_ENTRIES_CHOICES,
         // 「複製給 AI 的說明」要寫出柚伴實際在哪（安裝版、免安裝版位置不同）。
         "coreExe": paths::sibling_exe(paths::CORE_EXE),
         "watched": watch::KINDS,

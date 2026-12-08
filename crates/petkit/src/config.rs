@@ -10,6 +10,7 @@ use std::path::Path;
 use chrono::NaiveTime;
 use serde::{Deserialize, Serialize};
 
+use crate::relay_log;
 use crate::reminders::Style;
 use crate::weather::Source;
 
@@ -118,6 +119,9 @@ pub struct Config {
     pub weather_style: Style,
     /// 氣象署的授權碼不在這裡，在 `secrets`。
     pub weather_source: Source,
+    /// 傳話紀錄留幾天、最多幾則；用的時候讀 `relay_retention`。
+    pub relay_keep_days: u32,
+    pub relay_max_entries: u32,
     pub features: Features,
 }
 
@@ -278,6 +282,8 @@ impl Default for Config {
             weather_tomorrow_at: hm(DEFAULT_WEATHER_TOMORROW_AT),
             weather_style: Style::Notice,
             weather_source: Source::default(),
+            relay_keep_days: relay_log::DEFAULT_KEEP_DAYS,
+            relay_max_entries: relay_log::DEFAULT_MAX_ENTRIES,
             features: Features::default(),
         }
     }
@@ -319,6 +325,15 @@ impl Config {
             NOTICE_SECS_CHOICES[0],
             NOTICE_SECS_CHOICES[NOTICE_SECS_CHOICES.len() - 1],
         )
+    }
+
+    /// 設定檔被手改成範圍外的，照最近的那頭算（改成 0 天會把紀錄全清掉）。
+    pub fn relay_retention(&self) -> relay_log::Retention {
+        let clamp = |v: u32, choices: &[u32]| v.clamp(choices[0], choices[choices.len() - 1]);
+        relay_log::Retention {
+            keep_days: clamp(self.relay_keep_days, &relay_log::KEEP_DAYS_CHOICES),
+            max_entries: clamp(self.relay_max_entries, &relay_log::MAX_ENTRIES_CHOICES),
+        }
     }
 
     /// 這隻桌寵叫什麼：使用者取的名字，沒取就是桌寵包的名字（`species`，例如「水豚」）。

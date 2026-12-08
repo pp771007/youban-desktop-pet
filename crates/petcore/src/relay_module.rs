@@ -126,15 +126,18 @@ impl RelayModule {
                 format!("{SEQ_KEY_PREFIX}{}", self.next_seq)
             }
         };
-        self.log.record(LogEntry {
-            key: key.clone(),
-            title: relay.title.clone(),
-            detail: relay.detail,
-            from: relay.from.clone(),
-            at: ctx.now,
-            style: relay.style,
-            done: false,
-        });
+        self.log.record(
+            LogEntry {
+                key: key.clone(),
+                title: relay.title.clone(),
+                detail: relay.detail,
+                from: relay.from.clone(),
+                at: ctx.now,
+                style: relay.style,
+                done: false,
+            },
+            ctx.config.relay_retention(),
+        );
         self.save_log();
         let msg = Message {
             key,
@@ -244,6 +247,10 @@ impl Module for RelayModule {
     }
 
     fn tick(&mut self, ctx: &mut Ctx) {
+        // 柚伴剛開、設定改了、或只是日子過去：紀錄也要照設定的天數、則數清（不等下一則傳話進來）。
+        if self.log.prune(ctx.now, ctx.config.relay_retention()) {
+            self.save_log();
+        }
         let any_due = self.snoozed.iter().any(|(_, until)| *until <= ctx.now);
         if any_due {
             let (mut due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.snoozed)
@@ -679,6 +686,42 @@ mod tests {
             ["稍後的"]
         );
         assert!(cards(&run(&mut m, dt(25, 8, 1), |m, ctx| m.tick(ctx))).is_empty());
+    }
+
+    #[test]
+    fn old_log_entries_go_away_after_a_restart_and_when_the_setting_shrinks() {
+        let path = state_path();
+        let log_path = path.with_file_name("relay-log.json");
+        let mut m = open(&path);
+        send(&mut m, dt(3, 9, 0), Style::Notice, "八天前", None, None);
+        send(&mut m, dt(9, 9, 0), Style::Notice, "前天", None, None);
+        send(&mut m, dt(10, 9, 0), Style::Notice, "昨天", None, None);
+
+        // 關掉再開，沒有新的傳話進來：過了 7 天的照樣清掉。
+        let mut m = open(&path);
+        run(&mut m, dt(11, 9, 0), |m, ctx| m.tick(ctx));
+        let titles = |p: &std::path::Path| -> Vec<String> {
+            RelayLog::load(p)
+                .unwrap()
+                .entries
+                .into_iter()
+                .map(|e| e.title)
+                .collect()
+        };
+        assert_eq!(titles(&log_path), ["前天", "昨天"]);
+
+        // 設定改成只留 1 天：下一次 tick 就清。
+        let config = Config {
+            relay_keep_days: 1,
+            ..Config::default()
+        };
+        let mut out = Vec::new();
+        m.tick(&mut Ctx {
+            now: dt(11, 9, 0),
+            config: &config,
+            out: &mut out,
+        });
+        assert_eq!(titles(&log_path), ["昨天"]);
     }
 
     #[test]

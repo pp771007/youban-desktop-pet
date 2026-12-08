@@ -11,10 +11,29 @@ use serde::{Deserialize, Serialize};
 use crate::config::{load_json, write_atomic};
 use crate::reminders::Style;
 
-/// 留幾天。還沒按完成的確認框不算在內：框還在等使用者按，紀錄裡的「完成」也要在。
-pub const KEEP_DAYS: i64 = 7;
-/// 最多留幾則，超過先刪最舊的（一樣不刪還沒按完成的確認框）。
-pub const MAX_ENTRIES: usize = 200;
+/// 預設留幾天，設定程式可以挑哪些。還沒按完成的確認框不算在內：框還在等使用者按，紀錄裡的「完成」也要在。
+pub const DEFAULT_KEEP_DAYS: u32 = 7;
+pub const KEEP_DAYS_CHOICES: [u32; 4] = [1, 3, DEFAULT_KEEP_DAYS, 30];
+/// 預設最多留幾則，超過先刪最舊的（一樣不刪還沒按完成的確認框）。
+/// 沒有「不限」：每進來一則都要整份重寫，檔案要有上限。
+pub const DEFAULT_MAX_ENTRIES: u32 = 200;
+pub const MAX_ENTRIES_CHOICES: [u32; 4] = [50, 100, DEFAULT_MAX_ENTRIES, 500];
+
+/// 紀錄留多久、留幾則（`Config::relay_retention`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retention {
+    pub keep_days: u32,
+    pub max_entries: u32,
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Self {
+            keep_days: DEFAULT_KEEP_DAYS,
+            max_entries: DEFAULT_MAX_ENTRIES,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,11 +79,11 @@ impl RelayLog {
     }
 
     /// 同一個代號的（同一個來源、同一件事）換成新的這則，排到最後面。
-    pub fn record(&mut self, entry: LogEntry) {
+    pub fn record(&mut self, entry: LogEntry, retention: Retention) {
         self.entries.retain(|e| e.key != entry.key);
         let now = entry.at;
         self.entries.push(entry);
-        self.prune(now);
+        self.prune(now, retention);
     }
 
     pub fn mark_done(&mut self, key: &str) {
@@ -86,11 +105,15 @@ impl RelayLog {
             .count()
     }
 
-    fn prune(&mut self, now: NaiveDateTime) {
-        let cutoff = now - Duration::days(KEEP_DAYS);
+    /// 刪掉超過天數、超過則數的；有刪到回 `true`（呼叫端才需要存檔）。
+    /// 不只新的一則進來時做：沒人傳話的日子、設定改小的時候，舊的也要照設定消失。
+    pub fn prune(&mut self, now: NaiveDateTime, retention: Retention) -> bool {
+        let before = self.entries.len();
+        let cutoff = now - Duration::days(i64::from(retention.keep_days));
         self.entries
             .retain(|e| e.waiting_for_done() || e.at >= cutoff);
-        let mut extra = self.entries.len().saturating_sub(MAX_ENTRIES);
+        let max = usize::try_from(retention.max_entries).unwrap_or(usize::MAX);
+        let mut extra = self.entries.len().saturating_sub(max);
         self.entries.retain(|e| {
             if extra > 0 && !e.waiting_for_done() {
                 extra -= 1;
@@ -99,6 +122,7 @@ impl RelayLog {
                 true
             }
         });
+        self.entries.len() != before
     }
 }
 
@@ -130,28 +154,67 @@ mod tests {
         log.entries.iter().map(|e| e.key.as_str()).collect()
     }
 
+    fn add(log: &mut RelayLog, e: LogEntry) {
+        log.record(e, Retention::default());
+    }
+
     #[test]
     fn old_entries_go_away_but_unfinished_confirms_stay() {
         let mut log = RelayLog::default();
-        log.record(entry("old-notice", None, Style::Notice, dt(1, 9)));
-        log.record(entry("old-confirm", None, Style::Confirm, dt(1, 9)));
-        log.record(entry("new", None, Style::Notice, dt(20, 9)));
+        add(&mut log, entry("old-notice", None, Style::Notice, dt(1, 9)));
+        add(
+            &mut log,
+            entry("old-confirm", None, Style::Confirm, dt(1, 9)),
+        );
+        add(&mut log, entry("new", None, Style::Notice, dt(20, 9)));
         assert_eq!(keys(&log), ["old-confirm", "new"]);
-        for i in 0..MAX_ENTRIES {
-            log.record(entry(&format!("n{i}"), None, Style::Notice, dt(20, 10)));
+        let max = DEFAULT_MAX_ENTRIES as usize;
+        for i in 0..max {
+            add(
+                &mut log,
+                entry(&format!("n{i}"), None, Style::Notice, dt(20, 10)),
+            );
         }
         // 超過的兩則刪最舊的 "new"、"n0"，沒按完成的確認框留著。
-        assert_eq!(log.entries.len(), MAX_ENTRIES);
+        assert_eq!(log.entries.len(), max);
         assert_eq!(keys(&log)[..2], ["old-confirm", "n1"]);
+    }
+
+    #[test]
+    fn old_entries_go_away_with_no_new_message_and_when_the_setting_shrinks() {
+        let mut log = RelayLog::default();
+        add(&mut log, entry("a", None, Style::Notice, dt(1, 9)));
+        add(&mut log, entry("b", None, Style::Notice, dt(5, 9)));
+        add(&mut log, entry("c", None, Style::Notice, dt(6, 9)));
+        assert!(!log.prune(dt(6, 10), Retention::default()));
+        // 沒有新的一則進來，過了天數一樣會清。
+        assert!(log.prune(dt(9, 10), Retention::default()));
+        assert_eq!(keys(&log), ["b", "c"]);
+        // 設定改小：當下就照新的天數、則數清。
+        let small = Retention {
+            keep_days: 1,
+            max_entries: 1,
+        };
+        assert!(log.prune(dt(6, 10), small));
+        assert_eq!(keys(&log), ["c"]);
     }
 
     #[test]
     fn clearing_a_sender_keeps_others_and_unfinished_confirms() {
         let mut log = RelayLog::default();
-        log.record(entry("a", Some("Claude"), Style::Notice, dt(20, 9)));
-        log.record(entry("b", Some("Claude"), Style::Confirm, dt(20, 9)));
-        log.record(entry("c", Some("Codex"), Style::Notice, dt(20, 9)));
-        log.record(entry("d", None, Style::Notice, dt(20, 9)));
+        add(
+            &mut log,
+            entry("a", Some("Claude"), Style::Notice, dt(20, 9)),
+        );
+        add(
+            &mut log,
+            entry("b", Some("Claude"), Style::Confirm, dt(20, 9)),
+        );
+        add(
+            &mut log,
+            entry("c", Some("Codex"), Style::Notice, dt(20, 9)),
+        );
+        add(&mut log, entry("d", None, Style::Notice, dt(20, 9)));
         log.clear(Some(Some("Claude")));
         assert_eq!(keys(&log), ["b", "c", "d"]);
         log.clear(Some(None));
@@ -164,10 +227,10 @@ mod tests {
     #[test]
     fn unread_counts_what_came_after_the_last_look() {
         let mut log = RelayLog::default();
-        log.record(entry("a", None, Style::Notice, dt(20, 9)));
+        add(&mut log, entry("a", None, Style::Notice, dt(20, 9)));
         assert_eq!(log.unread(), 1);
         log.seen_until = Some(dt(20, 9));
-        log.record(entry("b", None, Style::Notice, dt(20, 10)));
+        add(&mut log, entry("b", None, Style::Notice, dt(20, 10)));
         assert_eq!(log.unread(), 1);
     }
 }

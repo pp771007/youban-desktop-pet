@@ -1956,13 +1956,23 @@ const relayWaiting = (e) => e.style === 'confirm' && !e.done;
 
 function renderRelay(page) {
   if (featureOff(page, 'relay')) return;
+  const c = state.config;
+  const set = async (key, value) => { c[key] = value; await saveConfig(); render(); };
   const entries = state.relayLog?.entries ?? [];
+  // 新的在上面；來源照最近一則的先後排。
+  const groups = Map.groupBy([...entries].reverse(), (e) => e.from ?? null);
   page.append(h('div', { class: 'page-head' },
     featureTitle('relay'),
-    h('button', { class: 'btn btn-secondary', disabled: !state.coreRunning || entries.every(relayWaiting), onclick: () => relayCommand({ cmd: 'relayLogClear' }) }, icon('trash-2'), '全部清除')));
+    // 只有一個來源時，跟那個來源自己的「清除」是同一件事。
+    groups.size > 1 ? h('button', { class: 'btn btn-secondary', disabled: !state.coreRunning || entries.every(relayWaiting), onclick: () => relayCommand({ cmd: 'relayLogClear' }) }, icon('trash-2'), '全部清除') : null));
   page.append(h('div', { class: 'page-hint' },
     h('span', {}, '完整用法：', h('code', {}, RELAY_HELP_COMMAND)),
     h('button', { class: 'btn btn-ghost btn-small', onclick: async () => { await navigator.clipboard.writeText(relayPrompt()); toast('已複製，貼給 AI 就好'); } }, icon('copy'), '複製給 AI 的說明')));
+  // 收起來也看得到現在留多久：標題後面寫的是目前的值，不是項目名稱。
+  page.append(moreSettings('relay', `紀錄留 ${c.relayKeepDays} 天、最多 ${c.relayMaxEntries} 則`, [
+    settingRow('紀錄留幾天', segmented(state.relayKeepDaysChoices.map((d) => [d, `${d} 天`]), c.relayKeepDays, (v) => set('relayKeepDays', v))),
+    settingRow('最多留幾則', segmented(state.relayMaxEntriesChoices.map((n) => [n, `${n} 則`]), c.relayMaxEntries, (v) => set('relayMaxEntries', v))),
+  ]));
   if (!entries.length) {
     page.append(h('div', { class: 'card empty selectable' },
       h('img', { src: currentPetImage(), alt: '' }),
@@ -1970,8 +1980,6 @@ function renderRelay(page) {
       h('div', { class: 'empty-desc' }, RELAY_EXAMPLE)));
     return;
   }
-  // 新的在上面；來源照最近一則的先後排。
-  const groups = Map.groupBy([...entries].reverse(), (e) => e.from ?? null);
   for (const [from, list] of groups) {
     page.append(h('section', { class: 'section selectable' },
       h('div', { class: 'section-head' },
@@ -2374,6 +2382,8 @@ async function main() {
   state.snoozeOptions = constants.snoozeOptions;
   state.snoozeMax = constants.snoozeMax;
   state.noticeSecsChoices = constants.noticeSecsChoices;
+  state.relayKeepDaysChoices = constants.relayKeepDaysChoices;
+  state.relayMaxEntriesChoices = constants.relayMaxEntriesChoices;
   state.version = constants.version;
   state.coreExe = constants.coreExe;
   state.workspacesMax = constants.workspacesMax;

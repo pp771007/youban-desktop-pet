@@ -36,7 +36,7 @@ function mockBackend(tokens) {
   const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const LUNAR_DAYS = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
   const db = {
-    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, announceRestore: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false } },
+    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, announceRestore: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', relayKeepDays: 7, relayMaxEntries: 200, features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false } },
     // 氣象署授權碼（真的存在 Windows 認證管理員）。
     cwaKey: null,
     // 工作區：一個程式、一個 Claude、一個開在 Claude 那個視窗裡的命令列分頁。
@@ -101,7 +101,7 @@ function mockBackend(tokens) {
   const handlers = {
     initial_page: () => null,
     tokens: () => tokens,
-    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9 }),
+    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], relayKeepDaysChoices: [1, 3, 7, 30], relayMaxEntriesChoices: [50, 100, 200, 500], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9 }),
     // 真的換算在 Rust（petkit::anniversary 有測）；這裡只回固定的「下一次在 2027/4/11、還有 12 天」。
     anniversary_info: ({ anniversary: a }) => ({
       label: a.date.calendar === 'lunar' ? `農曆${a.date.leap ? '閏' : ''}${LUNAR_MONTHS[a.date.month - 1]}${LUNAR_DAYS[a.date.day - 1]}` : `國曆 ${a.date.month}/${a.date.day}`,
@@ -632,6 +632,14 @@ for (const scheme of ['light', 'dark']) {
     check(JSON.stringify(await page.locator('.section h2').allInnerTexts()) === JSON.stringify(['Claude', '沒有署名']), 'relay log groups by sender, latest sender first');
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'relayLogSeen')), 'opening the relay log marks it seen');
     check(await page.locator('.page-hint code').innerText() === 'Youban.exe --relay-help', 'relay page points to the full usage');
+    // 收起來也看得到現在留多久；改了就寫進設定，標題後面跟著變
+    check(await page.locator('.more-what').innerText() === '紀錄留 7 天、最多 200 則', 'relay more settings shows how long the log is kept while collapsed');
+    await page.locator('.more > summary', { hasText: '紀錄留' }).click();
+    await page.evaluate(() => new Promise((r) => setTimeout(r)));
+    await page.getByRole('button', { name: '3 天' }).click();
+    await page.getByRole('button', { name: '50 則' }).click();
+    check(await page.evaluate(() => window.__mock.config.relayKeepDays === 3 && window.__mock.config.relayMaxEntries === 50), 'relay log retention writes config');
+    check(await page.locator('.more-what').innerText() === '紀錄留 3 天、最多 50 則', 'relay more settings follows the new values');
     await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
     await page.getByRole('button', { name: '複製給 AI 的說明' }).click();
     check(await page.evaluate(() => window.__copied?.includes('"C:\\Pets\\Youban.exe" --relay-help') && window.__copied.includes('CLAUDE CODE HOOKS')), 'copy for AI gives the real path and points to the hook guide');
@@ -647,6 +655,12 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.section', { hasText: '沒有署名' }).getByRole('button', { name: '清除' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'relayLogClear' && 'from' in c && c.from === null)), 'clearing one sender sends that sender');
     await page.locator('.section h2', { hasText: '沒有署名' }).waitFor({ state: 'detached' });
+    check(await page.getByRole('button', { name: '全部清除' }).count() === 0, 'clear all is hidden with only one sender');
+    // 又有第二個來源傳話進來，「全部清除」才出現
+    await page.evaluate(() => window.__mock.relayLog.entries.push({ key: '#5', title: '測試跑完了', detail: null, from: 'Codex', at: '2026-11-24T09:10:00', style: 'notice', done: false }));
+    await page.locator('.nav-item[data-page="windows"]').click();
+    await page.locator('.nav-item[data-page="relay"]').click();
+    await page.locator('.section h2', { hasText: 'Codex' }).waitFor();
     await page.getByRole('button', { name: '全部清除' }).click();
     await page.locator('.empty-title', { hasText: '還沒有人傳話給你' }).waitFor();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'relayLogClear' && !('from' in c))), 'clear all sends no sender');
