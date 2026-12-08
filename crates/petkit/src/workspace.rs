@@ -1283,12 +1283,10 @@ mod tests {
     }
 
     fn tab_of(mut item: Item, owner: &str) -> Item {
-        if let ItemKind::Claude { tab_of, .. }
+        let (ItemKind::Claude { tab_of, .. }
         | ItemKind::Shell { tab_of, .. }
-        | ItemKind::App { tab_of, .. } = &mut item.kind
-        {
-            *tab_of = Some(owner.into());
-        }
+        | ItemKind::App { tab_of, .. }) = &mut item.kind;
+        *tab_of = Some(owner.into());
         item
     }
 
