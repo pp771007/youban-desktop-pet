@@ -1996,7 +1996,11 @@ impl App {
                         choices,
                     } => {
                         features.push(Entry::Label { text: label, icon });
-                        features.extend(choices.into_iter().map(|(id, l)| Item::beside(id, l)));
+                        features.extend(
+                            choices
+                                .into_iter()
+                                .map(|(id, l, icon)| Item::beside(id, l, icon)),
+                        );
                     }
                     MenuRow::Sub {
                         item: (id, label, icon),

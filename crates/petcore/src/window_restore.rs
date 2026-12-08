@@ -381,7 +381,10 @@ impl Module for WindowRestore {
         vec![MenuRow::Choices {
             label: "視窗歸位".into(),
             icon: Icon::AppWindow,
-            choices: vec![(MENU_SAVE, "記住".into()), (MENU_RESTORE, "恢復".into())],
+            choices: vec![
+                (MENU_SAVE, "記住".into(), Some(Icon::WindowPin)),
+                (MENU_RESTORE, "恢復".into(), Some(Icon::WindowReturn)),
+            ],
         }]
     }
 

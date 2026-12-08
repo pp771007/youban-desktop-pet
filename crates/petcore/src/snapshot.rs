@@ -614,14 +614,14 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             text: "天氣".into(),
             icon: Icon::CloudSun,
         },
-        Item::beside(22, "今天"),
-        Item::beside(23, "明天"),
+        Item::beside(22, "今天", None),
+        Item::beside(23, "明天", None),
         Entry::Label {
             text: "視窗歸位".into(),
             icon: Icon::AppWindow,
         },
-        Item::beside(6, "記住"),
-        Item::beside(7, "恢復"),
+        Item::beside(6, "記住", Some(Icon::WindowPin)),
+        Item::beside(7, "恢復", Some(Icon::WindowReturn)),
         Item::entry(24, "傳話紀錄（2）", Icon::History),
         Entry::Separator,
         Item::entry(8, "設定…", Icon::Settings),
@@ -655,6 +655,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         for (entries, hover) in [
             (main.clone(), Some(3)),
             (main.clone(), Some(9)),
+            // 字前面有圖示的小按鈕（視窗歸位的「記住」）滑過的樣子。
+            (main.clone(), Some(11)),
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
             (hidden.clone(), Some(1)),

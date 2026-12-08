@@ -122,8 +122,8 @@ pub enum MenuRow {
     Choices {
         label: String,
         icon: Icon,
-        /// (編號, 按鈕上的字)。
-        choices: Vec<(u32, String)>,
+        /// (編號, 按鈕上的字, 字前面的圖示)。
+        choices: Vec<(u32, String, Option<Icon>)>,
     },
     /// 有下一層的一行，滑鼠移上去展開 `children`（`None` 是分隔線）。
     Sub {
@@ -143,7 +143,10 @@ impl MenuRow {
             } => Self::Choices {
                 label,
                 icon,
-                choices: choices.into_iter().map(|(id, l)| (f(id), l)).collect(),
+                choices: choices
+                    .into_iter()
+                    .map(|(id, l, i)| (f(id), l, i))
+                    .collect(),
             },
             Self::Sub {
                 item: (id, label, icon),

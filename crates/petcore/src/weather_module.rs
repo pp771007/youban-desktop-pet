@@ -501,8 +501,8 @@ impl Module for WeatherModule {
             label: "天氣".to_owned(),
             icon: self.summary_icon(config, now, Day::Today),
             choices: vec![
-                (MENU_TODAY, "今天".to_owned()),
-                (MENU_TOMORROW, "明天".to_owned()),
+                (MENU_TODAY, "今天".to_owned(), None),
+                (MENU_TOMORROW, "明天".to_owned(), None),
             ],
         }]
     }

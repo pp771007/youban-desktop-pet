@@ -40,6 +40,8 @@ const CLOSE_DIP: f32 = 22.0;
 const CLOSE_ICON_DIP: f32 = 14.0;
 /// 名稱右邊那排小按鈕的高度。
 const CHIP_DIP: f32 = 24.0;
+/// 小按鈕字前面的圖示（比一般列的小，放得進 `CHIP_DIP` 高的按鈕）。
+const CHIP_ICON_DIP: f32 = 16.0;
 /// 桌寵小圖的大小（放在圖示的位置，比圖示大一點才看得出是誰）。
 const PICTURE_DIP: f32 = 26.0;
 /// 文字跟右邊箭頭（或勾）之間至少留多少。
@@ -72,7 +74,7 @@ pub struct Item {
     pub checked: bool,
     /// 第二層；有的話右邊畫箭頭，滑鼠移上去就展開。
     pub children: Vec<Entry>,
-    /// 前面那個 `Label` 那一行右邊的小按鈕（只有字、沒有下一層）。
+    /// 前面那個 `Label` 那一行右邊的小按鈕（字前面可以有 `icon`、沒有下一層）。
     pub beside: bool,
 }
 
@@ -91,11 +93,11 @@ impl Item {
     }
 
     /// 前面那個 `Label` 那一行右邊的小按鈕。
-    pub fn beside(id: u32, label: impl Into<String>) -> Entry {
+    pub fn beside(id: u32, label: impl Into<String>, icon: Option<Icon>) -> Entry {
         Entry::Item(Self {
             id,
             label: label.into(),
-            icon: None,
+            icon,
             picture: None,
             checked: false,
             children: Vec::new(),
@@ -106,6 +108,18 @@ impl Item {
 
 fn is_beside(entry: &Entry) -> bool {
     matches!(entry, Entry::Item(Item { beside: true, .. }))
+}
+
+/// 小按鈕的字前面要多留多寬給圖示（含圖示跟字中間的空）；沒有圖示是 0。
+fn chip_lead(entry: &Entry, s: f32) -> f32 {
+    match entry {
+        Entry::Item(Item {
+            beside: true,
+            icon: Some(_),
+            ..
+        }) => (CHIP_ICON_DIP + theme::SPACE_1) * s,
+        _ => 0.0,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -273,7 +287,7 @@ impl MenuPainter {
                     unsafe { layout.GetMetrics(&mut m)? };
                     let tw = m.widthIncludingTrailingWhitespace;
                     if is_beside(e) {
-                        chip_text = chip_text.max(tw);
+                        chip_text = chip_text.max(tw + chip_lead(e, s));
                         needs.push(0.0);
                     } else {
                         needs.push((tw + extra).ceil());
@@ -324,9 +338,10 @@ impl MenuPainter {
                     bottom: (cy + chip_h / 2.0).round(),
                 };
                 *k += 1;
+                let lead = chip_lead(e, s);
                 let text = text.map(|(layout, tw, th)| {
                     let at = Vector2 {
-                        X: rect.left + (chip_w - tw) / 2.0,
+                        X: rect.left + (chip_w - tw - lead) / 2.0 + lead,
                         Y: rect.top + (rect.bottom - rect.top - th) / 2.0,
                     };
                     (layout, at)
@@ -434,7 +449,8 @@ impl MenuPainter {
             } else {
                 item.icon
             };
-            let lead = lead.and_then(|ic| self.icons.doc(ic, palette.accent, icon));
+            let size = if item.beside { CHIP_ICON_DIP * s } else { icon };
+            let lead = lead.and_then(|ic| self.icons.doc(ic, palette.accent, size));
             let trail = trailing_icon(item).and_then(|(ic, accent)| {
                 self.icons.doc(
                     ic,
@@ -574,6 +590,17 @@ impl MenuPainter {
                         brush.SetColor(&palette.border.d2d());
                         rt.DrawRoundedRectangle(&edge, brush, s, None);
                         if let Some((layout, at)) = &row.text {
+                            if let Some(doc) = lead {
+                                let chip_icon = CHIP_ICON_DIP * s;
+                                self.icons.draw(
+                                    doc,
+                                    &Matrix3x2::translation(
+                                        at.X - chip_lead(e, s),
+                                        (r.top + r.bottom - chip_icon) / 2.0,
+                                    ),
+                                );
+                                rt.SetTransform(&Matrix3x2::identity());
+                            }
                             brush.SetColor(&palette.text.d2d());
                             rt.DrawTextLayout(*at, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
                         }
@@ -1195,14 +1222,14 @@ mod tests {
                 text: "天氣".into(),
                 icon: Icon::Sun,
             },
-            Item::beside(2, "今天"),
-            Item::beside(3, "明天"),
+            Item::beside(2, "今天", None),
+            Item::beside(3, "明天", None),
             Entry::Label {
                 text: "視窗歸位".into(),
                 icon: Icon::AppWindow,
             },
-            Item::beside(4, "記住"),
-            Item::beside(5, "恢復"),
+            Item::beside(4, "記住", Some(Icon::WindowPin)),
+            Item::beside(5, "恢復", Some(Icon::WindowReturn)),
             Entry::Separator,
             Item::entry(6, "結束", Icon::Power),
         ]

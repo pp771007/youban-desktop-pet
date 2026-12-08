@@ -59,6 +59,8 @@ pub enum Icon {
     EnterKey,
     AppWindow,
     LayoutGrid,
+    WindowPin,
+    WindowReturn,
 }
 
 impl Icon {
@@ -101,6 +103,8 @@ impl Icon {
             Icon::EnterKey => include_str!("../../petsettings/ui/icons/enter-key.svg"),
             Icon::AppWindow => include_str!("../../petsettings/ui/icons/app-window.svg"),
             Icon::LayoutGrid => include_str!("../../petsettings/ui/icons/layout-grid.svg"),
+            Icon::WindowPin => include_str!("../../petsettings/ui/icons/window-pin.svg"),
+            Icon::WindowReturn => include_str!("../../petsettings/ui/icons/window-return.svg"),
         }
     }
 }
