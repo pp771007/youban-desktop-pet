@@ -2220,6 +2220,9 @@ impl App {
                 if hide {
                     self.glow.hide(self.glow_hwnd);
                     self.bubble.hide();
+                    // 講到一半的話不留：躲著時泡泡畫在螢幕右下角，閒聊會變成像通知一樣跳出來。
+                    self.speech = None;
+                    self.pet.stop_talking(now);
                     self.remove_critter();
                     self.abort_decide(now);
                 } else {
@@ -2547,12 +2550,14 @@ impl App {
             menu.tick(now)?;
         }
 
+        // 先定好躲不躲，`slow_tick` 才看得到：藏著重開時，躲著期間排著等的小蟲會在第一格就飛出來講話。
+        let hidden = self.update_hidden(now);
         if now - self.last_module_tick >= MODULE_TICK_SECS {
             self.last_module_tick = now;
             self.slow_tick(now);
         }
         self.drive_soak(now)?;
-        if self.update_hidden(now) {
+        if hidden {
             self.countdown
                 .update(None, dt, self.dpi_scale(), &self.palette)?;
             if self.config.remind_in_fullscreen || !self.fullscreen {
