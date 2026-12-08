@@ -13,7 +13,8 @@ use windows::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HWND, LPARAM, MAX_PATH, RECT,
 };
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromRect,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -149,6 +150,73 @@ pub enum Placed {
     /// 系統管理員身分開的視窗，柚伴不是系統管理員就搬不動。
     Denied,
     Failed,
+}
+
+/// `GetWindowPlacement` 的還原位置用的是「工作區座標」（扣掉工作列放在左邊、上面時佔的那塊），
+/// 螢幕座標要加上這個差（`WS_EX_TOOLWINDOW` 的視窗例外，本來就是螢幕座標）。
+fn workspace_offset(hwnd: HWND, r: &RECT) -> (i32, i32) {
+    unsafe {
+        if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
+            return (0, 0);
+        }
+        let monitor = MonitorFromRect(r, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return (0, 0);
+        }
+        (
+            info.rcWork.left - info.rcMonitor.left,
+            info.rcWork.top - info.rcMonitor.top,
+        )
+    }
+}
+
+/// 縮小（或最大化）的視窗還原後會在哪，螢幕座標。
+fn normal_rect(hwnd: HWND) -> Option<RECT> {
+    let mut p = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowPlacement(hwnd, &mut p) }.ok()?;
+    let mut r = p.rcNormalPosition;
+    let (dx, dy) = workspace_offset(hwnd, &r);
+    r.left += dx;
+    r.right += dx;
+    r.top += dy;
+    r.bottom += dy;
+    Some(r)
+}
+
+/// 縮著放到記下的位置：按工作列時出現在那裡。已經縮小的不會先跳出來再縮回去。
+pub fn place_minimized(hwnd: HWND, e: &Entry) -> Placed {
+    let mut r = RECT {
+        left: e.left,
+        top: e.top,
+        right: e.left + e.width,
+        bottom: e.top + e.height,
+    };
+    let (dx, dy) = workspace_offset(hwnd, &r);
+    r.left -= dx;
+    r.right -= dx;
+    r.top -= dy;
+    r.bottom -= dy;
+    let p = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        showCmd: SW_SHOWMINNOACTIVE.0 as u32,
+        rcNormalPosition: r,
+        ..Default::default()
+    };
+    match unsafe { SetWindowPlacement(hwnd, &p) } {
+        Ok(()) => Placed::Done,
+        Err(_) if unsafe { GetLastError() } == ERROR_ACCESS_DENIED => Placed::Denied,
+        Err(err) => {
+            log!("minimize '{}' failed: {err}", e.title);
+            Placed::Failed
+        }
+    }
 }
 
 /// 把視窗搬到記下的位置（最大化、最小化的先還原）。
@@ -458,7 +526,8 @@ fn snapshot() -> Vec<(i64, Entry)> {
     list_windows(false)
 }
 
-/// 同 `snapshot`；`include_minimized` 時連縮小的也算（工作區判斷程式開著沒有）。
+/// 同 `snapshot`；`include_minimized` 時連縮小的也算（工作區判斷程式開著沒有、存工作區），
+/// 縮小的給還原後的位置（`GetWindowRect` 拿到的是畫面外的 -32000）。
 pub fn list_windows(include_minimized: bool) -> Vec<(i64, Entry)> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         let out = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
@@ -494,10 +563,18 @@ pub fn list_windows(include_minimized: bool) -> Vec<(i64, Entry)> {
             if should_exclude(&exe.to_lowercase(), &title) || is_store_app_content(hwnd) {
                 continue;
             }
-            let mut r = RECT::default();
-            if GetWindowRect(hwnd, &mut r).is_err() {
-                continue;
-            }
+            let r = if IsIconic(hwnd).as_bool() {
+                match normal_rect(hwnd) {
+                    Some(r) => r,
+                    None => continue,
+                }
+            } else {
+                let mut r = RECT::default();
+                if GetWindowRect(hwnd, &mut r).is_err() {
+                    continue;
+                }
+                r
+            };
             out.push((
                 hwnd.0 as i64,
                 Entry {

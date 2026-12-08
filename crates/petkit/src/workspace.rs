@@ -127,19 +127,68 @@ pub struct Workspace {
 
 /// 工作區裡的一項：一個視窗（Claude 的分頁也算一項）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "ItemFile")]
 pub struct Item {
     pub id: String,
     /// 設定程式清單上顯示的名字。
     pub title: String,
     #[serde(flatten)]
     pub kind: ItemKind,
+    /// 一般大小時的位置（縮小、最大化的也是記還原後的位置）。
     pub left: i32,
     pub top: i32,
     pub width: i32,
     pub height: i32,
+    pub state: WindowState,
+}
+
+/// 視窗開好之後的樣子。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowState {
+    #[default]
+    Normal,
+    Maximized,
+    /// 縮小到工作列：按下去出現在記下的位置。
+    Minimized,
+}
+
+/// 讀檔用：舊版的工作區只記「最大化」一個勾，讀進來換成 `state`。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemFile {
+    id: String,
+    title: String,
+    #[serde(flatten)]
+    kind: ItemKind,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
     #[serde(default)]
-    pub maximized: bool,
+    state: Option<WindowState>,
+    #[serde(default)]
+    maximized: bool,
+}
+
+impl From<ItemFile> for Item {
+    fn from(f: ItemFile) -> Self {
+        let state = f.state.unwrap_or(if f.maximized {
+            WindowState::Maximized
+        } else {
+            WindowState::Normal
+        });
+        Self {
+            id: f.id,
+            title: f.title,
+            kind: f.kind,
+            left: f.left,
+            top: f.top,
+            width: f.width,
+            height: f.height,
+            state,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1260,7 +1309,7 @@ mod tests {
             top: 0,
             width: 800,
             height: 600,
-            maximized: false,
+            state: WindowState::Normal,
         }
     }
 
@@ -1278,8 +1327,30 @@ mod tests {
             top: 0,
             width: 800,
             height: 600,
-            maximized: false,
+            state: WindowState::Normal,
         }
+    }
+
+    #[test]
+    fn old_files_with_only_maximized_still_load() {
+        let old = |maximized: &str| {
+            serde_json::from_str::<Item>(&format!(
+                r#"{{"id":"a","title":"a","kind":"app","exe":"x.exe","left":1,"top":2,"width":3,"height":4{maximized}}}"#
+            ))
+            .unwrap()
+            .state
+        };
+        assert_eq!(old(r#","maximized":true"#), WindowState::Maximized);
+        assert_eq!(old(r#","maximized":false"#), WindowState::Normal);
+        assert_eq!(old(""), WindowState::Normal);
+        // 新的寫法存了再讀回來一樣，不會再寫出 maximized。
+        let item = Item {
+            state: WindowState::Minimized,
+            ..app("m", "x.exe", "", 0)
+        };
+        let json = serde_json::to_string(&item).unwrap();
+        assert!(json.contains(r#""state":"minimized""#) && !json.contains("maximized"));
+        assert_eq!(serde_json::from_str::<Item>(&json).unwrap(), item);
     }
 
     fn tab_of(mut item: Item, owner: &str) -> Item {

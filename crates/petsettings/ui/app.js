@@ -54,6 +54,8 @@ const LAST_PAGE_KEY = 'lastPage';
 const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['workspaces', '工作區', 'workspaces'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather']];
 /** 天氣的資料來源（`petkit::weather::Source`）；名稱也是頁尾標出處用的。 */
 const WEATHER_SOURCES = [['openMeteo', 'Open-Meteo'], ['cwa', '中央氣象署']];
+/** 工作區每一項開好之後的樣子（`petkit::workspace::WindowState`）；一般的不在清單上標。 */
+const WINDOW_STATES = [['normal', '一般'], ['maximized', '最大化'], ['minimized', '縮小']];
 /** 傳話紀錄空著時給的例子。 */
 const RELAY_EXAMPLE = 'Youban.exe --notice "要說的話"';
 /** 印出完整傳話用法的指令（核心的 `RELAY_HELP_FLAG`）。 */
@@ -1592,11 +1594,11 @@ function workspaceRow(ws, item, checked) {
       h('div', { class: 'row-title' }, item.title),
       h('div', { class: 'row-meta' }, h('span', { class: 'ws-meta' }, itemMeta(item)))),
     isTab(ws, item) ? h('span', { class: 'tag' }, '分頁') : null,
-    item.maximized && !isTab(ws, item) ? h('span', { class: 'tag' }, '最大化') : null);
+    item.state !== 'normal' && !isTab(ws, item) ? h('span', { class: 'tag' }, WINDOW_STATES.find(([v]) => v === item.state)[1]) : null);
 }
 
 function newWorkspaceItem(kind) {
-  const base = { id: newId(), title: '', ...NEW_ITEM_RECT, maximized: false };
+  const base = { id: newId(), title: '', ...NEW_ITEM_RECT, state: 'normal' };
   if (kind === 'app') return { ...base, kind, exe: '', args: '', cwd: '', tabOf: null };
   if (kind === 'shell') return { ...base, kind, folder: '', shell: DEFAULT_SHELL, tabOf: null };
   return { ...base, kind, folder: '', resume: 'latest', session: null, args: '', shell: DEFAULT_SHELL, tabOf: null };
@@ -1806,7 +1808,7 @@ async function openItemEdit(ws, original, isNew) {
         toast('找不到這個視窗，先把它打開');
         return;
       }
-      Object.assign(d, { left: match.left, top: match.top, width: match.width, height: match.height, maximized: match.maximized });
+      Object.assign(d, { left: match.left, top: match.top, width: match.width, height: match.height, state: match.state });
       draw();
     };
     const save = async () => {
@@ -1875,8 +1877,9 @@ async function openItemEdit(ws, original, isNew) {
           tab() ? null : [
             h('div', { class: 'field-pair' }, num('left', 'X'), num('top', 'Y')),
             h('div', { class: 'field-pair' }, num('width', '寬', 1), num('height', '高', 1)),
+            h('div', { class: 'field' }, h('div', { class: 'field-label' }, '開好之後'),
+              segmented(WINDOW_STATES, d.state, (v) => { d.state = v; draw(); })),
             h('div', { class: 'row ws-place' },
-              h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.maximized, onchange: (e) => { d.maximized = e.target.checked; } }), '最大化'),
               h('span', { class: 'spacer' }),
               h('button', { type: 'button', class: 'btn btn-secondary btn-small', disabled: !state.coreRunning, onclick: grab }, icon('rotate-ccw'), '用它現在的位置')),
           ]),

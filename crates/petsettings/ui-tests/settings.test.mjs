@@ -43,9 +43,9 @@ function mockBackend(tokens) {
     workspaces: {
       list: [{
         id: 'work', name: '上班', items: [
-          { id: 'np', kind: 'app', title: '記事本', exe: 'C:\\Windows\\notepad.exe', args: '', cwd: '', left: 0, top: 0, width: 800, height: 600, maximized: false },
-          { id: 'cl', kind: 'claude', title: 'my-app', folder: 'D:\\Repos\\my-app', resume: 'latest', session: 's-old', args: '', shell: 'powershell.exe', tabOf: null, left: 800, top: 0, width: 1100, height: 1000, maximized: true },
-          { id: 'sh', kind: 'shell', title: '建置', folder: 'D:\\Repos\\my-app', shell: 'cmd.exe', tabOf: 'cl', left: 800, top: 0, width: 1100, height: 1000, maximized: false },
+          { id: 'np', kind: 'app', title: '記事本', exe: 'C:\\Windows\\notepad.exe', args: '', cwd: '', left: 0, top: 0, width: 800, height: 600, state: 'minimized' },
+          { id: 'cl', kind: 'claude', title: 'my-app', folder: 'D:\\Repos\\my-app', resume: 'latest', session: 's-old', args: '', shell: 'powershell.exe', tabOf: null, left: 800, top: 0, width: 1100, height: 1000, state: 'maximized' },
+          { id: 'sh', kind: 'shell', title: '建置', folder: 'D:\\Repos\\my-app', shell: 'cmd.exe', tabOf: 'cl', left: 800, top: 0, width: 1100, height: 1000, state: 'normal' },
         ],
       }],
     },
@@ -55,10 +55,10 @@ function mockBackend(tokens) {
     // 上班那套的 Claude 還開著（核心認出它就是 cl），同一個終端機視窗裡又開了一個 Claude 分頁 undead。
     captured: {
       items: [
-        { id: 'c-np', kind: 'app', title: '記事本', exe: 'C:\\Windows\\notepad.exe', args: '', cwd: '', left: 10, top: 20, width: 700, height: 500, maximized: false },
-        { id: 'c-calc', kind: 'app', title: '小算盤', exe: 'C:\\Windows\\calc.exe', args: '', cwd: '', left: 50, top: 60, width: 320, height: 500, maximized: false },
-        { id: 'c-cl', kind: 'claude', title: 'my-app', folder: 'D:\\Repos\\my-app', resume: 'latest', session: 's-new', args: '', shell: 'powershell.exe', tabOf: null, left: 800, top: 0, width: 1100, height: 1000, maximized: true },
-        { id: 'c-undead', kind: 'claude', title: 'undead', folder: 'D:\\Repos\\undead', resume: 'latest', session: 's-undead', args: '', shell: 'powershell.exe', tabOf: 'c-cl', left: 800, top: 0, width: 1100, height: 1000, maximized: true },
+        { id: 'c-np', kind: 'app', title: '記事本', exe: 'C:\\Windows\\notepad.exe', args: '', cwd: '', left: 10, top: 20, width: 700, height: 500, state: 'normal' },
+        { id: 'c-calc', kind: 'app', title: '小算盤', exe: 'C:\\Windows\\calc.exe', args: '', cwd: '', left: 50, top: 60, width: 320, height: 500, state: 'normal' },
+        { id: 'c-cl', kind: 'claude', title: 'my-app', folder: 'D:\\Repos\\my-app', resume: 'latest', session: 's-new', args: '', shell: 'powershell.exe', tabOf: null, left: 800, top: 0, width: 1100, height: 1000, state: 'maximized' },
+        { id: 'c-undead', kind: 'claude', title: 'undead', folder: 'D:\\Repos\\undead', resume: 'latest', session: 's-undead', args: '', shell: 'powershell.exe', tabOf: 'c-cl', left: 800, top: 0, width: 1100, height: 1000, state: 'maximized' },
       ],
       same: { 'c-cl': ['cl'] },
     },
@@ -687,7 +687,7 @@ for (const scheme of ['light', 'dark']) {
     const wsRow = (title) => work.locator('.list-row').filter({ has: page.locator('.row-title', { hasText: new RegExp(`^${title}$`) }) });
     await work.locator('.list-row img').first().waitFor();
     const wsRows = await work.locator('.list-row.clickable').allInnerTexts();
-    check(wsRows.length === 3 && wsRows[0].includes('記事本') && wsRows[1].includes('修登入') && wsRows[1].includes('最大化') && wsRows[2].includes('分頁') && wsRows[2].includes('D:\\Repos\\my-app\\src'), `workspace items list tabs under their window with the last session and folder (${wsRows.join(' | ')})`);
+    check(wsRows.length === 3 && wsRows[0].includes('記事本') && wsRows[0].includes('縮小') && wsRows[1].includes('修登入') && wsRows[1].includes('最大化') && wsRows[2].includes('分頁') && wsRows[2].includes('D:\\Repos\\my-app\\src'), `workspace items list tabs under their window with the last session and folder (${wsRows.join(' | ')})`);
     check(await wsRow('記事本').locator('img').count() === 1 && await wsRow('my-app').locator('img').count() === 0, 'an item shows its program icon when there is one');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-workspaces-light.png') });
     // 全部開啟；勾了幾項就只開那幾項
@@ -738,10 +738,15 @@ for (const scheme of ['light', 'dark']) {
     check(await page.locator('.drawer').getByText('上次：修登入').isVisible(), 'a Claude item shows which conversation it will resume');
     await page.locator('.drawer').getByRole('button', { name: '固定一場' }).click();
     await page.getByRole('combobox', { name: '固定接哪一場' }).selectOption('s-new');
+    // 開好之後的樣子三選一：一般、最大化、縮小
+    check(await page.locator('.drawer').getByRole('button', { name: '最大化' }).getAttribute('aria-pressed') === 'true', 'the item editor shows the saved window state');
+    await page.locator('.drawer').getByRole('button', { name: '縮小' }).click();
+    if (shotDir) await page.locator('.drawer').screenshot({ path: path.join(shotDir, 'workspace-item-state-light.png') });
     await page.locator('#item-save').click();
     await drawerGone();
     const claudeItem = await page.evaluate(() => window.__mock.workspaces.list[0].items.find((i) => i.id === 'cl'));
     check(claudeItem.resume === 'pinned' && claudeItem.session === 's-new', `pinning a conversation saves it (${claudeItem.resume} ${claudeItem.session})`);
+    check(claudeItem.state === 'minimized' && !('maximized' in claudeItem), `choosing minimized saves the window state (${claudeItem.state})`);
     // 分頁沒有自己的位置；改成自己一個視窗才有
     await wsRow('建置').click();
     await page.waitForSelector('.drawer.open');
@@ -777,7 +782,7 @@ for (const scheme of ['light', 'dark']) {
     const explorerCapture = (prefix, folders) => page.evaluate(([p, list]) => {
       const owner = `${p}-0`;
       window.__mock.captured = {
-        items: list.map((folder, i) => ({ id: `${p}-${i}`, kind: 'app', title: folder.split('\\').pop(), exe: 'C:\\Windows\\explorer.exe', args: `"${folder}"`, cwd: '', tabOf: i ? owner : null, left: 0, top: 0, width: 900, height: 700, maximized: false })),
+        items: list.map((folder, i) => ({ id: `${p}-${i}`, kind: 'app', title: folder.split('\\').pop(), exe: 'C:\\Windows\\explorer.exe', args: `"${folder}"`, cwd: '', tabOf: i ? owner : null, left: 0, top: 0, width: 900, height: 700, state: 'normal' })),
         same: {},
       };
     }, [prefix, folders]);
@@ -800,7 +805,7 @@ for (const scheme of ['light', 'dark']) {
     // 同一支程式開了好幾個視窗：這套裡有幾項就只算幾個已加入（位置最近的），多開的那個勾得到
     const chromeCapture = (prefix, lefts) => page.evaluate(([p, list]) => {
       window.__mock.captured = {
-        items: list.map((left, i) => ({ id: `${p}-${i}`, kind: 'app', title: `Chrome ${left}`, exe: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', args: '', cwd: '', left, top: 0, width: 900, height: 700, maximized: false })),
+        items: list.map((left, i) => ({ id: `${p}-${i}`, kind: 'app', title: `Chrome ${left}`, exe: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', args: '', cwd: '', left, top: 0, width: 900, height: 700, state: 'normal' })),
         same: {},
       };
     }, [prefix, lefts]);

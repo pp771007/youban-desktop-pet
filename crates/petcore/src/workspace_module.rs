@@ -14,7 +14,7 @@ use petkit::config::write_atomic;
 use petkit::ipc::{CMD_CAPTURE_WINDOWS, CMD_OPEN_WORKSPACE};
 use petkit::workspace::{
     self, Binding, Capture, ClaudeRun, Item, ItemKind, Launch, OpenWindow, Process, Resume,
-    RunningClaude, RunningShell, State, Tab, Workspace, Workspaces,
+    RunningClaude, RunningShell, State, Tab, WindowState, Workspace, Workspaces,
 };
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
 use windows::Win32::Foundation::{
@@ -41,8 +41,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetWindow,
-    GetWindowThreadProcessId, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SW_SHOWNORMAL,
-    WM_COMMAND,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW,
+    SW_SHOWNORMAL, WM_COMMAND,
 };
 use windows::core::{BOOL, BSTR, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, w};
 
@@ -186,13 +186,14 @@ impl WorkspaceModule {
         // 先認領一次：工作區裡的每一項綁著哪個 Claude、哪個命令列要是現在的，才認得出掃到的哪些已經在裡面。
         self.track();
         let scan = Scan::now();
-        let windows = window_restore::list_windows(false);
+        // 縮小的也存：位置記還原後的那個，開回來也縮著。
+        let windows = window_restore::list_windows(true);
         let folders = explorer_folders();
         let mut items = Vec::new();
         let mut same = HashMap::new();
         self.captured.clear();
         for (hwnd, e) in &windows {
-            let maximized = unsafe { IsZoomed(HWND(*hwnd as _)) }.as_bool();
+            let state = window_state(*hwnd);
             let mut tabs: Vec<(i64, String, ItemKind, Binding)> = Vec::new();
             let terminal = is_terminal_window(*hwnd);
             for c in scan
@@ -258,7 +259,7 @@ impl WorkspaceModule {
                         }
                     }
                     self.captured.insert(id.clone(), binding);
-                    items.push(item_at(id, title, kind, e, maximized));
+                    items.push(item_at(id, title, kind, e, state));
                 }
                 continue;
             }
@@ -273,7 +274,7 @@ impl WorkspaceModule {
                         cwd: String::new(),
                         tab_of: (i > 0).then(|| owner.clone()),
                     };
-                    items.push(item_at(id, folder_label(folder), kind, e, maximized));
+                    items.push(item_at(id, folder_label(folder), kind, e, state));
                 }
                 continue;
             }
@@ -291,7 +292,7 @@ impl WorkspaceModule {
                     tab_of: None,
                 },
                 e,
-                maximized,
+                state,
             ));
         }
         let bytes =
@@ -548,7 +549,7 @@ impl Module for WorkspaceModule {
     }
 }
 
-fn item_at(id: String, title: String, kind: ItemKind, e: &Entry, maximized: bool) -> Item {
+fn item_at(id: String, title: String, kind: ItemKind, e: &Entry, state: WindowState) -> Item {
     Item {
         id,
         title,
@@ -557,7 +558,21 @@ fn item_at(id: String, title: String, kind: ItemKind, e: &Entry, maximized: bool
         top: e.top,
         width: e.width,
         height: e.height,
-        maximized,
+        state,
+    }
+}
+
+/// 存工作區時視窗的樣子（縮小的位置 `list_windows` 已經給還原後的那個）。
+fn window_state(hwnd: i64) -> WindowState {
+    let h = HWND(hwnd as _);
+    unsafe {
+        if IsIconic(h).as_bool() {
+            WindowState::Minimized
+        } else if IsZoomed(h).as_bool() {
+            WindowState::Maximized
+        } else {
+            WindowState::Normal
+        }
     }
 }
 
@@ -1028,7 +1043,7 @@ fn target_of(item: &Item) -> Target {
             width: item.width,
             height: item.height,
         },
-        maximized: item.maximized,
+        state: item.state,
     }
 }
 

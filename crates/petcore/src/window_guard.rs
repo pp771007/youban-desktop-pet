@@ -23,6 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsZoomed, OBJID_WINDOW, SW_MAXIMIZE, ShowWindow, WINEVENT_OUTOFCONTEXT,
 };
 
+use petkit::workspace::WindowState;
+
 use crate::log;
 use crate::window_restore::{self, Entry, Placed};
 
@@ -33,13 +35,16 @@ const MAX_PUT_BACKS: u32 = 5;
 #[derive(Clone)]
 pub struct Target {
     pub entry: Entry,
-    pub maximized: bool,
+    pub state: WindowState,
 }
 
-/// 搬到 `target`，要最大化的再放大。
+/// 搬到 `target`，要最大化的再放大；要縮小的縮著搬（已經縮小的不會先跳出來）。
 pub fn place(hwnd: HWND, target: &Target) -> Placed {
+    if target.state == WindowState::Minimized {
+        return window_restore::place_minimized(hwnd, &target.entry);
+    }
     let placed = window_restore::place(hwnd, &target.entry);
-    if target.maximized && !matches!(placed, Placed::Denied) {
+    if target.state == WindowState::Maximized && !matches!(placed, Placed::Denied) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_MAXIMIZE);
         }
@@ -47,8 +52,12 @@ pub fn place(hwnd: HWND, target: &Target) -> Placed {
     placed
 }
 
-/// 開始看著一個已經搬好的視窗。
+/// 開始看著一個已經搬好的視窗。縮小的不看：使用者從工作列點開它時滑鼠在工作列上，
+/// 認不出是使用者打開的，會被當成程式自己跳出來、又縮回去。
 pub fn watch(hwnd: HWND, target: Target) {
+    if target.state == WindowState::Minimized {
+        return;
+    }
     GUARD.with_borrow_mut(|g| g.watch(hwnd, target));
 }
 
@@ -78,11 +87,11 @@ enum Seen {
 
 /// 程式自己把視窗搬走了嗎（`home`：我們上次搬好之後它實際停的位置 —— 比的是實際停的地方，
 /// 不是記下的位置：視窗有最小尺寸、換到不同縮放的螢幕時，搬過去不會剛好等於記下的數字）。
-fn drifted(seen: Seen, home: Rect, maximized: bool) -> bool {
+fn drifted(seen: Seen, home: Rect, state: WindowState) -> bool {
     match seen {
         Seen::Hidden => false,
-        Seen::Maximized => !maximized,
-        Seen::Normal(r) => maximized || r != home,
+        Seen::Maximized => state != WindowState::Maximized,
+        Seen::Normal(r) => state != WindowState::Normal || r != home,
     }
 }
 
@@ -209,7 +218,7 @@ impl Guard {
             return None;
         }
         let w = &mut self.windows[i];
-        if !drifted(seen(hwnd), w.home, w.target.maximized) {
+        if !drifted(seen(hwnd), w.home, w.target.state) {
             return None;
         }
         w.put_backs += 1;
@@ -337,17 +346,18 @@ mod tests {
 
     #[test]
     fn only_a_window_the_program_moved_is_put_back() {
+        use WindowState::{Maximized, Normal};
         let home = (100, 100, 800, 600);
-        assert!(!drifted(Seen::Normal(home), home, false));
-        assert!(drifted(Seen::Normal((900, 400, 800, 600)), home, false));
-        assert!(drifted(Seen::Maximized, home, false), "maximized itself");
-        assert!(!drifted(Seen::Maximized, home, true));
+        assert!(!drifted(Seen::Normal(home), home, Normal));
+        assert!(drifted(Seen::Normal((900, 400, 800, 600)), home, Normal));
+        assert!(drifted(Seen::Maximized, home, Normal), "maximized itself");
+        assert!(!drifted(Seen::Maximized, home, Maximized));
         assert!(
-            drifted(Seen::Normal(home), home, true),
+            drifted(Seen::Normal(home), home, Maximized),
             "un-maximized itself"
         );
         assert!(
-            !drifted(Seen::Hidden, home, false),
+            !drifted(Seen::Hidden, home, Normal),
             "minimizing to the tray is left alone"
         );
     }
