@@ -12,7 +12,9 @@ use windows::core::{Error, Result};
 
 use crate::app::{anchor, window_size};
 use crate::behavior::{Emote, Env, Input, Pet, Pose};
-use crate::bubble::{Card, CardPainter, Scene as CardScene, Shown, Snooze, ZONES};
+use crate::bubble::{
+    Card, CardPainter, HOURS_PER_DAY, HourlyRain, Scene as CardScene, Shown, Snooze, ZONES,
+};
 use crate::card_stack;
 use crate::decide_note::{NoteHit, NotePainter, NoteScene, NoteText};
 use crate::decide_paper::{self, PaperButton, PaperPainter, PaperScene};
@@ -245,24 +247,33 @@ pub fn pet(out: &Path, dpi: u32) -> Result<()> {
     sheet.save(&wic, out)
 }
 
+/// 天氣框的降雨條：沒列到的鐘點降雨 10%，前 `past` 格已經過去。
+fn sample_rain(wet: &[(usize, u8)], past: usize) -> HourlyRain {
+    let mut chances = vec![Some(10); HOURS_PER_DAY];
+    for &(h, c) in wet {
+        chances[h] = Some(c);
+    }
+    HourlyRain { chances, past }
+}
+
 pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let gfx = Gfx::new()?;
     let wic = Wic::new()?;
     let mut painter = CardPainter::new(&gfx)?;
     let s = dpi as f32 / BASE_DPI;
     let samples = [
-        (Card::Confirm { title: "喝水時間".into(), time: "14:00".into(), snooze_open: false, icon: Icon::BellRing }, Some(0)),
-        (Card::Notice { title: "看看遠方，讓眼睛休息".into(), time: "14:30".into(), icon: Icon::BellRing }, None),
-        (Card::Notice { title: "已經連續用電腦 50 分鐘了，起來走走吧".into(), time: "15:20".into(), icon: Icon::Cup }, None),
-        (Card::Confirm { title: "再 3 天就是媽媽生日囉～".into(), time: "5/21（四） · 農曆四月初五 · 滿 60 年".into(), snooze_open: false, icon: Icon::Cake }, None),
-        (Card::Confirm { title: "繳信用卡費：這個月記得用網銀轉帳，順便確認自動扣款有沒有設定成功".into(), time: "10:30".into(), snooze_open: true, icon: Icon::BellRing }, None),
+        (Card::Confirm { title: "喝水時間".into(), time: "14:00".into(), snooze_open: false, icon: Icon::BellRing, rain: None }, Some(0)),
+        (Card::Notice { title: "看看遠方，讓眼睛休息".into(), time: "14:30".into(), icon: Icon::BellRing, rain: None }, None),
+        (Card::Notice { title: "已經連續用電腦 50 分鐘了，起來走走吧".into(), time: "15:20".into(), icon: Icon::Cup, rain: None }, None),
+        (Card::Confirm { title: "再 3 天就是媽媽生日囉～".into(), time: "5/21（四） · 農曆四月初五 · 滿 60 年".into(), snooze_open: false, icon: Icon::Cake, rain: None }, None),
+        (Card::Confirm { title: "繳信用卡費：這個月記得用網銀轉帳，順便確認自動扣款有沒有設定成功".into(), time: "10:30".into(), snooze_open: true, icon: Icon::BellRing, rain: None }, None),
         // 滑過框本身（完成、稍後之後的第三顆）：外框變深。
-        (Card::Confirm { title: "PR 有 2 則新留言，要你看一下".into(), time: "Claude・柚伴 · 14:02".into(), snooze_open: false, icon: Icon::MessageDots }, Some(2)),
-        (Card::Notice { title: "測試全部通過了".into(), time: "Codex・網站 · 14:05".into(), icon: Icon::MessageDots }, None),
+        (Card::Confirm { title: "PR 有 2 則新留言，要你看一下".into(), time: "Claude・柚伴 · 14:02".into(), snooze_open: false, icon: Icon::MessageDots, rain: None }, Some(2)),
+        (Card::Notice { title: "測試全部通過了".into(), time: "Codex・網站 · 14:05".into(), icon: Icon::MessageDots, rain: None }, None),
         // 天氣：最長的鄉鎮名稱＋最長的那句。
-        (Card::Notice { title: "今天晴時多雲耶～".into(), time: "西屯區 · 17～27 度 · 降雨 0%".into(), icon: Icon::CloudSun }, None),
-        (Card::Confirm { title: "明天早上和晚上可能有雷雨，記得帶傘喔～".into(), time: "那瑪夏區 · 18～24 度 · 降雨 100%".into(), snooze_open: false, icon: Icon::CloudLightning }, None),
-        (Card::Notice { title: "明天是大晴天，放假可以出去走走耶～".into(), time: "中正區 · 12～16 度 · 降雨 0%".into(), icon: Icon::Sun }, None),
+        (Card::Notice { title: "今天晴時多雲耶～".into(), time: "西屯區 · 17～27 度 · 降雨 0%".into(), icon: Icon::CloudSun, rain: Some(sample_rain(&[], 9)) }, None),
+        (Card::Confirm { title: "明天早上 11 點到下午 2 點可能有雷雨，記得帶傘喔～".into(), time: "那瑪夏區 · 18～24 度 · 降雨 100%".into(), snooze_open: false, icon: Icon::CloudLightning, rain: Some(sample_rain(&[(3, 40), (10, 40), (11, 90), (12, 100), (13, 80), (19, 60), (20, 30)], 0)) }, None),
+        (Card::Notice { title: "明天是大晴天，放假可以出去走走耶～".into(), time: "中正區 · 12～16 度 · 降雨 0%".into(), icon: Icon::Sun, rain: Some(sample_rain(&[], 0)) }, None),
         (
             Card::NoticeList {
                 rows: vec![
@@ -362,6 +373,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                     time: "Claude・柚伴 · 16:40".into(),
                     snooze_open: true,
                     icon: Icon::MessageDots,
+                    rain: None,
                 },
                 opens: false,
             }),
@@ -375,12 +387,14 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         time: "14:00".into(),
         snooze_open: false,
         icon: Icon::BellRing,
+        rain: None,
     };
     let relayed = |title: &str, time: &str| Card::Confirm {
         title: title.into(),
         time: time.into(),
         snooze_open: false,
         icon: Icon::MessageDots,
+        rain: None,
     };
     let behind = vec![
         relayed("PR 有 2 則新留言", "Claude · 14:02"),
@@ -393,6 +407,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             title: "測試全部通過了".into(),
             time: "Claude · 14:07".into(),
             icon: Icon::MessageDots,
+            rain: None,
         },
         opens: true,
     };
@@ -462,6 +477,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             time: "10:30".into(),
             snooze_open: false,
             icon: Icon::BellRing,
+            rain: None,
         },
         opens: false,
     };
@@ -501,6 +517,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                         title: title.clone(),
                         time: time.clone(),
                         icon: Icon::CloudSun,
+                        rain: None,
                     })
                     .collect(),
                 expanded: true,

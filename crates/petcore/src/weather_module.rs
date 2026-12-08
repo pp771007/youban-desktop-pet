@@ -6,14 +6,14 @@
 
 use std::path::PathBuf;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 use petkit::config::{Config, load_json, write_atomic};
 use petkit::ipc;
 use petkit::reminders::Style;
 use petkit::weather::{self, Cache, FetchError, Hour, RAIN_LIKELY, Sky, Summary, Town};
 use serde::{Deserialize, Serialize};
 
-use crate::bubble::{Card, CardAction, Tone};
+use crate::bubble::{Card, CardAction, HOURS_PER_DAY, HourlyRain, Tone};
 use crate::icons::Icon;
 use crate::log;
 use crate::modules::{Ctx, MenuRow, Module, ModuleEvent};
@@ -280,24 +280,30 @@ impl WeatherModule {
                 (s, colder, self.day_off_tomorrow(today))
             }
         };
-        let when = wet_when(hours, from, until, summary.sky);
+        let when = wet_when(hours, from, until, summary.sky, day);
         let title = line(day, &summary, when, colder, day_off);
         let caption = format!(
             "{} · {}～{} 度 · 降雨 {}%",
             town.name, summary.min, summary.max, summary.rain_chance
         );
         let icon = sky_icon(summary.sky);
+        let rain = Some(match day {
+            Day::Today => hourly_rain(hours, today, now.hour() as usize),
+            Day::Tomorrow => hourly_rain(hours, today + TimeDelta::days(1), 0),
+        });
         Some(match config.weather_style {
             Style::Confirm => Card::Confirm {
                 title,
                 time: caption,
                 snooze_open: false,
                 icon,
+                rain,
             },
             Style::Notice => Card::Notice {
                 title,
                 time: caption,
                 icon,
+                rain,
             },
         })
     }
@@ -349,30 +355,77 @@ fn mean(s: &Summary) -> i32 {
     (s.min + s.max) / 2
 }
 
-/// 會下雨（打雷、下雪）時講是哪個時段。晚上那段算到午夜：九點後叫牠講今天，看的是到午夜。
-const PERIODS: [(&str, i64, i64); 3] = [("早上", 6, 12), ("下午", 12, 18), ("晚上", 18, 24)];
-
-/// `sky` 落在 `[from, until)` 的哪幾段：三段都有就是「一整天都」，不然列出那幾段；不會下東西就是空的。
-/// 一段算不算照 `weather::summarize`（那段的降雨機率不夠高的雨不算），句子才不會跟圖示、標題對不上。
-fn wet_when(hours: &[Hour], from: NaiveDateTime, until: NaiveDateTime, sky: Sky) -> String {
+/// `sky`（雨、雷雨、雪）在 `[from, until)` 從幾點下到幾點，接在「今天／明天」後面：「下午 2～5 點」。
+/// 斷斷續續好幾段只講最早那段，其他的看框上的降雨條；整段都在下就是「一整天都」（明天）或「接下來都」（今天）。
+/// 一小時算不算照 `weather::summarize`（降雨機率不夠高的雨不算），句子才不會跟圖示、標題對不上。
+fn wet_when(
+    hours: &[Hour],
+    from: NaiveDateTime,
+    until: NaiveDateTime,
+    sky: Sky,
+    day: Day,
+) -> String {
     if !sky.wet() {
         return String::new();
     }
-    let midnight = from.date().and_hms_opt(0, 0, 0).expect("valid hour");
-    let wet: Vec<&str> = PERIODS
-        .into_iter()
-        .filter(|&(_, start, end)| {
-            let a = from.max(midnight + TimeDelta::hours(start));
-            let b = until.min(midnight + TimeDelta::hours(end));
-            a < b && weather::summarize(hours, a, b).is_some_and(|p| p.sky == sky)
-        })
-        .map(|(name, ..)| name)
+    let mut span: Vec<&Hour> = hours
+        .iter()
+        .filter(|h| h.at >= from && h.at < until)
         .collect();
-    if wet.len() == PERIODS.len() {
-        "一整天都".to_owned()
-    } else {
-        wet.join("和")
+    span.sort_by_key(|h| h.at);
+    let wet = |h: &Hour| h.sky == sky && !(sky == Sky::Rain && h.rain_chance < RAIN_LIKELY);
+    let Some(start) = span.iter().position(|h| wet(h)) else {
+        return String::new();
+    };
+    let end = span[start..]
+        .iter()
+        .position(|h| !wet(h))
+        .map_or(span.len(), |n| start + n);
+    if start == 0 && end == span.len() {
+        return match day {
+            Day::Today => "接下來都",
+            Day::Tomorrow => "一整天都",
+        }
+        .to_owned();
     }
+    let a = span[start].at.hour();
+    let b = span[end - 1].at.hour() + 1;
+    let (wa, wb) = (hour_word(a), hour_word(b - 1));
+    if wa == wb {
+        format!("{wa} {}～{} 點", clock(a), clock(b))
+    } else {
+        format!("{wa} {} 點到{wb} {} 點", clock(a), clock(b))
+    }
+}
+
+/// 鐘點前面的「早上」「下午」：結束的鐘點跟著最後下雨那一小時，「下午 2～6 點」而不是「下午 2 點到晚上 6 點」。
+fn hour_word(hour: u32) -> &'static str {
+    match hour {
+        0..=5 => "凌晨",
+        6..=11 => "早上",
+        12 => "中午",
+        13..=17 => "下午",
+        _ => "晚上",
+    }
+}
+
+/// 12 小時制的鐘點（0 點、12 點、24 點都念 12）。
+fn clock(hour: u32) -> u32 {
+    match hour % 12 {
+        0 => 12,
+        h => h,
+    }
+}
+
+/// 那一天 0～24 點每小時的降雨機率；講今天時，現在這一小時以前的算已經過去。
+fn hourly_rain(hours: &[Hour], date: NaiveDate, past: usize) -> HourlyRain {
+    let chances = (0..HOURS_PER_DAY)
+        .map(|h| {
+            let at = date.and_hms_opt(h as u32, 0, 0)?;
+            hours.iter().find(|x| x.at == at).map(|x| x.rain_chance)
+        })
+        .collect();
+    HourlyRain { chances, past }
 }
 
 /// 框上那句：天氣（會下東西的話加上 `when` 時段），加上最要緊的一個提醒（帶傘 > 變冷 > 放假）。
@@ -841,22 +894,54 @@ mod tests {
                 })
                 .collect()
         };
-        let tomorrow = |hours: &[Hour]| wet_when(hours, at(2, 6, 0), at(2, 21, 0), Sky::Rain);
-        assert_eq!(tomorrow(&day(&[14, 15])), "下午");
-        assert_eq!(tomorrow(&day(&[9, 19])), "早上和晚上");
-        assert_eq!(tomorrow(&day(&[10, 13, 20])), "一整天都");
-        // 下午兩點叫牠講今天：早上已經過了，只講剩下的。
+        let tomorrow =
+            |hours: &[Hour]| wet_when(hours, at(2, 6, 0), at(2, 21, 0), Sky::Rain, Day::Tomorrow);
+        assert_eq!(tomorrow(&day(&[14, 15, 16])), "下午 2～5 點");
+        assert_eq!(tomorrow(&day(&[16, 17])), "下午 4～6 點");
+        assert_eq!(tomorrow(&day(&[11, 12, 13])), "早上 11 點到下午 2 點");
+        // 斷斷續續：只講最早那段（其他的看降雨條）。
+        assert_eq!(tomorrow(&day(&[9, 19])), "早上 9～10 點");
+        assert_eq!(tomorrow(&day(&(6..21).collect::<Vec<_>>())), "一整天都");
+        // 下午兩點叫牠講今天：早上已經過了，只講剩下的；剩下的全在下就是「接下來都」。
         assert_eq!(
-            wet_when(&day(&[9, 19]), at(2, 14, 0), at(2, 21, 0), Sky::Rain),
-            "晚上"
+            wet_when(
+                &day(&[9, 19]),
+                at(2, 14, 0),
+                at(2, 21, 0),
+                Sky::Rain,
+                Day::Today
+            ),
+            "晚上 7～8 點"
+        );
+        assert_eq!(
+            wet_when(
+                &day(&(14..21).collect::<Vec<_>>()),
+                at(2, 14, 0),
+                at(2, 21, 0),
+                Sky::Rain,
+                Day::Today
+            ),
+            "接下來都"
         );
         // 晚上九點後講今天，看到午夜。
         assert_eq!(
-            wet_when(&day(&[22]), at(2, 21, 30), at(3, 0, 0), Sky::Rain),
-            "晚上"
+            wet_when(
+                &day(&[23]),
+                at(2, 21, 30),
+                at(3, 0, 0),
+                Sky::Rain,
+                Day::Today
+            ),
+            "晚上 11～12 點"
         );
         assert_eq!(
-            wet_when(&day(&[14]), at(2, 6, 0), at(2, 21, 0), Sky::Cloudy),
+            wet_when(
+                &day(&[14]),
+                at(2, 6, 0),
+                at(2, 21, 0),
+                Sky::Cloudy,
+                Day::Tomorrow
+            ),
             ""
         );
 
@@ -865,11 +950,20 @@ mod tests {
         let c = config();
         write_cache(&p, Some(at(1, 20, 0)), None);
         let m = WeatherModule::new(reopen(&p), &c, at(1, 20, 0));
-        let title = match m.card(Day::Tomorrow, &c, at(1, 20, 0)) {
-            Some(Card::Notice { title, .. } | Card::Confirm { title, .. }) => title,
+        let shown = |day: Day, now: NaiveDateTime| match m.card(day, &c, now) {
+            Some(Card::Notice { title, rain, .. } | Card::Confirm { title, rain, .. }) => {
+                (title, rain.expect("weather card has the rain strip"))
+            }
             other => panic!("unexpected card {other:?}"),
         };
+        let (title, rain) = shown(Day::Tomorrow, at(1, 20, 0));
         assert_eq!(title, "明天一整天都會下雨，記得帶傘喔～");
+        // 降雨條是明天 0～24 點、一格都還沒過；`write_cache` 只到 12/3，12/2 每小時都有。
+        assert_eq!(rain.chances, vec![Some(60); HOURS_PER_DAY]);
+        assert_eq!(rain.past, 0);
+        // 講今天：現在這一小時以前的算過去了。
+        let (_, rain) = shown(Day::Today, at(1, 14, 30));
+        assert_eq!((rain.chances[0], rain.past), (Some(0), 14));
     }
 
     #[test]

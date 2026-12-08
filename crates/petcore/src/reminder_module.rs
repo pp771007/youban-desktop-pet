@@ -178,11 +178,13 @@ impl Entry<'_> {
                         time,
                         snooze_open: false,
                         icon: Icon::BellRing,
+                        rain: None,
                     },
                     Style::Notice => Card::Notice {
                         title,
                         time,
                         icon: Icon::BellRing,
+                        rain: None,
                     },
                 }
             }
@@ -216,6 +218,7 @@ impl Entry<'_> {
                     time,
                     snooze_open: false,
                     icon: Icon::Cake,
+                    rain: None,
                 }
             }
         }
@@ -549,7 +552,8 @@ mod tests {
                 Card::Notice {
                     title: "提醒a".into(),
                     time: "09:00".into(),
-                    icon: Icon::BellRing
+                    icon: Icon::BellRing,
+                    rain: None,
                 }
             )]
         );
@@ -587,7 +591,8 @@ mod tests {
                     title: "提醒a".into(),
                     time: "09:00".into(),
                     snooze_open: false,
-                    icon: Icon::BellRing
+                    icon: Icon::BellRing,
+                    rain: None,
                 }
             )]
         );
@@ -802,6 +807,7 @@ mod tests {
                     time: "3/5（四） · 滿 60 年".into(),
                     snooze_open: false,
                     icon: Icon::Cake,
+                    rain: None,
                 },
             )]
         };
@@ -841,7 +847,8 @@ mod tests {
                     title: "提醒c".into(),
                     time: "08:00".into(),
                     snooze_open: false,
-                    icon: Icon::BellRing
+                    icon: Icon::BellRing,
+                    rain: None,
                 }
             )]
         );

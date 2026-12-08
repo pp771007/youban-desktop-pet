@@ -312,6 +312,7 @@ mod tests {
             time: "14:00".into(),
             snooze_open: false,
             icon: Icon::BellRing,
+            rain: None,
         }
     }
 
@@ -320,6 +321,7 @@ mod tests {
             title: title.into(),
             time: "14:00".into(),
             icon: Icon::MessageDots,
+            rain: None,
         }
     }
 

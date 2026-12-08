@@ -1710,12 +1710,18 @@ impl App {
                             time,
                             snooze_open: false,
                             icon,
+                            rain: None,
                         },
                     ),
                     Style::Notice => self.enqueue(
                         "core",
                         "test-notice".into(),
-                        Card::Notice { title, time, icon },
+                        Card::Notice {
+                            title,
+                            time,
+                            icon,
+                            rain: None,
+                        },
                     ),
                 }
             }
@@ -3125,11 +3131,13 @@ impl App {
                     time,
                     snooze_open: false,
                     icon: REST_CARD_ICON,
+                    rain: None,
                 },
                 Style::Notice => Card::Notice {
                     title: text,
                     time,
                     icon: REST_CARD_ICON,
+                    rain: None,
                 },
             };
             self.enqueue(CORE_OWNER, REST_CARD_KEY.into(), card);
@@ -3308,6 +3316,7 @@ impl App {
                     time: "12:00".into(),
                     snooze_open: false,
                     icon: Icon::BellRing,
+                    rain: None,
                 },
             ),
             Action::OpenSnooze => self.card_press(Press::Front(CardAction::OpenSnooze)),
@@ -4057,6 +4066,7 @@ mod tests {
             time: "15:20".into(),
             snooze_open: false,
             icon: REST_CARD_ICON,
+            rain: None,
         };
         let state = RuntimeState {
             cards: vec![SavedCard {
@@ -4091,6 +4101,7 @@ mod tests {
             time: "11/24 15:20".into(),
             snooze_open: false,
             icon: REST_CARD_ICON,
+            rain: None,
         };
         assert_eq!(
             restore_core_card(REST_CARD_KEY, card, rest_at, day(25, 8, 0)),

@@ -165,11 +165,13 @@ impl FocusModule {
                 time,
                 snooze_open: false,
                 icon: Icon::BellRing,
+                rain: None,
             },
             Style::Notice => Card::Notice {
                 title,
                 time,
                 icon: Icon::BellRing,
+                rain: None,
             },
         };
         ctx.card(CARD_KEY, card);

@@ -89,6 +89,16 @@ const CHIP_GAP_DIP: f32 = 2.0;
 /// 清單隔一則鋪一層淡底，一則換好幾行時才分得出哪幾行是同一則。
 /// 用滑過的底色調淡：深淺兩套都看得出來，又比滑過去的淡。
 const STRIPE_ALPHA: f32 = 0.6;
+/// 逐小時的降雨條：格子多高、格子間隔、跟標題隔多遠、底下的鐘點標在哪幾點（`HOURS_PER_DAY` 是最右邊）。
+const RAIN_CELL_DIP: f32 = 8.0;
+const RAIN_GAP_DIP: f32 = 1.5;
+/// 格子的圓角：格子跟高差不多寬，圓角太大會變成一排圓點，看不出是一條連續的時間。
+const RAIN_RADIUS_DIP: f32 = 1.5;
+const RAIN_TOP_DIP: f32 = theme::SPACE_2;
+const RAIN_TICKS: [usize; 5] = [0, 6, 12, 18, HOURS_PER_DAY];
+pub const HOURS_PER_DAY: usize = 24;
+/// 已經過去或沒有預報的鐘點：整格畫淡，條子不縮短，刻度每次都在同一個位置。
+const RAIN_PAST_ALPHA: f32 = 0.45;
 
 /// 小一號的次要鈕排得下 `text_w` 寬的字要多寬（含箭頭與左右留白）。
 fn chip_width(text_w: f32, s: f32) -> f32 {
@@ -120,12 +130,17 @@ pub enum Card {
         time: String,
         snooze_open: bool,
         icon: Icon,
+        /// 標題底下的逐小時降雨條（天氣框才有）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rain: Option<HourlyRain>,
     },
     /// 提示框：跟確認框同樣子但沒有按鈕，過一會兒自己消失、按 ✕ 也收掉。
     Notice {
         title: String,
         time: String,
         icon: Icon,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rain: Option<HourlyRain>,
     },
     Missed {
         rows: Vec<(String, String)>,
@@ -144,6 +159,15 @@ pub enum Card {
     },
     /// 桌寵講的話：沒有圖示，寬度跟著字數，右邊一顆跟提示框一樣倒數的 ✕；點 ✕ 或框本身都收掉（`Dismiss`）。
     Speech { text: String },
+}
+
+/// 一天 0～24 點每小時的降雨機率（%），畫成一排格子：越可能下雨顏色越深。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HourlyRain {
+    /// `HOURS_PER_DAY` 格，`None` 是那一小時沒有預報。
+    pub chances: Vec<Option<u8>>,
+    /// 前幾格已經過去了（講今天的時候）。
+    pub past: usize,
 }
 
 impl Card {
@@ -408,10 +432,19 @@ struct Block {
     glyphs: Vec<(Vector2, Icon)>,
     /// 清單隔一則的淡底（都在內容那段裡）。
     stripes: Vec<D2D_RECT_F>,
+    /// 逐小時降雨條的格子（在內容那段下面）。
+    rain: Vec<RainCell>,
     /// 內容那段（清單、長標題）：太高時只有它削矮、捲動，上面的標題列與下面的按鈕不動。
     region: Option<Region>,
     /// 內容那段被削矮了：露出哪裡、捲到哪。
     scroll: Option<Scroll>,
+}
+
+/// 降雨條的一格：位置、降雨機率（0～1，拿來當強調色的濃度）、是不是已經過去或沒有預報。
+struct RainCell {
+    rect: D2D_RECT_F,
+    chance: f32,
+    faded: bool,
 }
 
 /// 一塊框裡內容那段整段排開時的範圍，與哪幾個字、小圖示屬於它。
@@ -498,6 +531,12 @@ fn fit(block: &mut Block, buttons: &mut [Button], cap: Option<f32>, offset: f32)
     for stripe in &mut block.stripes {
         stripe.top -= offset;
         stripe.bottom -= offset;
+    }
+    for cell in &mut block.rain {
+        if cell.rect.top >= below {
+            cell.rect.top -= cut;
+            cell.rect.bottom -= cut;
+        }
     }
     for b in buttons {
         let dy = if b.rect.top >= r.top && b.rect.bottom <= r.bottom + 0.5 {
@@ -911,6 +950,60 @@ impl CardPainter {
         })
     }
 
+    /// 逐小時降雨條：從 (`left`, `y`) 排到 `right`，底下標鐘點（字放進 `texts`）。回傳格子與排到哪裡。
+    fn rain_strip(
+        &mut self,
+        rain: &HourlyRain,
+        left: f32,
+        right: f32,
+        y: f32,
+        s: f32,
+        texts: &mut Vec<(IDWriteTextLayout, Vector2, Ink)>,
+    ) -> Result<(Vec<RainCell>, f32)> {
+        let caption = self
+            .formats
+            .as_ref()
+            .expect("formats ready")
+            .caption
+            .clone();
+        let gap = RAIN_GAP_DIP * s;
+        let cell_w = (right - left - gap * (HOURS_PER_DAY as f32 - 1.0)) / HOURS_PER_DAY as f32;
+        let bottom = y + RAIN_CELL_DIP * s;
+        let cells = (0..HOURS_PER_DAY)
+            .map(|h| {
+                let chance = rain.chances.get(h).copied().flatten();
+                let x = left + h as f32 * (cell_w + gap);
+                RainCell {
+                    rect: D2D_RECT_F {
+                        left: x,
+                        top: y,
+                        right: x + cell_w,
+                        bottom,
+                    },
+                    chance: f32::from(chance.unwrap_or(0)) / 100.0,
+                    faded: chance.is_none() || h < rain.past,
+                }
+            })
+            .collect();
+        let label_y = bottom + theme::SPACE_1 * s;
+        let mut label_h: f32 = 0.0;
+        for hour in RAIN_TICKS {
+            let (t, w, h) = self.text(&hour.to_string(), &caption, right - left, Some(1.0))?;
+            // 0 靠左、24 靠右，中間的對準那個鐘點的格線。
+            let at = left + (right - left) * hour as f32 / HOURS_PER_DAY as f32;
+            let x = if hour == 0 {
+                left
+            } else if hour == HOURS_PER_DAY {
+                right - w
+            } else {
+                at - w / 2.0
+            };
+            texts.push((t, Vector2 { X: x, Y: label_y }, Ink::Muted));
+            label_h = label_h.max(h);
+        }
+        Ok((cells, label_y + label_h))
+    }
+
     /// 一個框；左上角在 (`x0`, `y0`)。版型：左上角一個圓形圖示，文字排在它右邊，按鈕橫跨整個框的寬度。
     /// `reserve`：標題右邊再讓出多寬（給 ✕）。`cap`、`offset`：內容那段最高多高、捲到哪（見 `fit`）。
     #[allow(clippy::too_many_arguments)]
@@ -944,6 +1037,7 @@ impl CardPainter {
         let mut y = top;
         let mut texts = Vec::new();
         let mut stripes = Vec::new();
+        let mut rain_cells = Vec::new();
         let f = self.formats.as_ref().expect("formats ready");
         let (caption, body_bold, subtitle, title_fmt) = (
             f.caption.clone(),
@@ -1067,6 +1161,7 @@ impl CardPainter {
                 time,
                 snooze_open,
                 icon,
+                rain,
             } => {
                 // 「稍後」展開時，時間那一行的右邊放「‹ 返回」，按錯了回得去。鈕比字高，上下多出來的伸進框的留白。
                 let mut time_w = text_w;
@@ -1098,7 +1193,20 @@ impl CardPainter {
                 let (t, _, h) = self.text(title, &title_fmt, text_w, None)?;
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Text));
                 mark(y, y + h, texts.len() - 1, &texts);
-                y = (y + h).max(tile_rect.bottom) + theme::SPACE_4 * s;
+                y += h;
+                if let Some(r) = rain {
+                    let (cells, bottom) = self.rain_strip(
+                        r,
+                        text_left,
+                        left + inner_w,
+                        y + RAIN_TOP_DIP * s,
+                        s,
+                        &mut texts,
+                    )?;
+                    rain_cells = cells;
+                    y = bottom;
+                }
+                y = y.max(tile_rect.bottom) + theme::SPACE_4 * s;
                 let items = if *snooze_open {
                     snooze
                         .0
@@ -1114,14 +1222,32 @@ impl CardPainter {
                 y = button_row(y, items, buttons);
                 (*icon, Tint::Accent)
             }
-            Card::Notice { title, time, icon } => {
+            Card::Notice {
+                title,
+                time,
+                icon,
+                rain,
+            } => {
                 let (t, _, h) = self.text(time, &caption, text_w, None)?;
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Muted));
                 y += h;
                 let (t, _, h) = self.text(title, &title_fmt, text_w, None)?;
                 texts.push((t, Vector2 { X: text_left, Y: y }, Ink::Text));
                 mark(y, y + h, texts.len() - 1, &texts);
-                y = (y + h).max(tile_rect.bottom);
+                y += h;
+                if let Some(r) = rain {
+                    let (cells, bottom) = self.rain_strip(
+                        r,
+                        text_left,
+                        left + inner_w,
+                        y + RAIN_TOP_DIP * s,
+                        s,
+                        &mut texts,
+                    )?;
+                    rain_cells = cells;
+                    y = bottom;
+                }
+                y = y.max(tile_rect.bottom);
                 (*icon, Tint::Accent)
             }
             Card::Missed { rows, more } => {
@@ -1241,6 +1367,7 @@ impl CardPainter {
             tile: Some((tile_rect, tile.0, tile.1)),
             glyphs: Vec::new(),
             stripes,
+            rain: rain_cells,
             region,
             scroll: None,
         };
@@ -1376,6 +1503,7 @@ impl CardPainter {
             tile: None,
             glyphs,
             stripes: Vec::new(),
+            rain: Vec::new(),
             region,
             scroll: None,
         };
@@ -1457,6 +1585,7 @@ impl CardPainter {
             tile: None,
             glyphs: Vec::new(),
             stripes: Vec::new(),
+            rain: Vec::new(),
             region: Some(Region {
                 top: at.Y,
                 bottom: at.Y + h,
@@ -1636,6 +1765,22 @@ impl CardPainter {
                     }
                     if clip.is_some() {
                         rt.PopAxisAlignedClip();
+                    }
+                }
+                // 降雨條：每格先鋪外框色當底（下沉的底色在深色主題跟框底分不出來），再疊一層濃度等於降雨機率的強調色。
+                for cell in &block.rain {
+                    let alpha = if cell.faded { RAIN_PAST_ALPHA } else { 1.0 };
+                    let r = RAIN_RADIUS_DIP * s;
+                    let shape = D2D1_ROUNDED_RECT {
+                        rect: cell.rect,
+                        radiusX: r,
+                        radiusY: r,
+                    };
+                    brush.SetColor(&palette.border.with_alpha(alpha));
+                    rt.FillRoundedRectangle(&shape, &*brush);
+                    if cell.chance > 0.0 {
+                        brush.SetColor(&palette.accent.with_alpha(cell.chance * alpha));
+                        rt.FillRoundedRectangle(&shape, &*brush);
                     }
                 }
                 // 清單列滑過的底色在字的下面。
@@ -1988,7 +2133,9 @@ fn row_parts(card: &Card) -> (Icon, String, String, bool) {
             format!("{} 則", rows.len() + more),
             false,
         ),
-        Card::Notice { title, time, icon } => (*icon, title.clone(), time.clone(), false),
+        Card::Notice {
+            title, time, icon, ..
+        } => (*icon, title.clone(), time.clone(), false),
         Card::NoticeList { rows, more, .. } => (
             Icon::MessageDots,
             format!("有 {} 件事要跟你說喔～", rows.len() + more),

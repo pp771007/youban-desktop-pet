@@ -58,6 +58,7 @@ impl Message {
             time: self.time_line(now),
             snooze_open: false,
             icon: ICON,
+            rain: None,
         }
     }
 
@@ -66,6 +67,7 @@ impl Message {
             title: self.title.clone(),
             time: self.time_line(now),
             icon: ICON,
+            rain: None,
         }
     }
 }
@@ -507,6 +509,7 @@ mod tests {
                     time: "Claude · 14:02".into(),
                     snooze_open: false,
                     icon: ICON,
+                    rain: None,
                 }
             )]
         );
@@ -559,6 +562,7 @@ mod tests {
                 time: format!("AI{MAX_SHOWN} · 09:00"),
                 snooze_open: false,
                 icon: ICON,
+                rain: None,
             }
         );
         // 提示框收掉就看過了，不會再跳。
@@ -676,6 +680,7 @@ mod tests {
             time: String::new(),
             snooze_open: false,
             icon: ICON,
+            rain: None,
         };
         let back = m.restore_card("#2", card, dt(25, 8, 0)).unwrap();
         assert!(
