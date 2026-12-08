@@ -1329,8 +1329,8 @@ function renderWindows(page) {
   page.append(h('div', { class: 'page-head' },
     featureTitle('windowRestore'),
     h('div', { class: 'row' },
-      h('button', { class: 'btn btn-secondary', disabled: !state.coreRunning, onclick: () => act('restoreLayout', '已恢復') }, icon('rotate-ccw'), '恢復位置'),
-      h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => act('saveLayout', '已記住目前位置') }, icon('save'), '記住目前位置'))));
+      h('button', { class: 'btn btn-secondary', disabled: !state.coreRunning, onclick: () => act('restoreLayout', '已恢復') }, icon('window-return'), '恢復位置'),
+      h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => act('saveLayout', '已記住目前位置') }, icon('window-pin'), '記住目前位置'))));
   page.append(moreSettings('windows', '記住新視窗、自動搬回時的通知', [
     settingRow('記住新視窗時說一聲', configSwitch('announceNewWindows', '記住新視窗時說一聲')),
     settingRow('自動搬回時跳通知', configSwitch('announceRestore', '自動搬回時跳通知')),
