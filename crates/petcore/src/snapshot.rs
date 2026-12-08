@@ -261,7 +261,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         (Card::Notice { title: "測試全部通過了".into(), time: "Codex・網站 · 14:05".into(), icon: Icon::MessageDots }, None),
         // 天氣：最長的鄉鎮名稱＋最長的那句。
         (Card::Notice { title: "今天晴時多雲耶～".into(), time: "西屯區 · 17～27 度 · 降雨 0%".into(), icon: Icon::CloudSun }, None),
-        (Card::Confirm { title: "明天可能有雷雨，記得帶傘喔～".into(), time: "那瑪夏區 · 18～24 度 · 降雨 100%".into(), snooze_open: false, icon: Icon::CloudLightning }, None),
+        (Card::Confirm { title: "明天早上和晚上可能有雷雨，記得帶傘喔～".into(), time: "那瑪夏區 · 18～24 度 · 降雨 100%".into(), snooze_open: false, icon: Icon::CloudLightning }, None),
         (Card::Notice { title: "明天是大晴天，放假可以出去走走耶～".into(), time: "中正區 · 12～16 度 · 降雨 0%".into(), icon: Icon::Sun }, None),
         (
             Card::NoticeList {
