@@ -526,6 +526,8 @@ fn fit(block: &mut Block, buttons: &mut [Button], cap: Option<f32>, offset: f32)
     for (i, (at, _)) in block.glyphs.iter_mut().enumerate() {
         if r.glyphs.contains(&i) {
             at.Y -= offset;
+        } else if at.Y >= below {
+            at.Y -= cut;
         }
     }
     for stripe in &mut block.stripes {
@@ -950,7 +952,9 @@ impl CardPainter {
         })
     }
 
-    /// 逐小時降雨條：從 (`left`, `y`) 排到 `right`，底下標鐘點（字放進 `texts`）。回傳格子與排到哪裡。
+    /// 逐小時降雨條：從 (`left`, `y`) 排到 `right`，最前面一個雨滴（放進 `glyphs`，看得出是降雨機率），
+    /// 底下標鐘點（字放進 `texts`）。回傳格子與排到哪裡。
+    #[allow(clippy::too_many_arguments)]
     fn rain_strip(
         &mut self,
         rain: &HourlyRain,
@@ -959,6 +963,7 @@ impl CardPainter {
         y: f32,
         s: f32,
         texts: &mut Vec<(IDWriteTextLayout, Vector2, Ink)>,
+        glyphs: &mut Vec<(Vector2, Icon)>,
     ) -> Result<(Vec<RainCell>, f32)> {
         let caption = self
             .formats
@@ -966,6 +971,15 @@ impl CardPainter {
             .expect("formats ready")
             .caption
             .clone();
+        let glyph = ROW_GLYPH_DIP * s;
+        glyphs.push((
+            Vector2 {
+                X: left,
+                Y: y + (RAIN_CELL_DIP * s - glyph) / 2.0,
+            },
+            Icon::Droplet,
+        ));
+        let left = left + glyph + theme::SPACE_1 * s;
         let gap = RAIN_GAP_DIP * s;
         let cell_w = (right - left - gap * (HOURS_PER_DAY as f32 - 1.0)) / HOURS_PER_DAY as f32;
         let bottom = y + RAIN_CELL_DIP * s;
@@ -1038,6 +1052,7 @@ impl CardPainter {
         let mut texts = Vec::new();
         let mut stripes = Vec::new();
         let mut rain_cells = Vec::new();
+        let mut rain_glyphs = Vec::new();
         let f = self.formats.as_ref().expect("formats ready");
         let (caption, body_bold, subtitle, title_fmt) = (
             f.caption.clone(),
@@ -1202,6 +1217,7 @@ impl CardPainter {
                         y + RAIN_TOP_DIP * s,
                         s,
                         &mut texts,
+                        &mut rain_glyphs,
                     )?;
                     rain_cells = cells;
                     y = bottom;
@@ -1243,6 +1259,7 @@ impl CardPainter {
                         y + RAIN_TOP_DIP * s,
                         s,
                         &mut texts,
+                        &mut rain_glyphs,
                     )?;
                     rain_cells = cells;
                     y = bottom;
@@ -1365,7 +1382,7 @@ impl CardPainter {
             },
             texts,
             tile: Some((tile_rect, tile.0, tile.1)),
-            glyphs: Vec::new(),
+            glyphs: rain_glyphs,
             stripes,
             rain: rain_cells,
             region,

@@ -59,6 +59,7 @@ pub enum Icon {
     LayoutGrid,
     WindowPin,
     WindowReturn,
+    Droplet,
 }
 
 impl Icon {
@@ -101,6 +102,7 @@ impl Icon {
             Icon::LayoutGrid => include_str!("../../petsettings/ui/icons/layout-grid.svg"),
             Icon::WindowPin => include_str!("../../petsettings/ui/icons/window-pin.svg"),
             Icon::WindowReturn => include_str!("../../petsettings/ui/icons/window-return.svg"),
+            Icon::Droplet => include_str!("../../petsettings/ui/icons/droplet.svg"),
         }
     }
 }

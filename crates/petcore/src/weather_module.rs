@@ -287,10 +287,10 @@ impl WeatherModule {
             town.name, summary.min, summary.max, summary.rain_chance
         );
         let icon = sky_icon(summary.sky);
-        let rain = Some(match day {
+        let rain = match day {
             Day::Today => hourly_rain(hours, today, now.hour() as usize),
             Day::Tomorrow => hourly_rain(hours, today + TimeDelta::days(1), 0),
-        });
+        };
         Some(match config.weather_style {
             Style::Confirm => Card::Confirm {
                 title,
@@ -418,14 +418,18 @@ fn clock(hour: u32) -> u32 {
 }
 
 /// 那一天 0～24 點每小時的降雨機率；講今天時，現在這一小時以前的算已經過去。
-fn hourly_rain(hours: &[Hour], date: NaiveDate, past: usize) -> HourlyRain {
-    let chances = (0..HOURS_PER_DAY)
+/// 還沒過的鐘點都是 0（或沒有預報）就不畫：一整排空格子什麼都沒講，第二行的「降雨 0%」已經講了。
+fn hourly_rain(hours: &[Hour], date: NaiveDate, past: usize) -> Option<HourlyRain> {
+    let chances: Vec<Option<u8>> = (0..HOURS_PER_DAY)
         .map(|h| {
             let at = date.and_hms_opt(h as u32, 0, 0)?;
             hours.iter().find(|x| x.at == at).map(|x| x.rain_chance)
         })
         .collect();
-    HourlyRain { chances, past }
+    chances[past.min(HOURS_PER_DAY)..]
+        .iter()
+        .any(|c| c.is_some_and(|c| c > 0))
+        .then_some(HourlyRain { chances, past })
 }
 
 /// 框上那句：天氣（會下東西的話加上 `when` 時段），加上最要緊的一個提醒（帶傘 > 變冷 > 放假）。
@@ -952,18 +956,21 @@ mod tests {
         let m = WeatherModule::new(reopen(&p), &c, at(1, 20, 0));
         let shown = |day: Day, now: NaiveDateTime| match m.card(day, &c, now) {
             Some(Card::Notice { title, rain, .. } | Card::Confirm { title, rain, .. }) => {
-                (title, rain.expect("weather card has the rain strip"))
+                (title, rain)
             }
             other => panic!("unexpected card {other:?}"),
         };
         let (title, rain) = shown(Day::Tomorrow, at(1, 20, 0));
         assert_eq!(title, "明天一整天都會下雨，記得帶傘喔～");
+        let rain = rain.expect("a rainy day has the rain strip");
         // 降雨條是明天 0～24 點、一格都還沒過；`write_cache` 只到 12/3，12/2 每小時都有。
         assert_eq!(rain.chances, vec![Some(60); HOURS_PER_DAY]);
         assert_eq!(rain.past, 0);
-        // 講今天：現在這一小時以前的算過去了。
-        let (_, rain) = shown(Day::Today, at(1, 14, 30));
-        assert_eq!((rain.chances[0], rain.past), (Some(0), 14));
+        // 12/1 一整天降雨 0%：不畫降雨條。
+        assert_eq!(shown(Day::Today, at(1, 14, 30)).1, None);
+        // 隔天講今天：現在這一小時以前的算過去了。
+        let (_, rain) = shown(Day::Today, at(2, 14, 30));
+        assert_eq!(rain.map(|r| r.past), Some(14));
     }
 
     #[test]
