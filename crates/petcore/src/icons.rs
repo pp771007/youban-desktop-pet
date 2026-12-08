@@ -29,8 +29,6 @@ pub enum Icon {
     PawPrint,
     Cookie,
     Ball,
-    Save,
-    RotateCcw,
     Settings,
     Power,
     /// 使用者的狀態檔裡可能寫的是 `CircleCheck`（跟打勾合併前的圓框打勾）：拿掉 `alias` 那張卡重開就讀不回來。
@@ -77,8 +75,6 @@ impl Icon {
             Icon::PawPrint => include_str!("../../petsettings/ui/icons/paw-print.svg"),
             Icon::Cookie => include_str!("../../petsettings/ui/icons/cookie.svg"),
             Icon::Ball => include_str!("../../petsettings/ui/icons/ball.svg"),
-            Icon::Save => include_str!("../../petsettings/ui/icons/save.svg"),
-            Icon::RotateCcw => include_str!("../../petsettings/ui/icons/rotate-ccw.svg"),
             Icon::Settings => include_str!("../../petsettings/ui/icons/settings.svg"),
             Icon::Power => include_str!("../../petsettings/ui/icons/power.svg"),
             Icon::Check => include_str!("../../petsettings/ui/icons/check.svg"),
