@@ -1329,6 +1329,10 @@ function renderWindows(page) {
     h('div', { class: 'row' },
       h('button', { class: 'btn btn-secondary', disabled: !state.coreRunning, onclick: () => act('restoreLayout', '已恢復') }, icon('rotate-ccw'), '恢復位置'),
       h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => act('saveLayout', '已記住目前位置') }, icon('save'), '記住目前位置'))));
+  page.append(moreSettings('windows', '記住新視窗、自動搬回時的通知', [
+    settingRow('記住新視窗時說一聲', configSwitch('announceNewWindows', '記住新視窗時說一聲')),
+    settingRow('自動搬回時跳通知', configSwitch('announceRestore', '自動搬回時跳通知')),
+  ]));
   if (!state.windows.length) {
     page.append(h('div', { class: 'card empty' },
       h('img', { src: currentPetImage(), alt: '' }),
@@ -1340,10 +1344,6 @@ function renderWindows(page) {
         h('div', { class: 'row-meta' }, w.exe)),
       h('span', { class: 'tag' }, `${w.left}, ${w.top}　${w.width} × ${w.height}`)))));
   }
-  page.append(moreSettings('windows', '記住新視窗、自動搬回時的通知', [
-    settingRow('記住新視窗時說一聲', configSwitch('announceNewWindows', '記住新視窗時說一聲')),
-    settingRow('自動搬回時跳通知', configSwitch('announceRestore', '自動搬回時跳通知')),
-  ]));
 }
 
 /** 直接打數字改一個視窗記下的位置，套用時馬上把視窗搬過去。 */
@@ -2002,7 +2002,7 @@ async function markRelaySeen() {
 // ---------- 頁面：天氣 ----------
 
 /**
- * 頁面底下預設收起來的「更多設定」：大部分人不會改的放這裡（規則見專案 CLAUDE.md）。
+ * 頁面底下預設收起來的「更多設定」：大部分人不會改的放這裡；頁面有會越存越多的清單時放清單上面（規則見專案 CLAUDE.md）。
  * 重畫畫面時記得剛才是開是關（`state.moreOpen`，以頁面區分）。
  */
 function moreSettings(id, what, rows) {

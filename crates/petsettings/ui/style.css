@@ -840,6 +840,7 @@ button, input, select { font: inherit; color: inherit; }
 
 /* 「更多設定」：預設收起來，標題後面淡淡寫裡面有什麼；打開時箭頭轉下來，裡面的設定列用同一條虛線隔開。 */
 .more { margin-top: calc(var(--space-4) * 1px); }
+.more + .card { margin-top: calc(var(--space-4) * 1px); }
 .more > summary { display: flex; align-items: center; gap: calc(var(--space-2) * 1px); min-height: 52px; padding: 0 calc(var(--space-5) * 1px); font-weight: 700; cursor: pointer; list-style: none; border-radius: calc(var(--radius-lg) * 1px); transition: background calc(var(--motion-fast) * 1ms); }
 .more > summary::-webkit-details-marker { display: none; }
 .more > summary:hover { background: var(--color-hover); }
