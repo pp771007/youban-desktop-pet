@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::bubble::{Card, CardAction, HOURS_PER_DAY, HourlyRain, Tone};
 use crate::icons::Icon;
 use crate::log;
-use crate::modules::{Ctx, MenuRow, Module, ModuleEvent};
+use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request};
 
 pub const ID: &str = "weather";
 
@@ -51,6 +51,13 @@ impl Day {
         match self {
             Day::Today => "今天",
             Day::Tomorrow => "明天",
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            Day::Today => Day::Tomorrow,
+            Day::Tomorrow => Day::Today,
         }
     }
 
@@ -209,14 +216,16 @@ impl WeatherModule {
         for want in std::mem::take(&mut self.wants) {
             match self.card(want.day, ctx.config, now) {
                 Some(card) => {
-                    let key = format!("{}:{}", want.day.key_prefix(), now.date());
-                    let post = ctx.card(key, card);
-                    // 右鍵選單按的插隊；時間到自己講的照順序。
-                    if !want.scheduled {
-                        post.reply();
-                    }
+                    let key = |day: Day| format!("{}:{}", day.key_prefix(), now.date());
                     if want.scheduled {
+                        ctx.card(key(want.day), card);
                         self.mark_said(want.day, now.date());
+                    } else {
+                        // 右鍵選單按的：插隊，而且只留一個天氣框 —— 按了今天又按明天，就換成明天。
+                        ctx.out.push(Request::Withdraw {
+                            key: key(want.day.other()),
+                        });
+                        ctx.card(key(want.day), card).reply();
                     }
                 }
                 // 抓到了卻沒涵蓋到那一天（資料少一截）：當成資料怪怪的。
@@ -753,6 +762,27 @@ mod tests {
         let out = event(&mut m, &c, at(1, 20, 0), ModuleEvent::WeatherUpdated);
         assert_eq!(card_keys(&out), ["tomorrow:2026-12-01"]);
         assert!(card_keys(&tick(&mut m, &c, at(1, 20, 1))).is_empty());
+    }
+
+    #[test]
+    fn asking_for_the_other_day_swaps_the_box_instead_of_adding_one() {
+        let p = paths();
+        let c = config();
+        write_cache(&p, Some(at(1, 8, 0)), None);
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 7, 0));
+        let out = event(&mut m, &c, at(1, 8, 10), ModuleEvent::Menu(MENU_TODAY));
+        assert_eq!(card_keys(&out), ["today:2026-12-01"]);
+        let out = event(&mut m, &c, at(1, 8, 10), ModuleEvent::Menu(MENU_TOMORROW));
+        assert_eq!(card_keys(&out), ["tomorrow:2026-12-01"]);
+        assert!(out.contains(&Request::Withdraw {
+            key: "today:2026-12-01".into()
+        }));
+        // 時間到自己講的不收別天的框。
+        assert_eq!(tick(&mut m, &c, at(1, 20, 0)), [Request::FetchWeather]);
+        write_cache(&p, Some(at(1, 20, 0)), None);
+        let out = event(&mut m, &c, at(1, 20, 0), ModuleEvent::WeatherUpdated);
+        assert!(card_keys(&out).contains(&"tomorrow:2026-12-01".to_string()));
+        assert!(!out.iter().any(|r| matches!(r, Request::Withdraw { .. })));
     }
 
     #[test]
