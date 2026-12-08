@@ -4,7 +4,7 @@
 //!   使用者自己設的提醒排在傳話前面，同一層裡舊的在前面；只有使用者按了才會換下一個。
 //! - **上面那區**：會自己消失的框（提示框、一般通知）。不用等下面那區按掉。可以併的（`Showing::merge`）
 //!   同時有好幾則就併成一個提示清單一起顯示（`top_items`），不能併的照來的順序一次一個；
-//!   使用者剛做的事的結果（`Showing::reply`）插隊，正在顯示的先暫停。
+//!   使用者剛做的事的結果（`Showing::reply`）插隊，正在顯示的先暫停；同一個功能只留最新的那個回應。
 //!
 //! 新東西都長在上面，下面那個框的位置不會動，使用者正要按的按鈕就不會跑掉。
 //! 只管排序與倒數，不管畫（畫在 `bubble`）；拆出來是為了不開視窗也能測。
@@ -24,7 +24,8 @@ const INFO_SECS: f64 = 5.0;
 pub struct Showing {
     /// 可以跟別的併成提示清單。
     pub merge: bool,
-    /// 使用者剛做的事的結果（按了選單、設定裡改了什麼）：馬上顯示，正在顯示的先暫停，看完再接著倒數。
+    /// 使用者剛做的事的結果（按了選單、設定裡改了什麼）：馬上顯示，正在顯示的先暫停，看完再接著倒數；
+    /// 同一個功能上一次回應的框收掉，畫面上只留最新那個（按了今天天氣又按明天，就換成明天）。
     pub reply: bool,
 }
 
@@ -164,6 +165,10 @@ impl CardStack {
         card: Card,
         show: Showing,
     ) -> bool {
+        if show.reply {
+            self.items
+                .retain(|q| !(q.owner == owner && q.show.reply && q.key != key));
+        }
         // 上面那區正在顯示的框多了一則或內容變了：新的那則也要有完整的時間被看到。
         let joins_top = self.top().is_some_and(Item::mergeable) && mergeable(&card, show);
         let cuts_in = show.reply && lingers(&card) && !joins_top;
@@ -637,6 +642,19 @@ mod tests {
         s.refresh(false);
         assert_eq!(s.top_card(), Some(weather));
         assert!((s.top_progress() - (4.0 / s.notice_secs) as f32).abs() < 1e-6);
+
+        // 同一個功能再回應一次：換掉上一次的回應，別的功能的回應、排程來的都不動。
+        let mut s = CardStack::default();
+        let reply = Showing {
+            reply: true,
+            merge: false,
+        };
+        s.push("weather", "today".into(), notice("今天晴天"));
+        s.push_with("windows", "info".into(), notice("記好囉"), reply);
+        s.push_with("weather", "tomorrow".into(), notice("明天下雨"), reply);
+        s.push_with("weather", "later".into(), notice("後天"), reply);
+        let keys: Vec<&str> = s.iter().map(|q| q.key.as_str()).collect();
+        assert_eq!(keys, ["today", "info", "later"]);
 
         // 能併進正在顯示的清單就直接併進去，不用插隊。
         let mut s = CardStack::default();
