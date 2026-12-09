@@ -998,6 +998,18 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Item::keyed(41, "存檔", Icon::Save, Some("Ctrl+S".into())),
         Item::keyed(42, "收掉", Icon::Close, Some("Esc".into())),
         Item::keyed(44, "縮成小圖", Icon::Minimize, Some("Shift+雙擊".into())),
+        Entry::Label {
+            text: "轉向".into(),
+            icon: Icon::Rotate,
+        },
+        Item::beside(46, "左轉", None),
+        Item::beside(47, "右轉", None),
+        Entry::Label {
+            text: "翻面".into(),
+            icon: Icon::Flip,
+        },
+        Item::beside(48, "左右", None),
+        Item::beside(49, "上下", None),
         Item::keyed(45, "全部藏起來", Icon::EyeOff, Some("Shift+F3".into())),
         Item::entry(43, "全部收掉（2 張）", Icon::Close),
     ];

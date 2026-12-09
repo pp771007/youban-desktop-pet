@@ -29,6 +29,15 @@ const BYTES_PER_PIXEL: usize = 4;
 /// 等系統把剛藏起來（或剛收掉的選單）的視窗從畫面上拿掉：一次合成可能還在路上，等兩次。
 const COMPOSE_WAITS: usize = 2;
 
+/// 釘圖轉 90 度或翻面。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Left,
+    Right,
+    Mirror,
+    Upside,
+}
+
 /// 一張 32 位元 BGRA、由上往下、完全不透明的圖。
 #[derive(Clone)]
 pub struct Image {
@@ -50,6 +59,35 @@ impl Image {
         Image {
             width,
             height,
+            pixels,
+        }
+    }
+
+    pub fn turned(&self, turn: Turn) -> Image {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let (nw, nh) = match turn {
+            Turn::Left | Turn::Right => (h, w),
+            Turn::Mirror | Turn::Upside => (w, h),
+        };
+        let mut pixels = vec![0u8; self.pixels.len()];
+        for y in 0..nh {
+            for x in 0..nw {
+                // 新圖的 (x, y) 是舊圖的哪一點。
+                let (sx, sy) = match turn {
+                    Turn::Right => (y, h - 1 - x),
+                    Turn::Left => (w - 1 - y, x),
+                    Turn::Mirror => (w - 1 - x, y),
+                    Turn::Upside => (x, h - 1 - y),
+                };
+                let from = (sy * w + sx) * BYTES_PER_PIXEL;
+                let to = (y * nw + x) * BYTES_PER_PIXEL;
+                pixels[to..to + BYTES_PER_PIXEL]
+                    .copy_from_slice(&self.pixels[from..from + BYTES_PER_PIXEL]);
+            }
+        }
+        Image {
+            width: nw as i32,
+            height: nh as i32,
             pixels,
         }
     }
@@ -589,6 +627,25 @@ pub fn ask_save_path(owner: Option<HWND>, file_name: &str) -> Result<Option<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turning_moves_each_corner_where_it_belongs() {
+        // 2×1：只有 (0, 0) 是黑的。
+        let black = |im: &Image| {
+            (0..im.height)
+                .flat_map(|y| (0..im.width).map(move |x| (x, y)))
+                .find(|&(x, y)| im.rgb(x, y) == Some((0, 0, 0)))
+        };
+        let im = image(2, 1);
+        let right = im.turned(Turn::Right);
+        assert_eq!((right.width, right.height), (1, 2));
+        assert_eq!(black(&right), Some((0, 0)));
+        assert_eq!(black(&im.turned(Turn::Left)), Some((0, 1)));
+        assert_eq!(black(&im.turned(Turn::Mirror)), Some((1, 0)));
+        assert_eq!(black(&im.turned(Turn::Upside)), Some((0, 0)));
+        let around = (0..4).fold(im.clone(), |im, _| im.turned(Turn::Right));
+        assert_eq!(around.pixels, im.pixels);
+    }
 
     #[test]
     fn a_transparent_picture_file_is_laid_on_white() {

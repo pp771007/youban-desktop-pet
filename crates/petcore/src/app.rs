@@ -223,6 +223,10 @@ const MENU_PIN_HIDE_ALL: u32 = 28;
 const MENU_SHOW_PINS: u32 = 29;
 /// 桌寵選單：過幾秒才截圖（要先把選單、下拉清單打開的畫面）。
 const MENU_SNIP_LATER: u32 = 30;
+const MENU_PIN_LEFT: u32 = 31;
+const MENU_PIN_RIGHT: u32 = 32;
+const MENU_PIN_MIRROR: u32 = 33;
+const MENU_PIN_UPSIDE: u32 = 34;
 const SNIP_DELAY_SECS: u32 = 3;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";

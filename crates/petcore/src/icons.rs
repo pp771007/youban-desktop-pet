@@ -78,6 +78,8 @@ pub enum Icon {
     Maximize,
     Line,
     Blur,
+    Rotate,
+    Flip,
 }
 
 impl Icon {
@@ -139,6 +141,8 @@ impl Icon {
             Icon::Maximize => include_str!("../../petsettings/ui/icons/maximize.svg"),
             Icon::Line => include_str!("../../petsettings/ui/icons/line.svg"),
             Icon::Blur => include_str!("../../petsettings/ui/icons/blur.svg"),
+            Icon::Rotate => include_str!("../../petsettings/ui/icons/rotate.svg"),
+            Icon::Flip => include_str!("../../petsettings/ui/icons/flip.svg"),
         }
     }
 }

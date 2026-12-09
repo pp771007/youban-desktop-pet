@@ -5,7 +5,7 @@ use std::cell::Cell;
 use super::*;
 use crate::pin::{self, Pin, PinInput};
 use crate::pin_paint::PinButton;
-use crate::snip_io::{self, Image};
+use crate::snip_io::{self, Image, Turn};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ValidateRect,
@@ -404,6 +404,20 @@ impl App {
                 Some("Shift+雙擊".into()),
             )
         });
+        entries.extend([
+            Entry::Label {
+                text: "轉向".into(),
+                icon: Icon::Rotate,
+            },
+            Item::beside(MENU_PIN_LEFT, "左轉", None),
+            Item::beside(MENU_PIN_RIGHT, "右轉", None),
+            Entry::Label {
+                text: "翻面".into(),
+                icon: Icon::Flip,
+            },
+            Item::beside(MENU_PIN_MIRROR, "左右", None),
+            Item::beside(MENU_PIN_UPSIDE, "上下", None),
+        ]);
         entries.push(Item::keyed(
             MENU_PIN_HIDE_ALL,
             "全部藏起來",
@@ -448,13 +462,28 @@ impl App {
                     log!("pin thumbnail failed: {e}");
                 }
             }
+            (MENU_PIN_LEFT | MENU_PIN_RIGHT | MENU_PIN_MIRROR | MENU_PIN_UPSIDE, Some(i)) => {
+                let turn = match id {
+                    MENU_PIN_LEFT => Turn::Left,
+                    MENU_PIN_RIGHT => Turn::Right,
+                    MENU_PIN_MIRROR => Turn::Mirror,
+                    _ => Turn::Upside,
+                };
+                if let Err(e) = self.pins[i].turn(turn) {
+                    log!("pin turn failed: {e}");
+                }
+            }
             (MENU_PIN_HIDE_ALL, _) => {
                 for pin in &mut self.pins {
                     pin.set_hidden(true);
                 }
             }
             (MENU_SHOW_PINS, _) => self.show_pins(),
-            (MENU_PIN_COPY | MENU_PIN_SAVE | MENU_PIN_CLOSE | MENU_PIN_THUMB, None) => {}
+            (
+                MENU_PIN_COPY | MENU_PIN_SAVE | MENU_PIN_CLOSE | MENU_PIN_THUMB | MENU_PIN_LEFT
+                | MENU_PIN_RIGHT | MENU_PIN_MIRROR | MENU_PIN_UPSIDE,
+                None,
+            ) => {}
             _ => return false,
         }
         true

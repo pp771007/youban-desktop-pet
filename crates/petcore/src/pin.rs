@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, Result, w};
 
 use crate::pin_paint::{Bar, PinButton, PinPainter, PinScene, SHADOW_DIP, bar_layout};
-use crate::snip_io::Image;
+use crate::snip_io::{Image, Turn};
 use crate::theme::Rgba;
 
 /// 滾輪一格放大／縮小幾倍；縮放記成「從原尺寸算起第幾格」，滾回來剛好是一比一。
@@ -336,6 +336,20 @@ impl Pin {
         self.thumb = !self.thumb;
         self.chip = None;
         self.zoom_to(self.zoom, x, y)
+    }
+
+    /// 轉 90 度或翻面：圖的正中間不動。
+    pub fn turn(&mut self, turn: Turn) -> Result<()> {
+        self.image = self.image.turned(turn);
+        self.painter.reset();
+        let f = self.frame();
+        let (w, h) = self.size();
+        self.present(Frame {
+            x: f.x + (f.w - w) / 2,
+            y: f.y + (f.h - h) / 2,
+            w,
+            h,
+        })
     }
 
     pub fn is_thumb(&self) -> bool {
