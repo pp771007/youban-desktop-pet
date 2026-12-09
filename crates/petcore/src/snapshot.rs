@@ -16,7 +16,7 @@ use crate::bubble::{
     Card, CardPainter, HOURS_PER_DAY, HourlyRain, Scene as CardScene, Shown, Snooze, ZONES,
 };
 use crate::card_stack;
-use crate::decide_note::{NoteHit, NotePainter, NoteScene, NoteText};
+use crate::decide_note::{NoteHit, NotePainter, NoteScene};
 use crate::decide_paper::{self, PaperButton, PaperPainter, PaperScene};
 use crate::effects::Effects;
 use crate::icons::Icon;
@@ -24,6 +24,7 @@ use crate::paths;
 use crate::popup_menu::{Entry, Item, MenuPainter};
 use crate::render::{Gfx, PetRenderer, Scene};
 use crate::sprites::Wic;
+use crate::text_line::TextLine;
 use crate::theme;
 use crate::toy::{self, Toy, ToyKind, ToyPainter};
 
@@ -697,10 +698,10 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             "滷肉飯".into(),
         ],
     ];
-    let mut typing = NoteText::default();
+    let mut typing = TextLine::new(crate::decide::MAX_CHARS);
     typing.insert("麥當");
     typing.set_comp("ㄌㄠˊ");
-    let empty = NoteText::default();
+    let empty = TextLine::new(crate::decide::MAX_CHARS);
     let written: Vec<String> = [
         "拉麵",
         "便當",

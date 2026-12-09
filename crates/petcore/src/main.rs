@@ -41,6 +41,7 @@ mod snip_paint;
 mod soak;
 mod sprites;
 mod sysload;
+mod text_line;
 mod theme;
 mod toy;
 mod tray;

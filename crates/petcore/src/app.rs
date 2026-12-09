@@ -77,6 +77,7 @@ use crate::window_restore::{self, WindowRestore};
 use crate::workspace_module::{self, WorkspaceModule};
 
 mod decide_glue;
+mod ime;
 mod pin_glue;
 mod snip_glue;
 use crate::snip::{Snip, SnipInput};

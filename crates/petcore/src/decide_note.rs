@@ -12,9 +12,10 @@ use windows::core::{HSTRING, Result};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::bubble::popup_shadow;
-use crate::decide::{MAX_CHARS, MAX_SLIPS};
+use crate::decide::MAX_SLIPS;
 use crate::icons::{Icon, Icons};
 use crate::render::{Canvas, Gfx, TRANSPARENT};
+use crate::text_line::TextLine;
 use crate::theme::{self, Palette, Rgba};
 
 const WIDTH_DIP: f32 = 260.0;
@@ -48,102 +49,6 @@ const KEY_LABEL: &str = "Enter";
 const CHIP_JOIN: &str = "・";
 const LOCALE: &str = "zh-tw";
 
-/// 一行字與游標（以字元計，不是位元組）。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct NoteText {
-    chars: Vec<char>,
-    caret: usize,
-    /// 輸入法還在組的字（還沒選定），畫在游標的位置。
-    comp: String,
-}
-
-impl NoteText {
-    /// 打進來的字：控制字元不要，超過 `MAX_CHARS` 的丟掉。
-    pub fn insert(&mut self, s: &str) {
-        for c in s.chars().filter(|c| !c.is_control()) {
-            if self.chars.len() >= MAX_CHARS {
-                break;
-            }
-            self.chars.insert(self.caret, c);
-            self.caret += 1;
-        }
-    }
-
-    /// 刪游標前一個字；已經空了回傳 `false`（主程式拿來收回上一張紙條）。
-    pub fn backspace(&mut self) -> bool {
-        if self.caret == 0 {
-            return !self.chars.is_empty();
-        }
-        self.caret -= 1;
-        self.chars.remove(self.caret);
-        true
-    }
-
-    pub fn delete(&mut self) {
-        if self.caret < self.chars.len() {
-            self.chars.remove(self.caret);
-        }
-    }
-
-    pub fn left(&mut self) {
-        self.caret = self.caret.saturating_sub(1);
-    }
-
-    pub fn right(&mut self) {
-        self.caret = (self.caret + 1).min(self.chars.len());
-    }
-
-    pub fn home(&mut self) {
-        self.caret = 0;
-    }
-
-    pub fn end(&mut self) {
-        self.caret = self.chars.len();
-    }
-
-    /// 換成這段字，游標放最後（收回的紙條字還回來）。
-    pub fn set(&mut self, s: &str) {
-        self.chars.clear();
-        self.caret = 0;
-        self.insert(s);
-    }
-
-    /// 拿走整行（變成一張紙條）。
-    pub fn take(&mut self) -> String {
-        self.caret = 0;
-        std::mem::take(&mut self.chars).into_iter().collect()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.chars.is_empty() && self.comp.is_empty()
-    }
-
-    pub fn composing(&self) -> bool {
-        !self.comp.is_empty()
-    }
-
-    pub fn set_comp(&mut self, s: &str) {
-        self.comp = s.to_owned();
-    }
-
-    /// 要畫的整行（組字中的字插在游標處）、組字的範圍與游標的位置（UTF-16 單位，給 DirectWrite）。
-    fn display(&self) -> (String, Option<DWRITE_TEXT_RANGE>, u32) {
-        let before: String = self.chars[..self.caret].iter().collect();
-        let after: String = self.chars[self.caret..].iter().collect();
-        let start = before.encode_utf16().count() as u32;
-        let comp_len = self.comp.encode_utf16().count() as u32;
-        let range = (comp_len > 0).then_some(DWRITE_TEXT_RANGE {
-            startPosition: start,
-            length: comp_len,
-        });
-        (
-            format!("{before}{}{after}", self.comp),
-            range,
-            start + comp_len,
-        )
-    }
-}
-
 /// 便條紙上可以點的地方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteHit {
@@ -158,7 +63,7 @@ pub enum NoteHit {
 }
 
 pub struct NoteScene<'a> {
-    pub text: &'a NoteText,
+    pub text: &'a TextLine,
     pub recent: &'a [Vec<String>],
     /// 已經寫好、掉下去的選項（一張都沒有時「我來抽～」按不了）。
     pub options: &'a [String],
@@ -906,42 +811,5 @@ mod tests {
             [(0, 0, 1), (1, 0, 2), (2, 0, 1), (2, 1, 1), (3, 0, 1)]
         );
         assert_eq!(option_rows(&cells), 4);
-    }
-
-    #[test]
-    fn typing_moving_and_deleting_in_one_line() {
-        let mut t = NoteText::default();
-        t.insert("拉麵");
-        t.left();
-        t.insert("味噌");
-        assert_eq!(t.display().0, "拉味噌麵");
-        t.end();
-        assert!(t.backspace());
-        t.home();
-        t.delete();
-        assert_eq!(t.take(), "味噌");
-        assert!(!t.backspace(), "empty: the app takes back the last slip");
-    }
-
-    #[test]
-    fn the_word_being_composed_shows_at_the_caret_and_is_underlined() {
-        let mut t = NoteText::default();
-        t.insert("吃麵");
-        t.left();
-        t.set_comp("ㄌㄚ");
-        let (line, comp, caret) = t.display();
-        assert_eq!(line, "吃ㄌㄚ麵");
-        let comp = comp.expect("composing");
-        assert_eq!((comp.startPosition, comp.length), (1, 2));
-        assert_eq!(caret, 3);
-    }
-
-    #[test]
-    fn stops_at_the_length_limit_and_drops_control_characters() {
-        let mut t = NoteText::default();
-        t.insert(&format!("a\tb{}", "字".repeat(40)));
-        let line = t.display().0;
-        assert!(line.starts_with("ab"));
-        assert_eq!(line.chars().count(), MAX_CHARS);
     }
 }

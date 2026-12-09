@@ -8,20 +8,17 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
-use windows::Win32::UI::Input::Ime::{
-    CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR,
-    IME_COMPOSITION_STRING, ISC_SHOWUICOMPOSITIONWINDOW, ImmGetCompositionStringW, ImmGetContext,
-    ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
-};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
     VK_RETURN, VK_RIGHT,
 };
 
+use super::ime::{self, Typed};
 use super::*;
 use crate::decide::{self, Decide, History, Out, Style};
-use crate::decide_note::{NoteHit, NotePainter, NoteScene, NoteText};
+use crate::decide_note::{NoteHit, NotePainter, NoteScene};
 use crate::decide_paper::{self, PaperButton, PaperPainter, PaperScene};
+use crate::text_line::TextLine;
 
 const NOTE_CLASS: PCWSTR = w!("YoubanDesktopPet.Note");
 const PAPER_CLASS: PCWSTR = w!("YoubanDesktopPet.Paper");
@@ -38,9 +35,7 @@ const VK_V: u16 = b'V' as u16;
 
 thread_local! {
     /// 便條紙上游標的位置（視窗座標的左、上、下），視窗程序拿來放輸入法的選字窗。
-    static NOTE_CARET: Cell<(i32, i32, i32)> = const { Cell::new((0, 0, 0)) };
-    /// 收到一半的 UTF-16 代理對（罕用字、表情符號分兩次 WM_CHAR 送來）。
-    static HIGH_SURROGATE: Cell<Option<u16>> = const { Cell::new(None) };
+    static NOTE_CARET: Cell<ime::Caret> = const { Cell::new((0, 0, 0)) };
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +55,16 @@ pub(super) enum NoteInput {
     Leave,
 }
 
+impl From<Typed> for NoteInput {
+    fn from(t: Typed) -> Self {
+        match t {
+            Typed::Text(s) => NoteInput::Text(s),
+            Typed::Composing(s) => NoteInput::Composing(s),
+            Typed::Composed(s) => NoteInput::Composed(s),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum PaperInput {
     Move(f32, f32),
@@ -77,7 +82,7 @@ pub(super) fn register() -> Result<()> {
 struct Note {
     hwnd: HWND,
     painter: NotePainter,
-    text: NoteText,
+    text: TextLine,
     hover: Option<NoteHit>,
     pressed: Option<NoteHit>,
     origin: POINT,
@@ -236,7 +241,7 @@ impl App {
         let mut note = Note {
             hwnd: note_hwnd,
             painter: NotePainter::new(&self.gfx)?,
-            text: NoteText::default(),
+            text: TextLine::new(decide::MAX_CHARS),
             hover: None,
             pressed: None,
             origin: POINT::default(),
@@ -724,54 +729,6 @@ fn clipboard_text(owner: HWND) -> Option<String> {
     }
 }
 
-/// 輸入法的選字窗、組字窗放到便條紙的游標旁邊。
-fn place_ime(hwnd: HWND) {
-    let (x, top, bottom) = NOTE_CARET.get();
-    unsafe {
-        let himc = ImmGetContext(hwnd);
-        if himc.is_invalid() {
-            return;
-        }
-        let comp = COMPOSITIONFORM {
-            dwStyle: CFS_POINT,
-            ptCurrentPos: POINT { x, y: top },
-            ..Default::default()
-        };
-        let _ = ImmSetCompositionWindow(himc, &comp);
-        let cand = CANDIDATEFORM {
-            dwIndex: 0,
-            dwStyle: CFS_EXCLUDE,
-            ptCurrentPos: POINT { x, y: bottom },
-            rcArea: RECT {
-                left: x,
-                top,
-                right: x + 1,
-                bottom,
-            },
-        };
-        let _ = ImmSetCandidateWindow(himc, &cand);
-        let _ = ImmReleaseContext(hwnd, himc);
-    }
-}
-
-/// 輸入法某一種字串（組字中 / 選定的）。
-fn ime_string(hwnd: HWND, kind: IME_COMPOSITION_STRING) -> Option<String> {
-    unsafe {
-        let himc = ImmGetContext(hwnd);
-        if himc.is_invalid() {
-            return None;
-        }
-        let bytes = ImmGetCompositionStringW(himc, kind, None, 0);
-        let text = (bytes >= 0).then(|| {
-            let mut buf = vec![0u16; bytes as usize / 2];
-            ImmGetCompositionStringW(himc, kind, Some(buf.as_mut_ptr().cast()), bytes as u32);
-            String::from_utf16_lossy(&buf)
-        });
-        let _ = ImmReleaseContext(hwnd, himc);
-        text
-    }
-}
-
 fn track_leave(hwnd: HWND) {
     let mut track = TRACKMOUSEEVENT {
         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -785,22 +742,13 @@ fn track_leave(hwnd: HWND) {
 }
 
 extern "system" fn note_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if let Some(r) = ime::message(hwnd, msg, wparam, lparam, NOTE_CARET.get(), |t| {
+        push(Event::Note(t.into()))
+    }) {
+        return r;
+    }
     let (x, y) = client_xy(lparam);
     let input = match msg {
-        WM_CHAR => {
-            let unit = wparam.0 as u16;
-            let text = if (0xD800..0xDC00).contains(&unit) {
-                HIGH_SURROGATE.set(Some(unit));
-                None
-            } else if let Some(high) = HIGH_SURROGATE.take() {
-                Some(String::from_utf16_lossy(&[high, unit]))
-            } else {
-                char::from_u32(unit as u32)
-                    .filter(|c| !c.is_control())
-                    .map(String::from)
-            };
-            text.map(NoteInput::Text)
-        }
         // 按住不放時系統會一直補送（lParam 第 30 位元 = 之前就按著）：Enter 只算第一下，
         // 不然按住 Enter 會放進一張紙條、緊接著又當成空著按 Enter 直接開始抽。
         WM_KEYDOWN if wparam.0 == VK_RETURN.0 as usize && (lparam.0 >> 30) & 1 == 1 => {
@@ -811,34 +759,6 @@ extern "system" fn note_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
             Some(NoteInput::Key(wparam.0 as u16, ctrl))
         }
         WM_KEYUP => Some(NoteInput::KeyUp(wparam.0 as u16)),
-        WM_IME_SETCONTEXT => {
-            // 組字中的字自己畫在框裡，不要輸入法另外開一個組字窗。
-            let lparam = LPARAM(lparam.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as isize));
-            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-        }
-        WM_IME_STARTCOMPOSITION => {
-            place_ime(hwnd);
-            return LRESULT(0);
-        }
-        WM_IME_COMPOSITION => {
-            // 自己處理就不交給 DefWindowProcW：交給它會再送一次 WM_CHAR，字會打兩遍。
-            let flags = lparam.0 as u32;
-            if flags & GCS_RESULTSTR.0 != 0
-                && let Some(s) = ime_string(hwnd, GCS_RESULTSTR)
-            {
-                push(Event::Note(NoteInput::Composed(s)));
-            }
-            if flags & GCS_COMPSTR.0 != 0 {
-                let s = ime_string(hwnd, GCS_COMPSTR).unwrap_or_default();
-                push(Event::Note(NoteInput::Composing(s)));
-            }
-            place_ime(hwnd);
-            return LRESULT(0);
-        }
-        WM_IME_ENDCOMPOSITION => {
-            push(Event::Note(NoteInput::Composing(String::new())));
-            return LRESULT(0);
-        }
         WM_MOUSEMOVE => {
             track_leave(hwnd);
             Some(NoteInput::Move(x, y))
