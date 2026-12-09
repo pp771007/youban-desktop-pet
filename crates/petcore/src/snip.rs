@@ -52,6 +52,9 @@ const VK_S: u16 = 0x53;
 const VK_Y: u16 = 0x59;
 const VK_Z: u16 = 0x5A;
 const VK_OEM_COMMA: u16 = 0xBC;
+const VK_OEM_PERIOD: u16 = 0xBE;
+/// 記住最近幾次截的範圍。
+const HISTORY_MAX: usize = 10;
 /// 視窗裡的小區塊至少要這麼大才自動框（更小的多半是一個字、一條線，框起來沒用，還會擋住外層）。
 const MIN_ELEMENT_PX: i32 = 8;
 
@@ -554,6 +557,25 @@ impl Selector {
     }
 }
 
+/// 記住一個截過的範圍：放到最前面（之前有一樣的就拿掉），最多 `HISTORY_MAX` 個。
+pub fn remember(history: &mut Vec<Area>, area: Area) {
+    history.retain(|a| *a != area);
+    history.insert(0, area);
+    history.truncate(HISTORY_MAX);
+}
+
+/// 逗號（`older`）往舊的翻、句號往新的翻：翻到頭就停在那裡。沒有紀錄是 `None`。
+fn step_history(at: Option<usize>, len: usize, older: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(match (at, older) {
+        (None, _) => 0,
+        (Some(i), true) => (i + 1).min(len - 1),
+        (Some(i), false) => i.saturating_sub(1),
+    })
+}
+
 fn contains(a: &Area, x: i32, y: i32) -> bool {
     x >= a.left && x < a.right && y >= a.top && y < a.bottom
 }
@@ -607,8 +629,10 @@ pub struct Snip {
     pressed_tool: Option<Tool>,
     annotator: Annotator,
     mosaic: MosaicCache,
-    /// 上次複製、存檔、釘起來的範圍（視窗內座標），逗號叫回來。
-    last: Option<Area>,
+    /// 最近複製、存檔、釘起來的範圍（視窗內座標，新的在前）：逗號往前翻、句號往回翻。
+    history: Vec<Area>,
+    /// 現在叫回來的是第幾個（還沒翻是 `None`）。
+    history_at: Option<usize>,
     /// 輸入法開著（只有打字標註時開）。
     ime_on: bool,
     /// 背景問到的視窗小區塊，`SnipInput::Found` 時拿進來。
@@ -638,7 +662,7 @@ pub fn caret() -> (i32, i32, i32) {
 }
 
 impl Snip {
-    /// `targets`（視窗，上層的在前面）、`monitors`、`last` 是虛擬桌面座標，這裡換成視窗內座標。
+    /// `targets`（視窗，上層的在前面）、`monitors`、`history` 是虛擬桌面座標，這裡換成視窗內座標。
     /// 視窗裡的小區塊之後由 `snip_uia` 在背景補進來（`found`）。`style` 是上次標註用的顏色粗細。
     #[allow(clippy::too_many_arguments)]
     pub fn open(
@@ -649,7 +673,7 @@ impl Snip {
         monitors: Vec<Area>,
         palette: Palette,
         style: Style,
-        last: Option<Area>,
+        history: Vec<Area>,
     ) -> Result<Self> {
         let (ox, oy) = (shot.origin.x, shot.origin.y);
         let local = |a: &Area| Area {
@@ -707,7 +731,8 @@ impl Snip {
             pressed_tool: None,
             annotator: Annotator::new(style),
             mosaic: MosaicCache::default(),
-            last: last.as_ref().map(local),
+            history: history.iter().map(local).collect(),
+            history_at: None,
             ime_on: true,
             found: Found::default(),
             pin_key: None,
@@ -910,9 +935,14 @@ impl Snip {
                 None
             }
             SnipInput::Key {
-                vk: VK_OEM_COMMA, ..
-            } if self.last.is_some() => {
-                self.selector.recall(self.last.expect("checked"));
+                vk: vk @ (VK_OEM_COMMA | VK_OEM_PERIOD),
+                ..
+            } => {
+                let at = step_history(self.history_at, self.history.len(), vk == VK_OEM_COMMA);
+                if let Some(i) = at {
+                    self.history_at = at;
+                    self.selector.recall(self.history[i]);
+                }
                 None
             }
             // 畫到一半才按 Shift：不用等滑鼠動就變成正方形、直線。
@@ -1116,7 +1146,7 @@ impl Snip {
             origin: (self.shot.origin.x, self.shot.origin.y),
             magnifier: self.selector.wants_magnifier(),
             hex: self.hex,
-            recall: self.last.is_some(),
+            recall: !self.history.is_empty(),
             layers: self.selector.has_layers(),
             pin_key: self.pin_key.as_deref(),
             toolbar: self.toolbar(),
@@ -1253,6 +1283,40 @@ pub fn color_text((r, g, b): (u8, u8, u8), hex: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_history_keeps_the_latest_first_without_repeats_and_steps_both_ways() {
+        let area = |n: i32| Area {
+            left: n,
+            top: 0,
+            right: n + 10,
+            bottom: 10,
+        };
+        let mut h = Vec::new();
+        for n in [1, 2, 3, 2] {
+            remember(&mut h, area(n));
+        }
+        assert_eq!(h, [area(2), area(3), area(1)]);
+        for n in 10..30 {
+            remember(&mut h, area(n));
+        }
+        assert_eq!(h.len(), HISTORY_MAX);
+
+        assert_eq!(
+            step_history(None, 3, true),
+            Some(0),
+            "first comma: the latest"
+        );
+        assert_eq!(step_history(Some(0), 3, true), Some(1));
+        assert_eq!(
+            step_history(Some(2), 3, true),
+            Some(2),
+            "stops at the oldest"
+        );
+        assert_eq!(step_history(Some(1), 3, false), Some(0));
+        assert_eq!(step_history(Some(0), 3, false), Some(0));
+        assert_eq!(step_history(None, 0, true), None);
+    }
 
     const SCREEN: Area = Area {
         left: 0,

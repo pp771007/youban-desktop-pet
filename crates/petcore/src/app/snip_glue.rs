@@ -216,7 +216,7 @@ impl App {
                 snip_io::monitors(),
                 self.palette,
                 self.snip_style,
-                self.snip_last,
+                self.snip_history.clone(),
             )
         });
         for &h in &hidden {
@@ -265,7 +265,7 @@ impl App {
         Ok(())
     }
 
-    /// 框選畫面收掉：顏色粗細下次沿用；複製、存檔、釘起來的話記住範圍（逗號叫回來）。
+    /// 框選畫面收掉：顏色粗細下次沿用；複製、存檔、釘起來的話記住範圍（逗號、句號翻回來）。
     /// 都只記在這次打開柚伴期間：重開之後螢幕、視窗多半換了位置，叫回來也對不上。
     pub(super) fn snip_closed(
         &mut self,
@@ -282,9 +282,9 @@ impl App {
         if matches!(
             outcome,
             Some(Outcome::Copy(_) | Outcome::Save(_) | Outcome::Pin(..))
-        ) && area.is_some()
+        ) && let Some(area) = area
         {
-            self.snip_last = area;
+            crate::snip::remember(&mut self.snip_history, area);
         }
     }
 
