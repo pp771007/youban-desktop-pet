@@ -68,6 +68,9 @@ const TYPING_PAD_DIP: f32 = 4.0;
 /// 選起來的標註，虛線框離它多遠、多粗。
 const SELECTED_PAD_DIP: f32 = 4.0;
 const SELECTED_LINE_DIP: f32 = 2.0;
+/// 游標停著、還沒選的標註：虛線框細一點、淡一點。
+const HOVERED_LINE_DIP: f32 = 1.0;
+const HOVERED_ALPHA: f32 = 0.7;
 const CARET_PER_FONT: f32 = 1.0 / 14.0;
 /// 放大鏡：看幾格像素（奇數，正中間那格是滑鼠下的）、一格放多大、離滑鼠多遠。
 const MAG_COLS: i32 = 15;
@@ -1304,9 +1307,8 @@ pub fn draw_marks(
         for m in annotator.marks() {
             draw_mark(rt, &factory, &brush, &round, dwrite, formats, m)?;
         }
-        // 選起來的標註：外面一圈強調色的虛線。
-        if let (Some((accent, s)), Some((a, b))) = (editing, annotator.selected_bounds()) {
-            let pad = SELECTED_PAD_DIP * s;
+        // 選起來的標註：外面一圈強調色的虛線；游標停著的（可以點起來）細一點、淡一點。
+        if let Some((accent, s)) = editing {
             let dashed = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES {
                     dashStyle: D2D1_DASH_STYLE_DASH,
@@ -1314,13 +1316,22 @@ pub fn draw_marks(
                 },
                 None,
             )?;
-            brush.SetColor(&accent.d2d());
-            rt.DrawRectangle(
-                &rectf(a.0 - pad, a.1 - pad, b.0 + pad, b.1 + pad),
-                &brush,
-                SELECTED_LINE_DIP * s,
-                &dashed,
-            );
+            let pad = SELECTED_PAD_DIP * s;
+            for (bounds, width, alpha) in [
+                (annotator.hovered_bounds(), HOVERED_LINE_DIP, HOVERED_ALPHA),
+                (annotator.selected_bounds(), SELECTED_LINE_DIP, 1.0),
+            ] {
+                let Some((a, b)) = bounds else {
+                    continue;
+                };
+                brush.SetColor(&accent.with_alpha(alpha));
+                rt.DrawRectangle(
+                    &rectf(a.0 - pad, a.1 - pad, b.0 + pad, b.1 + pad),
+                    &brush,
+                    width * s,
+                    &dashed,
+                );
+            }
         }
         let (Some(t), Some((accent, s)), Some((color, size, look))) =
             (annotator.typing(), editing, annotator.typing_style())

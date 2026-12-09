@@ -74,12 +74,13 @@ extern "system" fn snip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
     let held = || Held {
         shift: key_down(VK_SHIFT),
         space: key_down(VK_SPACE),
+        ctrl: key_down(VK_CONTROL),
     };
     let input = match msg {
-        WM_LBUTTONDOWN => Some(SnipInput::Down(x, y)),
+        WM_LBUTTONDOWN => Some(SnipInput::Down(x, y, held())),
         WM_MOUSEMOVE => Some(SnipInput::Move(x, y, held())),
         WM_LBUTTONUP => Some(SnipInput::Up(x, y, held())),
-        WM_LBUTTONDBLCLK => Some(SnipInput::DoubleClick(x, y)),
+        WM_LBUTTONDBLCLK => Some(SnipInput::DoubleClick(x, y, held())),
         WM_RBUTTONUP => Some(SnipInput::RightClick),
         WM_MOUSEWHEEL => Some(SnipInput::Wheel(i32::from((wparam.0 >> 16) as u16 as i16))),
         snip_uia::WM_SNIP_FOUND => Some(SnipInput::Found),

@@ -64,10 +64,10 @@ const MIN_ELEMENT_PX: i32 = 8;
 /// 框選畫面收到的滑鼠與鍵盤（滑鼠是視窗內座標）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnipInput {
-    Down(i32, i32),
+    Down(i32, i32, Held),
     Move(i32, i32, Held),
     Up(i32, i32, Held),
-    DoubleClick(i32, i32),
+    DoubleClick(i32, i32, Held),
     RightClick,
     Key {
         vk: u16,
@@ -96,6 +96,8 @@ pub struct Held {
     pub shift: bool,
     /// 拖曳選範圍時整塊搬。
     pub space: bool,
+    /// 拿著標註工具時不選標註，直接在上面畫。
+    pub ctrl: bool,
 }
 
 /// 框選結束：要做什麼。
@@ -639,8 +641,6 @@ pub struct Snip {
     hex: bool,
     hover_tool: Option<Tool>,
     pressed_tool: Option<Tool>,
-    /// 滑鼠停在畫好的標註上（可以點起來搬）。
-    over_mark: bool,
     annotator: Annotator,
     mosaic: MosaicCache,
     /// 最近複製、存檔、釘起來的範圍（視窗內座標，新的在前）：逗號往前翻、句號往回翻。
@@ -742,7 +742,6 @@ impl Snip {
             monitors: monitors.iter().map(local).collect(),
             hex: true,
             hover_tool: None,
-            over_mark: false,
             pressed_tool: None,
             annotator: Annotator::new(style),
             mosaic: MosaicCache::default(),
@@ -868,7 +867,11 @@ impl Snip {
             }
             SnipInput::Move(x, y, held) => {
                 self.hover_tool = self.tool_at(x, y);
-                self.over_mark = self.mark_at(x, y).is_some();
+                let busy = self.annotator.grabbing() || self.annotator.drawing();
+                let under = self
+                    .mark_at(x, y, held.ctrl)
+                    .filter(|_| !busy && self.hover_tool.is_none());
+                self.annotator.hover(under);
                 if self.annotator.grabbing() {
                     self.annotator.drag_to((x as f32, y as f32));
                     self.annotator
@@ -885,8 +888,24 @@ impl Snip {
                 }
                 None
             }
+            // 點到選得到的標註：選起來搬；在文字上連點兩下是回去改字。
+            SnipInput::Down(x, y, held) if self.over_mark_at(x, y, held) => {
+                self.grab_mark(x, y);
+                None
+            }
+            SnipInput::DoubleClick(x, y, held) if self.over_mark_at(x, y, held) => {
+                let p = (x as f32, y as f32);
+                let scale = self.scale_at(x, y);
+                if !self
+                    .annotator
+                    .edit_text_at(p, MARK_SLACK_DIP * scale, scale)
+                {
+                    self.grab_mark(x, y);
+                }
+                None
+            }
             // 雙擊的第二下取代了按下：畫畫時連點兩下也要算兩筆。
-            SnipInput::Down(x, y) | SnipInput::DoubleClick(x, y)
+            SnipInput::Down(x, y, _) | SnipInput::DoubleClick(x, y, _)
                 if marking && self.tool_at(x, y).is_none() =>
             {
                 self.annotator
@@ -896,16 +915,11 @@ impl Snip {
                 }
                 None
             }
-            SnipInput::Down(x, y) => {
+            SnipInput::Down(x, y, _) => {
                 self.pressed_tool = self.tool_at(x, y);
                 if self.pressed_tool.is_none() {
-                    let slack = MARK_SLACK_DIP * self.scale_at(x, y);
-                    let grabbed = self.mark_at(x, y).is_some()
-                        && self.annotator.grab_at((x as f32, y as f32), slack);
-                    if !grabbed {
-                        self.annotator.deselect();
-                        self.selector.down(x, y);
-                    }
+                    self.annotator.deselect();
+                    self.selector.down(x, y);
                     unsafe {
                         SetCapture(self.hwnd);
                     }
@@ -940,17 +954,8 @@ impl Snip {
                     }
                 }
             }
-            SnipInput::DoubleClick(x, y) => match self.tool_at(x, y) {
+            SnipInput::DoubleClick(x, y, _) => match self.tool_at(x, y) {
                 Some(_) => None,
-                // 在標註上連點兩下：當成再點一次（不是雙擊複製）。
-                None if self.mark_at(x, y).is_some() => {
-                    let slack = MARK_SLACK_DIP * self.scale_at(x, y);
-                    self.annotator.grab_at((x as f32, y as f32), slack);
-                    unsafe {
-                        SetCapture(self.hwnd);
-                    }
-                    None
-                }
                 None => self.selector.double_click(x, y),
             },
             SnipInput::RightClick => {
@@ -1159,20 +1164,35 @@ impl Snip {
         Ok(self.output()?.map(|image| Outcome::Pin(image, at)))
     }
 
-    /// 沒拿工具、框選好了：`(x, y)` 底下的標註（框外面的看不到，不算）。
-    fn mark_at(&self, x: i32, y: i32) -> Option<usize> {
+    /// 框選好了：`(x, y)` 底下選得到的標註（框外面的看不到，不算；拿著工具又按著 Ctrl 是要畫，不選）。
+    fn mark_at(&self, x: i32, y: i32, ctrl: bool) -> Option<usize> {
         let area = self.selector.shown()?;
-        if self.annotator.tool.is_some() || !self.selector.is_selected() || !contains(&area, x, y) {
+        let drawing_over = ctrl && self.annotator.tool.is_some();
+        if drawing_over || !self.selector.is_selected() || !contains(&area, x, y) {
             return None;
         }
         let slack = MARK_SLACK_DIP * self.scale_at(x, y);
         self.annotator.mark_at((x as f32, y as f32), slack)
     }
 
+    /// 按在選得到的標註上（不是工具列）。
+    fn over_mark_at(&self, x: i32, y: i32, held: Held) -> bool {
+        self.tool_at(x, y).is_none() && self.mark_at(x, y, held.ctrl).is_some()
+    }
+
+    /// 把 `(x, y)` 底下的標註選起來、準備搬。
+    fn grab_mark(&mut self, x: i32, y: i32) {
+        let slack = MARK_SLACK_DIP * self.scale_at(x, y);
+        self.annotator.grab_at((x as f32, y as f32), slack);
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+    }
+
     fn update_cursor(&self) {
         let shape = if self.hover_tool.is_some() {
             IDC_HAND
-        } else if self.over_mark || self.annotator.grabbing() {
+        } else if self.annotator.hovering() || self.annotator.grabbing() {
             IDC_SIZEALL
         } else if self.marking() {
             if self.annotator.tool == Some(Kind::Text) {

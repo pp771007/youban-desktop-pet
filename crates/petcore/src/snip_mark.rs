@@ -9,7 +9,10 @@
 //! 放大鏡：拉出一個圓，裡面是圓心附近放大的樣子。步驟編號：點一下放一個 1、2、3…（拖著可以挪位置）。
 //! 文字：點一下開始打（輸入法組字中的字畫在原地），Enter、Esc 或點別的地方打完；只有一行。
 //!
-//! 沒拿工具時點到畫好的標註就選起來：拖著搬、Delete 刪、點顏色（文字還有樣子）就改它；Esc、右鍵、點別處放開。
+//! 點到畫好的標註就選起來（游標停上去先圍一圈虛線）：拖著搬、Delete 刪、點粗細、顏色（文字還有樣子）就改它；
+//! Esc、右鍵、點別處放開。在文字上連點兩下回去改字。
+//! 沒拿工具時什麼標註都選得到；拿著工具時只選得到同一個工具畫的（拿箭頭從框邊開始畫不會抓到框），
+//! 筆和螢光筆不選（筆畫很密，一選就畫不下去）；按著 Ctrl 不選，直接在上面畫。
 //! 搬、刪、改跟畫一樣可以復原（復原記的是整份標註的前一個樣子）。
 //!
 //! 規則不碰視窗，可以直接測；怎麼畫在 `snip_paint`。
@@ -297,6 +300,8 @@ pub struct Typing {
     pub at: Point,
     pub line: TextLine,
     scale: f32,
+    /// 回去改的那段字（`marks` 的第幾個）：打的時候先不畫它，打完換掉它。
+    replaces: Option<usize>,
 }
 
 pub struct Annotator {
@@ -307,8 +312,9 @@ pub struct Annotator {
     past: Vec<Vec<Mark>>,
     future: Vec<Vec<Mark>>,
     drawing: Option<Mark>,
-    /// 選起來的標註（`marks` 的第幾個）。
+    /// 選起來的標註、游標停著的標註（`marks` 的第幾個）。
     selected: Option<usize>,
+    hovered: Option<usize>,
     /// 正在搬：按下去的點與搬之前的整份標註（照總位移重算，不會越搬越歪；放開時沒動就不算一次改動）。
     grab: Option<(Point, Vec<Mark>)>,
     /// 畫筆按著 Shift 的那段直線從第幾個點拉出去（放開 Shift 就接著隨手畫）。
@@ -326,6 +332,7 @@ impl Annotator {
             future: Vec::new(),
             drawing: None,
             selected: None,
+            hovered: None,
             grab: None,
             straight_from: None,
             typing: None,
@@ -334,7 +341,13 @@ impl Annotator {
 
     /// 要畫的標註：畫好的加上正在畫的。
     pub fn marks(&self) -> impl Iterator<Item = &Mark> {
-        self.marks.iter().chain(&self.drawing)
+        let hidden = self.typing.as_ref().and_then(|t| t.replaces);
+        self.marks
+            .iter()
+            .enumerate()
+            .filter(move |&(i, _)| Some(i) != hidden)
+            .map(|(_, m)| m)
+            .chain(&self.drawing)
     }
 
     pub fn typing(&self) -> Option<&Typing> {
@@ -398,6 +411,7 @@ impl Annotator {
 
     pub fn down(&mut self, (x, y): Point, scale: f32) {
         self.finish_text();
+        self.selected = None;
         self.straight_from = None;
         let Some(kind) = self.tool else {
             return;
@@ -453,6 +467,7 @@ impl Annotator {
                     at: p,
                     line: TextLine::new(TEXT_MAX_CHARS),
                     scale,
+                    replaces: None,
                 });
                 return;
             }
@@ -544,7 +559,7 @@ impl Annotator {
         }
     }
 
-    /// 在 `p` 按下（沒拿工具時）：點到標註就選起來、準備搬，回傳 `true`；沒點到就放開選取。
+    /// 在 `p` 按下：點到選得到的標註（見檔頭）就選起來、準備搬，回傳 `true`；沒點到就放開選取。
     /// `slack` 是線條外面還算點到的距離。
     pub fn grab_at(&mut self, p: Point, slack: f32) -> bool {
         self.finish_text();
@@ -555,16 +570,77 @@ impl Annotator {
         self.selected.is_some()
     }
 
-    /// `p` 底下最上面那個標註（游標變成可以搬的樣子）。
+    /// `p` 底下最上面那個選得到的標註（見檔頭；游標變成可以搬的樣子）。
     pub fn mark_at(&self, p: Point, slack: f32) -> Option<usize> {
         // 聚光燈不管先後都墊在最底下畫（`snip_paint`），所以最後才找。
         let spot = |m: &Mark| matches!(m.shape, Shape::Spotlight { .. });
         let found = |want_spot: bool| {
             self.marks
                 .iter()
-                .rposition(|m| spot(m) == want_spot && hit(m, p, slack))
+                .rposition(|m| spot(m) == want_spot && self.grabbable(m) && hit(m, p, slack))
         };
         found(false).or_else(|| found(true))
+    }
+
+    /// 拿著的工具選得到這個標註嗎（見檔頭）。
+    fn grabbable(&self, m: &Mark) -> bool {
+        match self.tool {
+            None => true,
+            Some(Kind::Pen | Kind::Marker) => false,
+            Some(k) => m.kind() == k,
+        }
+    }
+
+    /// 游標停在哪個標註上（`mark_at` 找到的）：外面圍一圈淡一點的虛線。
+    pub fn hover(&mut self, i: Option<usize>) {
+        self.hovered = i;
+    }
+
+    pub fn hovering(&self) -> bool {
+        self.hovered.is_some()
+    }
+
+    /// 游標停著的標註的範圍；就是選著的那個時不另外畫。
+    pub fn hovered_bounds(&self) -> Option<(Point, Point)> {
+        self.hovered
+            .filter(|&i| Some(i) != self.selected)
+            .and_then(|i| self.marks.get(i))
+            .map(bounds)
+    }
+
+    /// 在 `p` 連點兩下：是文字（選得到的）就回去改，回傳 `true`。字的顏色、大小、樣子換成那段字的，
+    /// 打完換掉它（算一次改動）；打到一半復原就原樣留著。`scale` 是那裡的螢幕縮放比例。
+    pub fn edit_text_at(&mut self, p: Point, slack: f32, scale: f32) -> bool {
+        self.finish_text();
+        let Some(i) = self.mark_at(p, slack) else {
+            return false;
+        };
+        let m = &self.marks[i];
+        let Shape::Text { at, text, look } = &m.shape else {
+            return false;
+        };
+        let shown = self.shown_style_of(m, scale);
+        self.style.size = shown.size;
+        self.style.look = *look;
+        match shown.color {
+            Some(c) => self.style.color = c,
+            None => {
+                let byte = |v: f32| (v * 255.0).round() as u8;
+                self.style.custom = Some([byte(m.color.r), byte(m.color.g), byte(m.color.b)]);
+                self.style.color = CUSTOM_COLOR;
+            }
+        }
+        let mut line = TextLine::new(TEXT_MAX_CHARS);
+        line.insert(text);
+        self.typing = Some(Typing {
+            at: *at,
+            line,
+            scale,
+            replaces: Some(i),
+        });
+        self.selected = None;
+        self.grab = None;
+        true
     }
 
     pub fn grabbing(&self) -> bool {
@@ -623,13 +699,17 @@ impl Annotator {
 
     /// 工具列第二排亮哪幾格：選著標註時照它本身（粗細用 `scale` 換算回第幾段），不然照現在的樣式。
     pub fn shown_style(&self, scale: f32) -> Shown {
-        let Some(m) = self.selected_mark() else {
-            return Shown {
+        match self.selected_mark() {
+            Some(m) => self.shown_style_of(m, scale),
+            None => Shown {
                 size: self.style.size,
                 color: Some(self.style.color),
                 look: self.style.look,
-            };
-        };
+            },
+        }
+    }
+
+    fn shown_style_of(&self, m: &Mark, scale: f32) -> Shown {
         let custom = Style {
             color: CUSTOM_COLOR,
             ..self.style
@@ -694,6 +774,7 @@ impl Annotator {
     fn change(&mut self, f: impl FnOnce(&mut Vec<Mark>)) {
         self.past.push(self.marks.clone());
         self.future.clear();
+        self.hovered = None;
         f(&mut self.marks);
     }
 
@@ -735,9 +816,7 @@ impl Annotator {
         };
         t.line.set_comp("");
         let text = t.line.take();
-        if text.is_empty() {
-            return;
-        }
+        let empty = text.is_empty();
         let mut mark = Mark {
             shape: Shape::Text {
                 at: t.at,
@@ -748,7 +827,16 @@ impl Annotator {
             width: 0.0,
         };
         mark.set_size(self.style.size, t.scale);
-        self.add(mark);
+        match t.replaces {
+            // 改字時刪光：那段字整個拿掉。
+            Some(i) if empty => self.change(|marks| {
+                marks.remove(i);
+            }),
+            Some(i) if mark != self.marks[i] => self.change(|marks| marks[i] = mark),
+            Some(_) => {}
+            None if empty => {}
+            None => self.add(mark),
+        }
     }
 
     /// 復原：打到一半的字整段不要；不然回到上一次改動之前。
@@ -757,6 +845,7 @@ impl Annotator {
             return;
         }
         self.selected = None;
+        self.hovered = None;
         if let Some(prev) = self.past.pop() {
             self.future.push(std::mem::replace(&mut self.marks, prev));
         }
@@ -765,6 +854,7 @@ impl Annotator {
     pub fn redo(&mut self) {
         self.finish_text();
         self.selected = None;
+        self.hovered = None;
         if let Some(next) = self.future.pop() {
             self.past.push(std::mem::replace(&mut self.marks, next));
         }
@@ -1257,6 +1347,61 @@ mod tests {
         assert_eq!(a.shown_style(1.0).size, 1);
         a.undo();
         assert_eq!(a.marks().next().map(|m| m.width), Some(STROKE_DIP[0]));
+    }
+
+    #[test]
+    fn a_held_tool_picks_only_its_own_marks_and_pens_pick_none() {
+        let mut a = picked(Kind::Rect);
+        drag(&mut a, (10.0, 10.0), (110.0, 110.0));
+        a.pick(Kind::Arrow);
+        drag(&mut a, (200.0, 10.0), (300.0, 10.0));
+        assert_eq!(
+            a.mark_at((10.0, 50.0), 2.0),
+            None,
+            "the arrow tool draws from a box edge"
+        );
+        assert_eq!(a.mark_at((250.0, 10.0), 2.0), Some(1));
+        a.pick(Kind::Rect);
+        assert_eq!(a.mark_at((10.0, 50.0), 2.0), Some(0));
+        a.pick(Kind::Pen);
+        drag(&mut a, (0.0, 300.0), (100.0, 300.0));
+        assert_eq!(a.mark_at((50.0, 300.0), 2.0), None);
+        a.pick(Kind::Pen);
+        assert_eq!(
+            a.mark_at((50.0, 300.0), 2.0),
+            Some(2),
+            "with no tool anything is picked"
+        );
+    }
+
+    #[test]
+    fn double_clicking_a_text_edits_it_in_one_undo_step() {
+        let mut a = picked(Kind::Text);
+        a.style.look = TextLook::Boxed;
+        a.down((10.0, 10.0), 1.0);
+        a.insert("重點");
+        a.finish_text();
+        a.pick(Kind::Text);
+        a.style.look = TextLook::Plain;
+        assert!(a.edit_text_at((12.0, 15.0), 2.0, 1.0));
+        assert_eq!(
+            a.marks().count(),
+            0,
+            "the old text hides while it is retyped"
+        );
+        a.insert("！");
+        a.finish_text();
+        let texts = |a: &Annotator| {
+            a.marks()
+                .filter_map(|m| match &m.shape {
+                    Shape::Text { text, look, .. } => Some((text.clone(), *look)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&a), [("重點！".to_string(), TextLook::Boxed)]);
+        a.undo();
+        assert_eq!(texts(&a), [("重點".to_string(), TextLook::Boxed)]);
     }
 
     #[test]
