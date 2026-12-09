@@ -838,7 +838,8 @@ fn focus_existing(page: Option<&str>) -> bool {
         {
             eprintln!("settings page request not written: {e}");
         }
-        if let Ok(hwnd) = FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::SETTINGS_WINDOW_TITLE)) {
+        if let Ok(hwnd) = FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::settings_window_title()))
+        {
             let _ = ShowWindow(hwnd, SW_RESTORE);
             let _ = SetForegroundWindow(hwnd);
         }
@@ -917,9 +918,7 @@ fn main() {
         .setup(|app| {
             use tauri::Manager;
             if let Some(window) = app.get_webview_window("main") {
-                if let Ok(title) = window.title() {
-                    let _ = window.set_title(&paths::mark_dev_build(&title));
-                }
+                let _ = window.set_title(&ipc::settings_window_title());
                 apply_color_scheme(
                     &window,
                     Config::load(&paths::config_file())

@@ -843,7 +843,7 @@ fn area_rect(a: Area) -> Rect {
 /// 剛好同名的別的視窗也會被關掉。
 fn close_settings() {
     let Ok(hwnd) =
-        (unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::SETTINGS_WINDOW_TITLE)) })
+        (unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::settings_window_title())) })
     else {
         return;
     };
@@ -2184,6 +2184,11 @@ impl App {
             );
             return;
         };
+        // 設定程式已經開著時，新開的那個會把舊視窗叫到最前面；但桌寵視窗被點不會變成前景，
+        // Windows 只准「剛收到點擊」的柚伴把前景權讓出去，不讓的話舊視窗只會在工作列上閃。
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
         let mut cmd = std::process::Command::new(exe);
         if let Some(p) = page {
             cmd.args(["--page", p]);

@@ -119,7 +119,7 @@ fn pick_now(folder: bool, start: Option<&str>) -> Option<String> {
             let _ = dialog.SetFolder(&item);
         }
         let owner: Option<HWND> =
-            FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::SETTINGS_WINDOW_TITLE)).ok();
+            FindWindowW(PCWSTR::null(), &HSTRING::from(ipc::settings_window_title())).ok();
         dialog.Show(owner).ok()?;
         let path = dialog
             .GetResult()
