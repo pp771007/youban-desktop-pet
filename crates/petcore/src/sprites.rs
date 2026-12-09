@@ -175,9 +175,9 @@ impl Wic {
         rt: &ID2D1RenderTarget,
         base_height: f32,
     ) -> Result<LoadedState> {
-        let target_h = base_height * anim.height_ratio;
         let mut variants = Vec::with_capacity(anim.variants.len());
         for v in &anim.variants {
+            let target_h = base_height * v.height_ratio;
             let trimmed: Vec<Trimmed> = v
                 .frames
                 .iter()

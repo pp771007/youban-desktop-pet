@@ -42,12 +42,14 @@ pub struct StateSpec {
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VariantSpec {
     pub id: String,
     pub weight: Option<u32>,
     #[serde(flatten)]
     pub timing: TimingSpec,
     pub procedural: Option<bool>,
+    pub height_ratio: Option<f32>,
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]

@@ -66,6 +66,8 @@ pub struct Variant {
     /// 每一張停多久（毫秒），長度與 `frames` 相同。
     pub durations_ms: Vec<u32>,
     pub procedural: bool,
+    /// 這一款畫成站姿身高的幾倍（量頭的大小對齊站姿）；沒寫就沿用狀態的。
+    pub height_ratio: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -233,6 +235,7 @@ fn build_state(
     variants: BTreeMap<String, Vec<(u32, PathBuf)>>,
 ) -> Result<StateAnim, PackError> {
     let defaults = states::defaults(state);
+    let height_ratio = spec.height_ratio.unwrap_or(defaults.height_ratio);
     let mut out = Vec::with_capacity(variants.len());
     for (id, mut frames) in variants {
         frames.sort_by_key(|(index, _)| *index);
@@ -250,6 +253,7 @@ fn build_state(
                 .and_then(|v| v.procedural)
                 .or(spec.procedural)
                 .unwrap_or(true),
+            height_ratio: vspec.and_then(|v| v.height_ratio).unwrap_or(height_ratio),
             id,
             frames,
             durations_ms,
@@ -259,7 +263,7 @@ fn build_state(
         variants: out,
         looping: spec.looping.unwrap_or(defaults.looping),
         speed: spec.speed,
-        height_ratio: spec.height_ratio.unwrap_or(defaults.height_ratio),
+        height_ratio,
     })
 }
 
@@ -435,6 +439,24 @@ mod tests {
         assert_eq!(walk.speed, Some(55.0));
         assert!(!walk.variants[0].procedural);
         assert_eq!(walk.variants[0].durations_ms, vec![100]);
+    }
+
+    #[test]
+    fn variant_height_ratio_overrides_state() {
+        let manifest = r#"{ "states": { "idle": { "heightRatio": 0.9, "variants": [ { "id": "chew", "heightRatio": 0.8 } ] } } }"#;
+        let files = ["idle_01.png", "idle-chew_01.png", "idle-look_01.png"];
+        let pack = load(&temp_pack(&files, Some(manifest))).unwrap();
+        let ratio = |id: &str| {
+            pack.states[states::IDLE]
+                .variants
+                .iter()
+                .find(|v| v.id == id)
+                .unwrap()
+                .height_ratio
+        };
+        assert_eq!(ratio("chew"), 0.8);
+        assert_eq!(ratio("look"), 0.9);
+        assert_eq!(ratio(DEFAULT_VARIANT), 0.9);
     }
 
     #[test]
