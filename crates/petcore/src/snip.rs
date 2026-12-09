@@ -6,6 +6,7 @@
 //! - Enter／雙擊／Ctrl+C 複製，Ctrl+S 存檔，釘圖快捷鍵把選好的那塊原地釘在螢幕上（`pin`）；
 //!   右鍵：選好了是重選，還沒選是取消；Esc 取消。
 //! - 選好之後可以在上面標註（`snip_mark`）：Ctrl+Z 復原、Ctrl+Y 重做；複製、存檔、釘起來的都是標註過的圖。
+//! - 逗號叫回上次複製、存檔、釘起來的那個範圍（同一塊要一截再截時）。
 //!
 //! 框選的規則（`Selector`）不碰視窗，可以直接測；畫面在 `snip_paint`。
 
@@ -17,6 +18,7 @@ use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::Ime::{HIMC, IACE_DEFAULT, ImmAssociateContextEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, Result, w};
@@ -45,6 +47,7 @@ const VK_C: u16 = 0x43;
 const VK_S: u16 = 0x53;
 const VK_Y: u16 = 0x59;
 const VK_Z: u16 = 0x5A;
+const VK_OEM_COMMA: u16 = 0xBC;
 
 /// 框選畫面收到的滑鼠與鍵盤（滑鼠是視窗內座標）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,6 +316,14 @@ impl Selector {
         (self.is_selected() && inside).then_some(Action::Copy)
     }
 
+    /// 叫回上次的範圍（切到畫面裡；整塊在畫面外就不理）。
+    pub fn recall(&mut self, area: Area) {
+        if let Some(a) = clip(&area, &self.bounds) {
+            self.selection = Some(a);
+            self.stage = Stage::Selected;
+        }
+    }
+
     /// 右鍵：選好了回到重選，還沒選就取消。
     pub fn right_click(&mut self) -> Option<Action> {
         match self.stage {
@@ -446,6 +457,10 @@ pub struct Snip {
     pressed_tool: Option<Tool>,
     annotator: Annotator,
     mosaic: MosaicCache,
+    /// 上次複製、存檔、釘起來的範圍（視窗內座標），逗號叫回來。
+    last: Option<Area>,
+    /// 輸入法開著（只有打字標註時開）。
+    ime_on: bool,
     /// 輸出標註過的圖時用（在記憶體裡畫一張）。
     gfx: Gfx,
     /// 框選畫面自己的繪圖工廠，不用全程式共用那個：工廠會把顯示卡的資源（整個桌面那麼大）一直留著重用，
@@ -470,7 +485,8 @@ pub fn caret() -> (i32, i32, i32) {
 }
 
 impl Snip {
-    /// `targets` 與 `monitors` 是虛擬桌面座標，這裡換成視窗內座標。`style` 是上次標註用的顏色粗細。
+    /// `targets`、`monitors`、`last` 是虛擬桌面座標，這裡換成視窗內座標。`style` 是上次標註用的顏色粗細。
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         gfx: &Gfx,
         class: PCWSTR,
@@ -479,6 +495,7 @@ impl Snip {
         monitors: Vec<Area>,
         palette: Palette,
         style: Style,
+        last: Option<Area>,
     ) -> Result<Self> {
         let (ox, oy) = (shot.origin.x, shot.origin.y);
         let local = |a: &Area| Area {
@@ -535,6 +552,8 @@ impl Snip {
             pressed_tool: None,
             annotator: Annotator::new(style),
             mosaic: MosaicCache::default(),
+            last: last.as_ref().map(local),
+            ime_on: true,
             gfx: gfx.clone(),
         };
         // 先藏著畫好第一張再露出來：不然會先閃一下空白的視窗。
@@ -552,6 +571,7 @@ impl Snip {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }
         take_foreground(hwnd);
+        snip.sync_ime();
         snip.update_cursor();
         let drawn = snip.draw();
         cloak(false);
@@ -566,6 +586,21 @@ impl Snip {
     /// 標註用的顏色粗細（下次打開時沿用）。
     pub fn style(&self) -> Style {
         self.annotator.style
+    }
+
+    /// 選好的範圍（虛擬桌面座標）：複製、存檔、釘起來之後記著，下次可以叫回來。
+    pub fn area(&self) -> Option<Area> {
+        let a = self
+            .selector
+            .shown()
+            .filter(|_| self.selector.has_selection())?;
+        let (ox, oy) = (self.shot.origin.x, self.shot.origin.y);
+        Some(Area {
+            left: a.left + ox,
+            top: a.top + oy,
+            right: a.right + ox,
+            bottom: a.bottom + oy,
+        })
     }
 
     /// 拿著標註工具、框也選好了：在框上拖曳是畫，不是拉框。
@@ -684,6 +719,12 @@ impl Snip {
                 None
             }
             SnipInput::Key {
+                vk: VK_OEM_COMMA, ..
+            } if self.last.is_some() => {
+                self.selector.recall(self.last.expect("checked"));
+                None
+            }
+            SnipInput::Key {
                 vk: VK_SHIFT,
                 repeat: false,
                 ..
@@ -717,10 +758,24 @@ impl Snip {
             }
         };
         if outcome.is_none() {
+            self.sync_ime();
             self.update_cursor();
             self.draw()?;
         }
         Ok(outcome)
+    }
+
+    /// 輸入法只在打字標註時開：開著的話中文模式會把 C、逗號這些按鍵吃去組字，快捷鍵就按不到了。
+    fn sync_ime(&mut self) {
+        let want = self.annotator.typing().is_some();
+        if want == self.ime_on {
+            return;
+        }
+        self.ime_on = want;
+        let flags = if want { IACE_DEFAULT } else { 0 };
+        unsafe {
+            let _ = ImmAssociateContextEx(self.hwnd, HIMC::default(), flags);
+        }
     }
 
     /// 工具列的標註按鈕在這裡處理；收尾的交給外面。
@@ -836,6 +891,7 @@ impl Snip {
             origin: (self.shot.origin.x, self.shot.origin.y),
             magnifier: self.selector.wants_magnifier(),
             hex: self.hex,
+            recall: self.last.is_some(),
             toolbar: self.toolbar(),
             hover_tool: self.hover_tool,
             annotator: &self.annotator,
@@ -1084,6 +1140,35 @@ mod tests {
                 bottom: 401
             })
         );
+    }
+
+    #[test]
+    fn recalling_the_last_area_selects_the_part_still_on_screen() {
+        let mut s = selector();
+        s.recall(Area {
+            left: 900,
+            top: 700,
+            right: 1200,
+            bottom: 900,
+        });
+        assert!(s.is_selected());
+        assert_eq!(
+            s.shown(),
+            Some(Area {
+                left: 900,
+                top: 700,
+                right: 1000,
+                bottom: 800
+            })
+        );
+        let mut off = selector();
+        off.recall(Area {
+            left: 2000,
+            top: 0,
+            right: 2100,
+            bottom: 100,
+        });
+        assert!(!off.is_selected(), "a monitor that is gone: keep choosing");
     }
 
     #[test]

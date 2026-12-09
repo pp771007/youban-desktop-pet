@@ -10,6 +10,7 @@ use super::ime::{self, Typed};
 use super::*;
 use crate::snip::{Outcome, Snip, SnipInput};
 use crate::snip_io::{self, Image};
+use crate::snip_mark::Style;
 
 const SNIP_CLASS: PCWSTR = w!("YoubanDesktopPet.Snip");
 /// 全域快捷鍵的編號（`WM_HOTKEY` 帶回來的）。
@@ -201,6 +202,7 @@ impl App {
                 snip_io::monitors(),
                 self.palette,
                 self.snip_style,
+                self.snip_last,
             )
         });
         for &h in &hidden {
@@ -227,9 +229,9 @@ impl App {
             return Ok(());
         };
         let result = snip.input(input);
+        let (style, area) = (snip.style(), snip.area());
         if !matches!(result, Ok(None)) {
-            self.snip_style = snip.style();
-            self.snip = None;
+            self.snip_closed(style, area, result.as_ref().ok().and_then(Option::as_ref));
         }
         let outcome = match result {
             Ok(Some(outcome)) => outcome,
@@ -241,6 +243,25 @@ impl App {
         };
         self.snip_outcome(outcome);
         Ok(())
+    }
+
+    /// 框選畫面收掉：顏色粗細下次沿用；複製、存檔、釘起來的話記住範圍（逗號叫回來）。
+    /// 都只記在這次打開柚伴期間：重開之後螢幕、視窗多半換了位置，叫回來也對不上。
+    pub(super) fn snip_closed(
+        &mut self,
+        style: Style,
+        area: Option<Area>,
+        outcome: Option<&Outcome>,
+    ) {
+        self.snip = None;
+        self.snip_style = style;
+        if matches!(
+            outcome,
+            Some(Outcome::Copy(_) | Outcome::Save(_) | Outcome::Pin(..))
+        ) && area.is_some()
+        {
+            self.snip_last = area;
+        }
     }
 
     /// 框選畫面收掉之後：複製、存檔、釘起來。

@@ -54,7 +54,8 @@ const MAG_ROWS: i32 = 11;
 const MAG_ZOOM_DIP: f32 = 8.0;
 const MAG_OFFSET_DIP: f32 = 20.0;
 const MAG_LINE_DIP: f32 = 20.0;
-const MAG_INFO_LINES: f32 = 3.0;
+/// 座標、色碼兩行之後是按鍵提示（顏色淡一點）。
+const MAG_HINT_FROM: usize = 2;
 const MAG_PAD_DIP: f32 = 6.0;
 const MAG_SWATCH_DIP: f32 = 12.0;
 /// 放大鏡裡十字的底色。
@@ -64,6 +65,7 @@ const PANEL_ALPHA: f32 = 0.92;
 const FONT_DIP: f32 = 12.0;
 const LOCALE: &str = "zh-tw";
 const COLOR_HINT: &str = "C 複製色碼";
+const RECALL_HINT: &str = ", 叫回上次的範圍";
 
 const BLACK: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.0,
@@ -219,6 +221,8 @@ pub struct SnipScene<'a> {
     pub origin: (i32, i32),
     pub magnifier: bool,
     pub hex: bool,
+    /// 有上次的範圍可以叫回來（放大鏡多一行提示）。
+    pub recall: bool,
     pub toolbar: Vec<Row>,
     pub hover_tool: Option<Tool>,
     pub annotator: &'a Annotator,
@@ -601,7 +605,17 @@ impl SnipPainter {
         let (vw, vh) = (MAG_COLS as f32 * zoom, MAG_ROWS as f32 * zoom);
         let pad = MAG_PAD_DIP * s;
         let line = MAG_LINE_DIP * s;
-        let (bw, bh) = (vw + 2.0 * pad, vh + 3.0 * pad + MAG_INFO_LINES * line);
+        let (x, y) = scene.cursor;
+        let color = scene.image.rgb(x, y);
+        let mut texts = vec![
+            format!("{}, {}", x + scene.origin.0, y + scene.origin.1),
+            color.map(|c| color_text(c, scene.hex)).unwrap_or_default(),
+            COLOR_HINT.to_owned(),
+        ];
+        if scene.recall {
+            texts.push(RECALL_HINT.to_owned());
+        }
+        let (bw, bh) = (vw + 2.0 * pad, vh + 3.0 * pad + texts.len() as f32 * line);
         let offset = MAG_OFFSET_DIP * s;
         let (cx, cy) = (scene.cursor.0 as f32, scene.cursor.1 as f32);
         let m = &scene.monitor;
@@ -614,13 +628,6 @@ impl SnipPainter {
             top = cy - offset - bh;
         }
         let (vx, vy) = (left + pad, top + pad);
-        let (x, y) = scene.cursor;
-        let color = scene.image.rgb(x, y);
-        let texts = [
-            format!("{}, {}", x + scene.origin.0, y + scene.origin.1),
-            color.map(|c| color_text(c, scene.hex)).unwrap_or_default(),
-            COLOR_HINT.to_owned(),
-        ];
         let layouts = texts
             .iter()
             .map(|t| self.text(t, s))
@@ -685,7 +692,7 @@ impl SnipPainter {
                     rt.DrawRectangle(&rectf(tx, sy, tx + sw, sy + sw), &brush, s, None);
                     tx += sw + pad;
                 }
-                brush.SetColor(&if i + 1 == layouts.len() {
+                brush.SetColor(&if i >= MAG_HINT_FROM {
                     D2D1_COLOR_F { a: 0.6, ..WHITE }
                 } else {
                     WHITE

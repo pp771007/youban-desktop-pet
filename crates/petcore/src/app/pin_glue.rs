@@ -165,8 +165,8 @@ impl App {
         if let Some(snip) = self.snip.as_mut() {
             match snip.pin() {
                 Ok(Some(outcome)) => {
-                    self.snip_style = snip.style();
-                    self.snip = None;
+                    let (style, area) = (snip.style(), snip.area());
+                    self.snip_closed(style, area, Some(&outcome));
                     self.snip_outcome(outcome);
                 }
                 Ok(None) => {}
