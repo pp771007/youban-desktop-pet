@@ -581,7 +581,14 @@ impl Annotator {
 
     /// `p` 底下最上面那個標註（游標變成可以搬的樣子）。
     pub fn mark_at(&self, p: Point, slack: f32) -> Option<usize> {
-        self.marks.iter().rposition(|m| hit(m, p, slack))
+        // 聚光燈不管先後都墊在最底下畫（`snip_paint`），所以最後才找。
+        let spot = |m: &Mark| matches!(m.shape, Shape::Spotlight { .. });
+        let found = |want_spot: bool| {
+            self.marks
+                .iter()
+                .rposition(|m| spot(m) == want_spot && hit(m, p, slack))
+        };
+        found(false).or_else(|| found(true))
     }
 
     pub fn grabbing(&self) -> bool {
@@ -1124,6 +1131,19 @@ mod tests {
         assert_eq!(first_rect(&a), Some(((10.0, 10.0), (110.0, 110.0))));
         a.redo();
         assert_eq!(first_rect(&a), Some(((30.0, 20.0), (130.0, 120.0))));
+    }
+
+    #[test]
+    fn a_spotlight_drawn_later_does_not_cover_the_marks_inside_it() {
+        let mut a = picked(Kind::Rect);
+        drag(&mut a, (10.0, 10.0), (110.0, 110.0));
+        a.pick(Kind::Spotlight);
+        drag(&mut a, (0.0, 0.0), (200.0, 200.0));
+        a.pick(Kind::Spotlight);
+        assert!(a.grab_at((11.0, 60.0), 2.0));
+        a.drag_to((31.0, 60.0));
+        a.release();
+        assert_eq!(first_rect(&a), Some(((30.0, 10.0), (130.0, 110.0))));
     }
 
     #[test]
