@@ -100,6 +100,8 @@ pub const COLORS: [Rgba; COLOR_COUNT] = [
 ];
 /// 跟 `COLORS` 同順序（工具列滑過色塊浮出的名稱）。
 pub const COLOR_NAMES: [&str; COLOR_COUNT] = ["紅", "黃", "綠", "藍", "黑", "白"];
+/// `Style::color` 是這個 = 用自訂的顏色（`Style::custom`）。
+pub const CUSTOM_COLOR: usize = COLOR_COUNT;
 /// 粗細三段（小、中、大），各工具的實際大小（DIP，乘上螢幕縮放比例）。
 pub const SIZES: usize = 3;
 const STROKE_DIP: [f32; SIZES] = [2.0, 4.0, 7.0];
@@ -125,15 +127,36 @@ const ARROW_HEAD_SPREAD: f32 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style {
-    /// `COLORS` 的第幾個。
+    /// `COLORS` 的第幾個，或 `CUSTOM_COLOR`。
     pub color: usize,
     /// 小、中、大的第幾段。
     pub size: usize,
+    /// 使用者自己挑的顏色（RGB）；還沒挑過是 `None`。
+    pub custom: Option<[u8; 3]>,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Self { color: 0, size: 1 }
+        Self {
+            color: 0,
+            size: 1,
+            custom: None,
+        }
+    }
+}
+
+impl Style {
+    /// 現在選的顏色。
+    pub fn rgba(&self) -> Rgba {
+        match (self.color, self.custom) {
+            (CUSTOM_COLOR, Some([r, g, b])) => Rgba {
+                r: f32::from(r) / 255.0,
+                g: f32::from(g) / 255.0,
+                b: f32::from(b) / 255.0,
+                a: 1.0,
+            },
+            (i, _) => COLORS[i.min(COLOR_COUNT - 1)],
+        }
     }
 }
 
@@ -247,12 +270,9 @@ impl Annotator {
 
     /// 正在打字的話，字的顏色與大小（跟著現在選的走：打到一半換顏色也算數）。
     pub fn typing_style(&self) -> Option<(Rgba, f32)> {
-        self.typing.as_ref().map(|t| {
-            (
-                COLORS[self.style.color],
-                TEXT_DIP[self.style.size] * t.scale,
-            )
-        })
+        self.typing
+            .as_ref()
+            .map(|t| (self.style.rgba(), TEXT_DIP[self.style.size] * t.scale))
     }
 
     pub fn drawing(&self) -> bool {
@@ -303,7 +323,7 @@ impl Annotator {
             return;
         };
         let size = self.style.size;
-        let color = COLORS[self.style.color];
+        let color = self.style.rgba();
         let p = (x, y);
         let (shape, width) = match kind {
             Kind::Rect => (Shape::Rect { a: p, b: p }, STROKE_DIP[size] * scale),
@@ -475,7 +495,7 @@ impl Annotator {
         }
         let mark = Mark {
             shape: Shape::Text { at: t.at, text },
-            color: COLORS[self.style.color],
+            color: self.style.rgba(),
             width: TEXT_DIP[self.style.size] * t.scale,
         };
         self.add(mark);
@@ -687,6 +707,25 @@ fn average(image: &Image, left: i32, top: i32, block: i32) -> (u8, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_custom_colour_is_used_once_picked() {
+        let mut style = Style {
+            color: CUSTOM_COLOR,
+            ..Style::default()
+        };
+        assert_eq!(style.rgba(), COLORS[COLOR_COUNT - 1], "nothing picked yet");
+        style.custom = Some([255, 0, 51]);
+        assert_eq!(
+            style.rgba(),
+            Rgba {
+                r: 1.0,
+                g: 0.0,
+                b: 0.2,
+                a: 1.0
+            }
+        );
+    }
 
     #[test]
     fn a_line_snaps_to_45_degrees_and_a_tiny_one_is_dropped() {

@@ -21,7 +21,9 @@ use crate::icons::{Icon, Icons};
 use crate::render::Gfx;
 use crate::snip::{Action, color_text};
 use crate::snip_io::Image;
-use crate::snip_mark::{self, Annotator, COLOR_NAMES, COLORS, KINDS, Kind, Mark, SIZES, Shape};
+use crate::snip_mark::{
+    self, Annotator, COLOR_NAMES, COLORS, CUSTOM_COLOR, KINDS, Kind, Mark, SIZES, Shape,
+};
 use crate::theme::{self, Palette, Rgba};
 
 /// 框外蓋多深的暗色。
@@ -58,6 +60,8 @@ const SWATCH_DIP: f32 = 8.0;
 const SWATCH_EDGE_ALPHA: f32 = 0.35;
 const SWATCH_RING_DIP: f32 = 11.0;
 const SWATCH_RING_WIDTH_DIP: f32 = 2.0;
+/// 還沒挑過自訂顏色：虛線圈裡一個加號。
+const CUSTOM_PLUS_DIP: f32 = 4.0;
 /// 打字中的框：離字多遠、虛線多粗；游標多寬（跟字的大小走）。
 const TYPING_PAD_DIP: f32 = 4.0;
 const CARET_PER_FONT: f32 = 1.0 / 14.0;
@@ -130,9 +134,10 @@ pub enum Tool {
     Save,
     Cancel,
     Copy,
-    /// 第二列：粗細（第幾段）、顏色（`COLORS` 的第幾個）。
+    /// 第二列：粗細（第幾段）、顏色（`COLORS` 的第幾個）、自訂顏色。
     Size(usize),
     Color(usize),
+    Custom,
 }
 
 impl Tool {
@@ -143,7 +148,12 @@ impl Tool {
             Tool::Save => Some(Action::Save),
             Tool::Cancel => Some(Action::Cancel),
             Tool::Copy => Some(Action::Copy),
-            Tool::Mark(_) | Tool::Undo | Tool::Redo | Tool::Size(_) | Tool::Color(_) => None,
+            Tool::Mark(_)
+            | Tool::Undo
+            | Tool::Redo
+            | Tool::Size(_)
+            | Tool::Color(_)
+            | Tool::Custom => None,
         }
     }
 
@@ -160,6 +170,7 @@ impl Tool {
             Tool::Size(i) if kind == Some(Kind::Text) => (TEXT_SIZE_NAMES[i], None),
             Tool::Size(i) => (SIZE_NAMES[i], None),
             Tool::Color(i) => (COLOR_NAMES[i], None),
+            Tool::Custom => ("自訂顏色", None),
         }
     }
 
@@ -180,7 +191,7 @@ impl Tool {
             Tool::Save => Icon::Save,
             Tool::Cancel => Icon::Close,
             Tool::Copy => Icon::Check,
-            Tool::Size(_) | Tool::Color(_) => return None,
+            Tool::Size(_) | Tool::Color(_) | Tool::Custom => return None,
         })
     }
 }
@@ -212,7 +223,9 @@ fn main_groups() -> Vec<Vec<Tool>> {
 fn style_groups(kind: Kind) -> Vec<Vec<Tool>> {
     let mut groups = vec![(0..SIZES).map(Tool::Size).collect()];
     if kind.has_color() {
-        groups.push((0..COLORS.len()).map(Tool::Color).collect());
+        let mut colors: Vec<Tool> = (0..COLORS.len()).map(Tool::Color).collect();
+        colors.push(Tool::Custom);
+        groups.push(colors);
     }
     groups
 }
@@ -643,12 +656,13 @@ impl SnipPainter {
                     Tool::Mark(k) => ann.tool == Some(k),
                     Tool::Size(i) => ann.style.size == i,
                     Tool::Color(i) => ann.style.color == i,
+                    Tool::Custom => ann.style.color == CUSTOM_COLOR,
                     _ => false,
                 };
                 let hovered = scene.hover_tool == Some(tool) && !disabled;
                 // 拿著的工具、選中的粗細是實心強調色（跟滑過去的淡底分得開）；顏色的選中是外面那一圈。
                 let fill = match tool {
-                    Tool::Color(_) => hovered.then_some(p.hover),
+                    Tool::Color(_) | Tool::Custom => hovered.then_some(p.hover),
                     _ if active => Some(p.accent),
                     _ => hovered.then_some(p.hover),
                 };
@@ -724,11 +738,48 @@ impl SnipPainter {
                                 }
                             }
                         }
-                        Tool::Color(i) => {
-                            brush.SetColor(&COLORS[i].d2d());
-                            rt.FillEllipse(&circle(SWATCH_DIP * s), &brush);
-                            brush.SetColor(&p.text.with_alpha(SWATCH_EDGE_ALPHA));
-                            rt.DrawEllipse(&circle(SWATCH_DIP * s), &brush, s, None);
+                        Tool::Color(_) | Tool::Custom => {
+                            let swatch = match tool {
+                                Tool::Color(i) => Some(COLORS[i]),
+                                _ => ann.style.custom.map(|_| {
+                                    snip_mark::Style {
+                                        color: CUSTOM_COLOR,
+                                        ..ann.style
+                                    }
+                                    .rgba()
+                                }),
+                            };
+                            if let Some(c) = swatch {
+                                brush.SetColor(&c.d2d());
+                                rt.FillEllipse(&circle(SWATCH_DIP * s), &brush);
+                                brush.SetColor(&p.text.with_alpha(SWATCH_EDGE_ALPHA));
+                                rt.DrawEllipse(&circle(SWATCH_DIP * s), &brush, s, None);
+                            } else {
+                                let dashed = rt.GetFactory()?.CreateStrokeStyle(
+                                    &D2D1_STROKE_STYLE_PROPERTIES {
+                                        dashStyle: D2D1_DASH_STYLE_DASH,
+                                        ..Default::default()
+                                    },
+                                    None,
+                                )?;
+                                brush.SetColor(&ink.d2d());
+                                rt.DrawEllipse(&circle(SWATCH_DIP * s), &brush, 1.5 * s, &dashed);
+                                let k = CUSTOM_PLUS_DIP * s;
+                                rt.DrawLine(
+                                    Vector2 { X: cx - k, Y: cy },
+                                    Vector2 { X: cx + k, Y: cy },
+                                    &brush,
+                                    1.5 * s,
+                                    None,
+                                );
+                                rt.DrawLine(
+                                    Vector2 { X: cx, Y: cy - k },
+                                    Vector2 { X: cx, Y: cy + k },
+                                    &brush,
+                                    1.5 * s,
+                                    None,
+                                );
+                            }
                             if active {
                                 brush.SetColor(&p.accent.d2d());
                                 rt.DrawEllipse(

@@ -274,7 +274,11 @@ impl App {
         outcome: Option<&Outcome>,
     ) {
         self.snip = None;
+        let picked = style.custom != self.snip_style.custom;
         self.snip_style = style;
+        if picked {
+            self.save_state();
+        }
         if matches!(
             outcome,
             Some(Outcome::Copy(_) | Outcome::Save(_) | Outcome::Pin(..))

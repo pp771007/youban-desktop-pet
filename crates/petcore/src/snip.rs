@@ -27,7 +27,7 @@ use windows::core::{BOOL, PCWSTR, Result, w};
 
 use crate::render::Gfx;
 use crate::snip_io::{Image, Shot};
-use crate::snip_mark::{Annotator, Kind, MosaicCache, Style};
+use crate::snip_mark::{Annotator, CUSTOM_COLOR, Kind, MosaicCache, Style};
 use crate::snip_paint::{Row, SnipPainter, SnipScene, Tool};
 use crate::snip_uia::Found;
 use crate::theme::Palette;
@@ -996,6 +996,22 @@ impl Snip {
             Tool::Redo => ann.redo(),
             Tool::Size(i) => ann.style.size = i,
             Tool::Color(i) => ann.style.color = i,
+            // 還沒挑過、或已經選著它再點一次：跳出挑顏色的視窗；挑過了就只是選它。
+            Tool::Custom if ann.style.custom.is_some() && ann.style.color != CUSTOM_COLOR => {
+                ann.style.color = CUSTOM_COLOR;
+            }
+            Tool::Custom => {
+                let now = ann.style.rgba();
+                let rgb = |v: f32| (v * 255.0).round() as u8;
+                let start = ann
+                    .style
+                    .custom
+                    .unwrap_or([rgb(now.r), rgb(now.g), rgb(now.b)]);
+                if let Some(c) = crate::snip_io::pick_color(self.hwnd, start) {
+                    ann.style.custom = Some(c);
+                    ann.style.color = CUSTOM_COLOR;
+                }
+            }
             Tool::Pin | Tool::Save | Tool::Cancel | Tool::Copy => return tool.action(),
         }
         None

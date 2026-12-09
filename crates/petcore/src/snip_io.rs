@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use petkit::config::Area;
-use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
@@ -432,6 +432,67 @@ fn dib(image: &Image) -> Vec<u8> {
 }
 
 /// 問使用者要存在哪裡（預設「圖片」資料夾、檔名帶時間）；按取消回 `None`。
+/// 挑顏色的視窗離滑鼠多遠（放在滑鼠上面，不蓋住工具列）。
+const PICKER_GAP_PX: i32 = 24;
+
+/// 跳出 Windows 挑顏色的視窗（擋在 `owner` 前面、放在滑鼠旁邊），從 `initial` 開始挑；按取消是 `None`。
+pub fn pick_color(owner: HWND, initial: [u8; 3]) -> Option<[u8; 3]> {
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::UI::Controls::Dialogs::{
+        CC_ENABLEHOOK, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW,
+    };
+    let [r, g, b] = initial;
+    let start = COLORREF(u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16);
+    // 視窗右邊那 16 格「自訂色彩」：第一格放上次挑的，其他留白。
+    let mut slots = [COLORREF(0x00FF_FFFF); 16];
+    slots[0] = start;
+    let mut cc = CHOOSECOLORW {
+        lStructSize: size_of::<CHOOSECOLORW>() as u32,
+        hwndOwner: owner,
+        rgbResult: start,
+        lpCustColors: slots.as_mut_ptr(),
+        Flags: CC_FULLOPEN | CC_RGBINIT | CC_ENABLEHOOK,
+        lpfnHook: Some(place_near_cursor),
+        ..Default::default()
+    };
+    unsafe { ChooseColorW(&mut cc) }.as_bool().then(|| {
+        let v = cc.rgbResult.0;
+        [v as u8, (v >> 8) as u8, (v >> 16) as u8]
+    })
+}
+
+/// 挑顏色的視窗本來擺在擁有者（蓋滿桌面的框選畫面）的左上角，離剛點的色塊很遠：搬到滑鼠上面。
+unsafe extern "system" fn place_near_cursor(dlg: HWND, msg: u32, _: WPARAM, _: LPARAM) -> usize {
+    if msg != WM_INITDIALOG {
+        return 0;
+    }
+    unsafe {
+        let mut p = POINT::default();
+        let mut r = RECT::default();
+        if GetCursorPos(&mut p).is_err() || GetWindowRect(dlg, &mut r).is_err() {
+            return 0;
+        }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            return 0;
+        }
+        let work = info.rcWork;
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let x = (p.x - w / 2).clamp(work.left, (work.right - w).max(work.left));
+        let above = p.y - PICKER_GAP_PX - h;
+        let y = if above >= work.top {
+            above
+        } else {
+            (p.y + PICKER_GAP_PX).min((work.bottom - h).max(work.top))
+        };
+        let _ = SetWindowPos(dlg, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    }
+    0
+}
+
 pub fn ask_save_path(owner: Option<HWND>, file_name: &str) -> Result<Option<PathBuf>> {
     unsafe {
         let dialog: IFileSaveDialog =

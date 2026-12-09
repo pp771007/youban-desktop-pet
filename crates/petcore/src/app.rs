@@ -368,6 +368,8 @@ struct RuntimeState {
     /// 隨機節目還剩多久輪到下一齣、上一齣是什麼：重開接著倒數，不從頭等。
     show_in_secs: Option<f32>,
     last_show: Option<Show>,
+    /// 截圖標註自己挑的顏色（RGB）：特地挑的，重開也要留著。
+    snip_color: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -744,7 +746,10 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         gfx: gfx.clone(),
         area_editor: None,
         snip: None,
-        snip_style: Default::default(),
+        snip_style: crate::snip_mark::Style {
+            custom: runtime.snip_color,
+            ..Default::default()
+        },
         snip_last: None,
         pins: Vec::new(),
         menu_pin: None,
@@ -4021,6 +4026,7 @@ impl App {
             last_critter: self.last_critter,
             show_in_secs: Some(self.shows.in_secs(now)),
             last_show: self.shows.last(),
+            snip_color: self.snip_style.custom,
         };
         let result = serde_json::to_vec_pretty(&state)
             .map_err(std::io::Error::other)
@@ -4185,6 +4191,17 @@ mod tests {
         assert_eq!(styles, [Style::Confirm, Style::Notice]);
         let icon: crate::icons::Icon = serde_json::from_str(r#""CircleCheck""#).unwrap();
         assert_eq!(icon, crate::icons::Icon::Check);
+    }
+
+    #[test]
+    fn the_picked_snip_colour_survives_a_restart() {
+        let picked = RuntimeState {
+            snip_color: Some([1, 2, 3]),
+            ..RuntimeState::default()
+        };
+        let back: RuntimeState =
+            serde_json::from_str(&serde_json::to_string(&picked).unwrap()).unwrap();
+        assert_eq!(back.snip_color, Some([1, 2, 3]));
     }
 
     #[test]
