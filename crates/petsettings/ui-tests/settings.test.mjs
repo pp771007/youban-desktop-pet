@@ -620,7 +620,16 @@ for (const scheme of ['light', 'dark']) {
     await page.waitForFunction(() => window.__mock.config.weatherTown === '66000060');
     check(await page.getByLabel('鄉鎮市區').inputValue() === '66000060', 'current location picks the nearest town');
     const forecast = page.locator('.forecast');
-    check(await forecast.locator('.fc-day').allTextContents().then((t) => t.join() === '今天,明天') && await forecast.getByText('現在').isVisible() && await forecast.getByText('70%').first().isVisible(), 'picking a place shows today and tomorrow hour by hour');
+    check(await forecast.locator('.fc-times').getByText('現在').isVisible() && await forecast.locator('.fc-col').count() === 10, 'picking a place shows the rest of today hour by hour');
+    await forecast.getByRole('button', { name: '明天' }).click();
+    check(await forecast.locator('.fc-col').count() === 18 && await forecast.locator('.fc-rainbars text').count() === 5, 'tomorrow tab shows tomorrow, labelling only the likely rain');
+    await forecast.locator('.fc-col').nth(8).hover();
+    check(await forecast.getByText('14 點　有雨　23°　降雨 70%').isVisible(), 'hovering an hour shows all of its numbers');
+    await page.evaluate(() => openPage('weather'));
+    check(await page.locator('.forecast .fc-col').count() === 10, 'opening the weather page from a today card lands on today');
+    await page.evaluate(() => openPage('weather-tomorrow'));
+    check(await page.locator('.forecast .fc-col').count() === 18, 'opening it from a tomorrow card lands on tomorrow');
+    await page.evaluate(() => openPage('weather'));
     await page.evaluate(() => { window.__mock.locateError = 'denied'; });
     await page.getByRole('button', { name: '目前位置' }).click();
     await page.getByRole('button', { name: '打開定位設定' }).click();
@@ -1006,6 +1015,13 @@ for (const scheme of ['light', 'dark']) {
     // 圖示是 CSS 遮罩，第一次用到的那幾張（雲、雨）晚一拍才載入。
     await page.waitForLoadState('networkidle');
     await weather('forecast');
+    await page.locator('.forecast').getByRole('button', { name: '明天' }).click();
+    await page.waitForLoadState('networkidle');
+    await page.locator('.forecast .fc-col').nth(8).hover();
+    await weather('forecast-tomorrow-hover');
+    await page.locator('.forecast .fc-col').nth(0).hover();
+    await weather('forecast-hover-edge');
+    await page.evaluate(() => { state.weatherDay = 'today'; render(); });
     await page.evaluate(() => { state.config.weatherSource = 'openMeteo'; state.moreOpen = {}; state.locate = { busy: false, error: 'denied' }; render(); });
     await weather('locate-denied');
     await page.evaluate(() => { state.locate = { busy: true, error: null }; render(); });

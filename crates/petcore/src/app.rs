@@ -213,14 +213,13 @@ const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 const SETTINGS_PAGE_ADD_REMINDER: &str = "add-reminder";
 const SETTINGS_PAGE_PETS: &str = "pets";
 const SETTINGS_PAGE_RELAY: &str = "relay";
-const SETTINGS_PAGE_WEATHER: &str = "weather";
 
-/// 點框本身會打開設定的哪一頁（`Shown::opens`）：傳話的框打開傳話紀錄、天氣的框打開天氣頁（看逐小時的預報），
+/// 點框本身會打開設定的哪一頁（`Shown::opens`）：傳話的框打開傳話紀錄、天氣的框打開天氣頁（停在框講的那一天），
 /// 其他的點了沒反應。
-fn card_page(owner: &str) -> Option<&'static str> {
-    match owner {
+fn card_page(q: &card_stack::Item) -> Option<&'static str> {
+    match q.owner {
         relay_module::ID => Some(SETTINGS_PAGE_RELAY),
-        weather_module::ID => Some(SETTINGS_PAGE_WEATHER),
+        weather_module::ID => Some(weather_module::settings_page(&q.key)),
         _ => None,
     }
 }
@@ -1658,7 +1657,7 @@ impl App {
                 let page = if top {
                     self.top_page()
                 } else {
-                    self.cards.front().and_then(|q| card_page(q.owner))
+                    self.cards.front().and_then(card_page)
                 };
                 if let Some(page) = page {
                     self.open_settings(Some(page));
@@ -1667,14 +1666,13 @@ impl App {
         }
     }
 
-    /// 上面那區點了打開哪一頁：顯示的每一則都是同一頁的才算（混了別的功能的清單不知道該開哪頁）。
+    /// 上面那區點了打開哪一頁：顯示的每一則都是同一個功能的才算（混了別的功能的清單不知道該開哪頁）；
+    /// 今天、明天的天氣併在一起時開最前面那則講的那天。
     fn top_page(&self) -> Option<&'static str> {
         let items = self.cards.top_items();
-        let page = card_page(items.first()?.owner)?;
-        items
-            .iter()
-            .all(|q| card_page(q.owner) == Some(page))
-            .then_some(page)
+        let first = items.first()?;
+        let page = card_page(first)?;
+        items.iter().all(|q| q.owner == first.owner).then_some(page)
     }
 
     /// 某一則按掉了：核心自己的在這裡處理，其他的告訴丟出它的模組。
@@ -3599,7 +3597,7 @@ impl App {
         let shown = |q: &card_stack::Item| Shown {
             id: q.seq,
             card: q.card.clone(),
-            opens: card_page(q.owner).is_some(),
+            opens: card_page(q).is_some(),
         };
         // 上面那區可能是好幾則併成的提示清單：全部都打得開同一頁（都是傳話）才能點。
         let top = self.cards.top_card().map(|card| Shown {
@@ -3982,9 +3980,31 @@ mod tests {
 
     #[test]
     fn clicking_a_relay_or_weather_card_opens_its_settings_page() {
-        assert_eq!(card_page(relay_module::ID), Some(SETTINGS_PAGE_RELAY));
-        assert_eq!(card_page(weather_module::ID), Some(SETTINGS_PAGE_WEATHER));
-        assert_eq!(card_page("core"), None);
+        let item = |owner, key: &str| card_stack::Item {
+            seq: 1,
+            owner,
+            key: key.into(),
+            card: Card::Speech {
+                text: String::new(),
+            },
+            show: card_stack::Showing {
+                merge: false,
+                reply: false,
+            },
+        };
+        assert_eq!(
+            card_page(&item(relay_module::ID, "#1")),
+            Some(SETTINGS_PAGE_RELAY)
+        );
+        assert_eq!(
+            card_page(&item(weather_module::ID, "today:2026-12-09")),
+            Some("weather")
+        );
+        assert_eq!(
+            card_page(&item(weather_module::ID, "tomorrow:2026-12-09")),
+            Some("weather-tomorrow")
+        );
+        assert_eq!(card_page(&item("core", "x")), None);
     }
 
     #[test]

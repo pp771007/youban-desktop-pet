@@ -59,6 +59,22 @@ const WEATHER_SOURCES = [['openMeteo', 'Open-Meteo'], ['cwa', '中央氣象署']
 /** 天氣的分類（`petkit::weather::Sky`）→ 圖示與名稱；圖示跟桌寵框上的同一套（`weather_module::sky_icon`）。 */
 const SKIES = { clear: ['sun', '晴'], partlyCloudy: ['cloud-sun', '晴時多雲'], cloudy: ['cloud', '多雲'], fog: ['cloud-fog', '有霧'], rain: ['cloud-rain', '有雨'], thunder: ['cloud-lightning', '雷雨'], snow: ['snowflake', '下雪'] };
 /** 天氣抓不到的原因（`petkit::weather::FetchError`）→ 接下來怎麼辦。授權碼的在「更多設定」裡改。 */
+/** 天氣頁上面預報的分頁；桌寵講明天的框點進來停在明天（`WEATHER_TOMORROW_PAGE`）。 */
+const FORECAST_DAYS = [['today', '今天'], ['tomorrow', '明天']];
+const WEATHER_TOMORROW_PAGE = 'weather-tomorrow';
+/** 降雨機率到這裡才在長條上標數字（同 `petkit::weather::RAIN_LIKELY`：會畫成雨、會叫人帶傘的那條線），其他的滑過去看。 */
+const RAIN_LABEL_FROM = 30;
+/** 溫度每幾個鐘點標一次數字（最高、最低、第一個、最後一個一定標），其他的滑過去看。 */
+const TEMP_LABEL_EVERY = 3;
+/** 溫度刻度至少涵蓋幾度：一天只差 1、2 度時，折線不會被放大成像是大起大落。 */
+const TEMP_MIN_SPAN = 8;
+/** 預報圖的高度（px）：溫度那段、降雨那段（含長條上面標數字的空間）。 */
+const TEMP_CHART_H = 64;
+const RAIN_CHART_H = 48;
+const RAIN_LABEL_SPACE = 16;
+/** 降雨長條最寬幾 px（圖表規範：長條不塞滿那一格），以及圖大概多寬（卡片 720 減左右內距）。 */
+const RAIN_BAR_MAX_PX = 24;
+const FORECAST_CHART_PX = 672;
 const FORECAST_ERRORS = { network: '連不上天氣資料，等一下會自己再試', noKey: '還沒填氣象署的授權碼（在「更多設定」）', badKey: '氣象署的授權碼不對（在「更多設定」換一把）', badData: '天氣資料怪怪的，等一下會自己再試' };
 /** 工作區每一項開好之後的樣子（`petkit::workspace::WindowState`）；一般的不在清單上標。 */
 const WINDOW_STATES = [['normal', '一般'], ['maximized', '最大化'], ['minimized', '縮小']];
@@ -112,6 +128,8 @@ const state = {
   cwaKey: { tail: null, editing: false, saving: false, error: '' },
   /** 天氣頁上面的預報（`weather_forecast`）；還沒選地點、或核心還沒抓到這個地點的是 null。 */
   forecast: null,
+  /** 預報看哪一天（`FORECAST_DAYS`）。 */
+  weatherDay: 'today',
   /** 各頁「更多設定」是不是打開的（頁面 id → true）。 */
   moreOpen: {},
 };
@@ -2064,7 +2082,7 @@ async function refreshForecast() {
   state.forecast = c.weatherTown ? await invoke('weather_forecast', { town: c.weatherTown, source: c.weatherSource }) : null;
 }
 
-/** 今天、明天各一段：一行總結（跟桌寵講的同一段時間），底下逐小時。 */
+/** 今天／明天分頁＋一行總結（跟桌寵講的同一段時間），底下逐小時的圖：天氣圖示、溫度折線、降雨長條共用一條時間軸。 */
 function forecastCard() {
   const f = state.forecast;
   const hasHours = f && (f.today.hours.length || f.tomorrow.hours.length);
@@ -2072,33 +2090,88 @@ function forecastCard() {
     const error = f?.error ? FORECAST_ERRORS[f.error] : null;
     return h('div', { class: 'card forecast-empty' }, error ? h('span', { class: 'setting-error' }, error) : '正在看天氣…');
   }
-  // 兩段的欄寬一樣，同一個鐘點上下才對得齊。
-  const cols = Math.max(f.today.hours.length, f.tomorrow.hours.length);
-  return h('div', { class: 'card forecast', style: `--cols:${cols}` },
-    forecastDay('今天', f.today, true),
-    forecastDay('明天', f.tomorrow, false));
+  // 今天剩的鐘點都沒資料（半夜剛過、資料還沒更新）就看明天。
+  const pick = state.weatherDay === 'tomorrow' || !f.today.hours.length ? 'tomorrow' : 'today';
+  const day = f[pick];
+  const s = day.summary;
+  return h('div', { class: 'card forecast' },
+    h('div', { class: 'fc-head' },
+      segmented(FORECAST_DAYS, pick, (d) => { state.weatherDay = d; render(); }),
+      s ? h('div', { class: 'fc-summary' }, skyIcon(s.sky), SKIES[s.sky][1],
+        h('span', { class: 'fc-range' }, `${s.min}～${s.max}°`),
+        h('span', { class: 'fc-rain' }, rainIcon(), `${s.rainChance}%`)) : null),
+    day.hours.length ? forecastChart(day.hours, pick === 'today') : null);
 }
 
 function skyIcon(sky) {
   const [name, label] = SKIES[sky];
-  return h('span', { class: 'icon', style: `--i:url(icons/${name}.svg)`, role: 'img', 'aria-label': label, title: label });
+  return h('span', { class: 'icon', style: `--i:url(icons/${name}.svg)`, role: 'img', 'aria-label': label });
 }
 
-function forecastDay(label, day, isToday) {
-  if (!day.hours.length) return null;
-  const s = day.summary;
-  const head = h('div', { class: 'fc-head' },
-    h('span', { class: 'fc-day' }, label),
-    s ? [skyIcon(s.sky), h('span', {}, SKIES[s.sky][1]), h('span', { class: 'fc-temp' }, `${s.min}～${s.max}°`),
-      h('span', { class: 'fc-rain', title: '降雨機率' }, icon('droplet'), `${s.rainChance}%`)] : null);
-  const hours = h('div', { class: 'fc-hours' },
-    day.hours.map((x, i) => h('div', { class: 'fc-hour' },
-      h('span', { class: 'fc-time' }, isToday && i === 0 ? '現在' : String(Number(x.at.slice(11, 13)))),
-      skyIcon(x.sky),
-      h('span', { class: 'fc-t' }, `${Math.round(x.temp)}°`),
-      h('span', { class: 'fc-bar', style: `--p:${x.rainChance / 100}` }),
-      h('span', { class: 'fc-pop' }, x.rainChance ? `${x.rainChance}%` : ''))));
-  return h('div', { class: 'forecast-day' }, head, hours);
+/** 降雨機率的雨滴：跟長條同一個藍色，看到長條就知道是降雨機率。 */
+const rainIcon = () => h('span', { class: 'icon fc-drop', style: '--i:url(icons/droplet.svg)', role: 'img', 'aria-label': '降雨機率' });
+
+const svg = (tag, attrs, ...children) => {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...children.flat(Infinity).filter(Boolean));
+  return el;
+};
+
+/** 逐小時的圖。橫向位置用百分比，視窗變寬變窄都對得齊上下的圖示與鐘點；溫度、降雨是兩段各自的刻度（不共用一個軸）。 */
+function forecastChart(hours, isToday) {
+  const n = hours.length;
+  const x = (i) => `${((i + 0.5) / n) * 100}%`;
+  const label = (hr, i) => (isToday && i === 0 ? '現在' : `${Number(hr.at.slice(11, 13))}`);
+
+  // 溫度：最低到最高撐滿圖的高度（上面留標數字的空間），差不到 `TEMP_MIN_SPAN` 度就以中間為準撐開到那麼寬。
+  const temps = hours.map((hr) => hr.temp);
+  const lo = Math.min(...temps);
+  const hi = Math.max(...temps);
+  const span = Math.max(hi - lo, TEMP_MIN_SPAN);
+  const floor = (hi + lo) / 2 - span / 2;
+  const top = 22;
+  const bottom = TEMP_CHART_H - 8;
+  const y = (t) => bottom - ((t - floor) / span) * (bottom - top);
+  const hiAt = temps.indexOf(hi);
+  const loAt = temps.indexOf(lo);
+  const labeled = (i) => i === 0 || i === n - 1 || i === hiAt || i === loAt || Number(hours[i].at.slice(11, 13)) % TEMP_LABEL_EVERY === 0;
+  const tempSvg = svg('svg', { class: 'fc-temp', height: TEMP_CHART_H, 'aria-hidden': 'true' },
+    hours.slice(1).map((hr, i) => svg('line', { x1: x(i), y1: y(temps[i]), x2: x(i + 1), y2: y(hr.temp) })),
+    hours.map((hr, i) => (labeled(i) ? [
+      svg('circle', { cx: x(i), cy: y(hr.temp), r: 4 }),
+      svg('text', { x: x(i), y: y(hr.temp) - 9 }, `${Math.round(hr.temp)}°`),
+    ] : null)));
+
+  // 降雨：長條高度就是降雨機率（0～100%），到 `RAIN_LABEL_FROM` 才標數字。
+  // 長條往下多畫一截再被圖的下緣切掉：上面圓角、貼著底線那頭是直的。
+  const barH = RAIN_CHART_H - RAIN_LABEL_SPACE;
+  const barFrac = Math.min(0.5, (RAIN_BAR_MAX_PX * n) / FORECAST_CHART_PX);
+  const rainSvg = svg('svg', { class: 'fc-rainbars', height: RAIN_CHART_H, 'aria-hidden': 'true' },
+    svg('line', { class: 'fc-base', x1: '0%', y1: RAIN_CHART_H - 0.5, x2: '100%', y2: RAIN_CHART_H - 0.5 }),
+    hours.map((hr, i) => {
+      if (!hr.rainChance) return null;
+      const hgt = Math.max(2, (hr.rainChance / 100) * barH);
+      return [
+        svg('rect', { x: `${((i + 0.5 - barFrac / 2) / n) * 100}%`, y: RAIN_CHART_H - hgt, width: `${(barFrac / n) * 100}%`, height: hgt + 4, rx: 4 }),
+        hr.rainChance >= RAIN_LABEL_FROM ? svg('text', { x: x(i), y: RAIN_CHART_H - hgt - 4 }, `${hr.rainChance}%`) : null,
+      ];
+    }));
+
+  const grid = (cls, cells) => h('div', { class: `fc-grid ${cls}`, style: `--n:${n}` }, cells);
+  // 滑過一欄：整欄淡淡亮起來，上面浮出那個鐘點的全部數字（圖上只標了一部分）。
+  const cols = grid('fc-cols', hours.map((hr, i) => {
+    const text = `${label(hr, i)}${isToday && i === 0 ? '' : ' 點'}　${SKIES[hr.sky][1]}　${Math.round(hr.temp)}°　降雨 ${hr.rainChance}%`;
+    const edge = i < 2 ? 'start' : i >= n - 2 ? 'end' : '';
+    return h('div', { class: 'fc-col', role: 'listitem', 'aria-label': text }, h('span', { class: `fc-tip ${edge}` }, text));
+  }));
+  cols.setAttribute('role', 'list');
+  return h('div', { class: 'fc-chart' },
+    grid('fc-icons', hours.map((hr) => skyIcon(hr.sky))),
+    tempSvg,
+    rainSvg,
+    grid('fc-times', hours.map((hr, i) => h('span', {}, label(hr, i)))),
+    cols);
 }
 
 /** 縣市 → 鄉鎮。還沒選過時只有縣市那一格；換縣市就先選那個縣市的第一個鄉鎮。 */
@@ -2434,6 +2507,9 @@ const RELOADERS = {
 async function openPage(page) {
   const addReminder = page === ADD_REMINDER_PAGE;
   if (addReminder || page === 'reminders') state.reminderTab = DEFAULT_REMINDER_TAB;
+  // 天氣的框點進來：停在框講的那一天。
+  if (page === 'weather' || page === WEATHER_TOMORROW_PAGE) state.weatherDay = page === WEATHER_TOMORROW_PAGE ? 'tomorrow' : 'today';
+  if (page === WEATHER_TOMORROW_PAGE) page = 'weather';
   await go(addReminder ? 'reminders' : page || loadLastPage());
   // 正在編輯別的提醒就不蓋掉。
   if (addReminder && !editor) openEditor(null);

@@ -59,6 +59,16 @@ impl Day {
     }
 }
 
+/// 點天氣的框打開設定的哪一頁：停在框講的那一天（`ui/app.js` 的 `WEATHER_TOMORROW_PAGE`）。
+/// 抓不到天氣的框（授權碼、網路）也開天氣頁，那裡看得到原因、改得了授權碼。
+pub fn settings_page(key: &str) -> &'static str {
+    if key.starts_with(Day::Tomorrow.key_prefix()) {
+        "weather-tomorrow"
+    } else {
+        "weather"
+    }
+}
+
 /// 要跨重開的狀態（`paths::weather_state_file`）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

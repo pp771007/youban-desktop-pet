@@ -852,31 +852,50 @@ button, input, select { font: inherit; color: inherit; }
 .key-tail { color: var(--color-text-muted); font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.08em; }
 .attribution { margin: calc(var(--space-4) * 1px) 0 0; text-align: center; color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
 
-/* 天氣頁上面的預報：今天、明天各一段，逐小時一欄一欄；欄數多（半夜看今天）時橫向捲。 */
+/* 天氣頁上面的預報：今天／明天分頁＋總結，底下逐小時的圖（圖示、溫度折線、降雨長條、鐘點共用一條時間軸）。 */
 .forecast, .forecast-empty { margin-bottom: calc(var(--space-5) * 1px); }
+.forecast { padding: calc(var(--space-4) * 1px) calc(var(--space-5) * 1px); }
 .forecast-empty { padding: calc(var(--space-5) * 1px); color: var(--color-text-muted); text-align: center; }
-.forecast-day { padding: calc(var(--space-4) * 1px) calc(var(--space-5) * 1px); border-top: var(--outline) dashed var(--color-border); }
-.forecast-day:first-child { border-top: 0; }
-.fc-head { display: flex; align-items: center; gap: calc(var(--space-2) * 1px); margin-bottom: calc(var(--space-3) * 1px); }
-.fc-head .icon { color: var(--color-accent); }
-.fc-day { font-weight: 700; margin-right: calc(var(--space-2) * 1px); }
-.fc-temp { font-weight: 700; margin-left: calc(var(--space-2) * 1px); }
-.fc-rain { display: inline-flex; align-items: center; gap: calc(var(--space-1) * 1px); margin-left: calc(var(--space-2) * 1px); color: var(--color-text-muted); }
-.fc-rain .icon { color: var(--color-text-muted); width: 16px; height: 16px; }
-.fc-hours { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(34px, calc(100% / var(--cols))); overflow-x: auto; padding-bottom: calc(var(--space-1) * 1px); }
-.fc-hour { display: flex; flex-direction: column; align-items: center; gap: calc(var(--space-1) * 1px); font-size: calc(var(--font-size-caption) * 1px); }
-.fc-time { color: var(--color-text-muted); }
-.fc-hour .icon { color: var(--color-accent); width: 20px; height: 20px; }
-.fc-t { font-weight: 700; color: var(--color-text); }
-/* 降雨條：跟桌寵框上的一樣，外框色當底、疊一層濃度等於降雨機率的主題色。 */
-.fc-bar {
-  --fill: color-mix(in srgb, var(--color-accent) calc(var(--p) * 100%), transparent);
-  width: calc(100% - 8px);
-  height: 8px;
+.fc-head { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--space-3) * 1px); margin-bottom: calc(var(--space-4) * 1px); }
+.fc-summary { display: flex; align-items: center; gap: calc(var(--space-2) * 1px); }
+.fc-summary > .icon { color: var(--color-accent); }
+.fc-range { font-weight: 700; margin-left: calc(var(--space-2) * 1px); }
+.fc-rain { display: inline-flex; align-items: center; gap: calc(var(--space-1) * 1px); margin-left: calc(var(--space-2) * 1px); }
+.fc-drop { color: var(--color-rain); width: 16px; height: 16px; }
+.fc-chart { position: relative; }
+.fc-grid { display: grid; grid-template-columns: repeat(var(--n), 1fr); justify-items: center; }
+.fc-icons .icon { color: var(--color-accent); width: 20px; height: 20px; }
+.fc-chart svg { display: block; width: 100%; overflow: hidden; }
+.fc-temp line { stroke: var(--color-accent); stroke-width: 2; stroke-linecap: round; }
+.fc-temp circle { fill: var(--color-accent); stroke: var(--color-surface-raised); stroke-width: 2; }
+.fc-chart text { text-anchor: middle; font-size: calc(var(--font-size-caption) * 1px); }
+.fc-temp text { fill: var(--color-text); font-weight: 700; }
+.fc-rainbars rect { fill: var(--color-rain); }
+.fc-rainbars text { fill: var(--color-text-muted); }
+.fc-base { stroke: var(--color-border); stroke-width: 1; }
+.fc-times { margin-top: calc(var(--space-1) * 1px); color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
+/* 滑過的那一欄：整欄淡淡亮起來，底下浮出那個鐘點的全部數字（浮在上面會蓋住今天／明天的分頁）；頭尾兩欄的提示往內靠，不超出卡片。 */
+.fc-cols { position: absolute; inset: 0; }
+.fc-col { position: relative; width: 100%; border-radius: calc(var(--radius-sm) * 1px); }
+.fc-col:hover { background: color-mix(in srgb, var(--color-text) 6%, transparent); }
+.fc-tip {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: calc(var(--space-1) * 1px) calc(var(--space-2) * 1px);
   border-radius: calc(var(--radius-sm) * 1px);
-  background: linear-gradient(var(--fill), var(--fill)), var(--color-border);
+  background: var(--color-text);
+  color: var(--color-surface-raised);
+  font-size: calc(var(--font-size-caption) * 1px);
+  z-index: 1;
+  pointer-events: none;
 }
-.fc-pop { min-height: 1.2em; color: var(--color-text-muted); }
+.fc-tip.start { left: 0; transform: none; }
+.fc-tip.end { left: auto; right: 0; transform: none; }
+.fc-col:hover .fc-tip { display: block; }
 
 /* ---------- 編輯面板 ---------- */
 
