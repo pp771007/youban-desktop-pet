@@ -183,14 +183,16 @@ function mockBackend(tokens) {
     set_autostart: ({ on }) => { if (on) throw '寫不進登錄（存取被拒）'; },
     weather_towns: () => [{ code: '63000010', county: '臺北市', name: '松山區' }, { code: '63000020', county: '臺北市', name: '信義區' }, { code: '66000060', county: '臺中市', name: '西屯區' }],
     // 核心抓好的快取（真的在 Rust 裡切成今天、明天）：今天下午兩點起晴、明天下午下雨。
+    // 明天的降雨照 Open-Meteo 的樣子是逐小時、不湊整的數字，連著幾格 2～3 位數（標數字最擠的情況）。
     // `forecastError` 設成 `FetchError` 的值就模擬一次都沒抓到。
     weather_forecast: ({ town }) => {
       if (!town) return null;
       const pad = (n) => String(n).padStart(2, '0');
+      const RAINY_HOURS = { 3: 4, 12: 23, 13: 100, 14: 70, 15: 95, 16: 57, 17: 41 };
       const hours = (date, from, rainy) => Array.from({ length: 24 - from }, (_, i) => {
         const hr = from + i;
         const wet = rainy && hr >= 13 && hr <= 17;
-        return { at: `${date}T${pad(hr)}:00:00`, temp: 16 + Math.min(hr, 14) / 2, rainChance: wet ? 70 : hr === 12 ? 20 : 0, sky: wet ? 'rain' : rainy ? 'cloudy' : 'clear' };
+        return { at: `${date}T${pad(hr)}:00:00`, temp: 16 + Math.min(hr, 14) / 2, rainChance: rainy ? RAINY_HOURS[hr] ?? 0 : 0, sky: wet ? 'rain' : rainy ? 'cloudy' : 'clear' };
       });
       if (db.forecastError) return { fetchedAt: null, error: db.forecastError, today: { summary: null, hours: [] }, tomorrow: { summary: null, hours: [] } };
       return {
@@ -622,7 +624,14 @@ for (const scheme of ['light', 'dark']) {
     const forecast = page.locator('.forecast');
     check(await forecast.locator('.fc-times').getByText('現在').isVisible() && await forecast.locator('.fc-col').count() === 10, 'picking a place shows the rest of today hour by hour');
     await forecast.getByRole('button', { name: '明天' }).click();
-    check(await forecast.locator('.fc-col').count() === 24 && await forecast.locator('.fc-rainbars text').count() === 5, 'tomorrow tab shows tomorrow, labelling only the likely rain');
+    check(await forecast.locator('.fc-col').count() === 24 && await forecast.locator('.fc-rainbars text').count() === 7, 'tomorrow tab shows tomorrow, labelling every hour that may rain');
+    // 視窗最窄（tauri.conf.json 的 minWidth）時，明天 24 格的降雨數字也不能疊在一起。
+    const rainLabelsApart = () => forecast.locator('.fc-rainbars text').evaluateAll((els) => els
+      .map((el) => el.getBoundingClientRect()).every((r, i, all) => i === 0 || all[i - 1].right <= r.left));
+    check(await rainLabelsApart(), 'rain labels do not overlap');
+    await page.setViewportSize({ width: 800, height: 700 });
+    check(await rainLabelsApart(), 'rain labels do not overlap in the narrowest window');
+    await page.setViewportSize({ width: 1000, height: 700 });
     await forecast.locator('.fc-col').nth(14).hover();
     check(await forecast.getByText('14 點　有雨　23°　降雨 70%').isVisible(), 'hovering an hour shows all of its numbers');
     await page.evaluate(() => openPage('weather'));

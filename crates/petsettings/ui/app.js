@@ -62,8 +62,6 @@ const SKIES = { clear: ['sun', '晴'], partlyCloudy: ['cloud-sun', '晴時多雲
 /** 天氣頁上面預報的分頁；桌寵講明天的框點進來停在明天（`WEATHER_TOMORROW_PAGE`）。 */
 const FORECAST_DAYS = [['today', '今天'], ['tomorrow', '明天']];
 const WEATHER_TOMORROW_PAGE = 'weather-tomorrow';
-/** 降雨機率到這裡才在長條上標數字（同 `petkit::weather::RAIN_LIKELY`：會畫成雨、會叫人帶傘的那條線），其他的滑過去看。 */
-const RAIN_LABEL_FROM = 30;
 /** 溫度每幾個鐘點標一次數字（最高、最低、第一個、最後一個一定標），其他的滑過去看。 */
 const TEMP_LABEL_EVERY = 3;
 /** 溫度刻度至少涵蓋幾度：一天只差 1、2 度時，折線不會被放大成像是大起大落。 */
@@ -2143,7 +2141,8 @@ function forecastChart(hours, isToday) {
       svg('text', { x: x(i), y: y(hr.temp) - 9 }, `${Math.round(hr.temp)}°`),
     ] : null)));
 
-  // 降雨：長條高度就是降雨機率（0～100%），到 `RAIN_LABEL_FROM` 才標數字。
+  // 降雨：長條高度就是降雨機率（0～100%），有長條就標數字；0% 不畫也不標（滑過去看）。
+  // 數字不帶「%」：明天 24 格每格不到 30px，「100%」會跟隔壁疊在一起；是百分比由上面總結的雨滴＋「%」講。
   // 長條往下多畫一截再被圖的下緣切掉：上面圓角、貼著底線那頭是直的。
   const barH = RAIN_CHART_H - RAIN_LABEL_SPACE;
   const barFrac = Math.min(0.5, (RAIN_BAR_MAX_PX * n) / FORECAST_CHART_PX);
@@ -2154,7 +2153,7 @@ function forecastChart(hours, isToday) {
       const hgt = Math.max(2, (hr.rainChance / 100) * barH);
       return [
         svg('rect', { x: `${((i + 0.5 - barFrac / 2) / n) * 100}%`, y: RAIN_CHART_H - hgt, width: `${(barFrac / n) * 100}%`, height: hgt + 4, rx: 4 }),
-        hr.rainChance >= RAIN_LABEL_FROM ? svg('text', { x: x(i), y: RAIN_CHART_H - hgt - 4 }, `${hr.rainChance}%`) : null,
+        svg('text', { x: x(i), y: RAIN_CHART_H - hgt - 4 }, `${hr.rainChance}`),
       ];
     }));
 
