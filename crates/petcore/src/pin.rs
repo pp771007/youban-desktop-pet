@@ -347,11 +347,10 @@ impl Pin {
         POINT { x: f.x, y: f.y }
     }
 
-    /// 畫完重點：換成新的圖，左上角放在 `at`，回到原尺寸、叫出來。
+    /// 畫完重點：換成新的圖，左上角放在 `at`，照原本的倍數（縮成小圖的放回來）、叫出來。
     pub fn replace(&mut self, image: Image, at: POINT) -> Result<()> {
         self.image = image;
         self.painter.reset();
-        self.zoom = 0;
         self.thumb = false;
         self.chip = None;
         let (w, h) = self.size();

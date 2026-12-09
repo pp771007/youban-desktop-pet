@@ -235,15 +235,23 @@ impl App {
         let pin = &mut self.pins[i];
         let image = pin.image().clone();
         let at = pin.origin();
+        // 有一部分在螢幕外：整張拉回它所在的螢幕裡再畫，不然外面那塊會被切掉。
+        let area = snip_io::pull_onto_screen(
+            Area {
+                left: at.x,
+                top: at.y,
+                right: at.x + image.width,
+                bottom: at.y + image.height,
+            },
+            &snip_io::monitors(),
+        );
+        let at = POINT {
+            x: area.left,
+            y: area.top,
+        };
         pin.set_hidden(true);
         self.editing_pin = Some((pin.hwnd().0 as isize, None));
         self.open_snip_on(Some((image, at)));
-        let area = Area {
-            left: at.x,
-            top: at.y,
-            right: at.x + self.pins[i].image().width,
-            bottom: at.y + self.pins[i].image().height,
-        };
         match self.snip.as_mut() {
             Some(snip) => snip.select(area),
             // 沒打開（出錯了）：放回去。

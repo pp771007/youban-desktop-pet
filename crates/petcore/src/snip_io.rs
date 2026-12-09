@@ -332,6 +332,28 @@ pub fn targets() -> Vec<(isize, Area)> {
 }
 
 /// 每個螢幕的範圍（虛擬桌面的實體像素）。
+/// 把 `a` 整塊挪進它中心所在的螢幕（中心不在任何螢幕上就挪進最近的那個）；比螢幕大的靠左上。
+pub fn pull_onto_screen(a: Area, monitors: &[Area]) -> Area {
+    let (cx, cy) = ((a.left + a.right) / 2, (a.top + a.bottom) / 2);
+    let gap = |m: &Area| {
+        let dx = (m.left - cx).max(cx - m.right).max(0);
+        let dy = (m.top - cy).max(cy - m.bottom).max(0);
+        dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy))
+    };
+    let Some(m) = monitors.iter().min_by_key(|m| gap(m)) else {
+        return a;
+    };
+    let (w, h) = (a.right - a.left, a.bottom - a.top);
+    let left = a.left.min(m.right - w).max(m.left);
+    let top = a.top.min(m.bottom - h).max(m.top);
+    Area {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
 pub fn monitors() -> Vec<Area> {
     unsafe extern "system" fn collect(_: HMONITOR, _: HDC, r: *mut RECT, data: LPARAM) -> BOOL {
         let out = unsafe { &mut *(data.0 as *mut Vec<Area>) };
@@ -642,6 +664,40 @@ pub fn ask_save_path(owner: Option<HWND>, file_name: &str) -> Result<Option<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_hanging_off_the_screen_is_pulled_back_onto_its_monitor() {
+        let left = Area {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let right = Area {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1080,
+        };
+        let pic = |l: i32, t: i32| Area {
+            left: l,
+            top: t,
+            right: l + 400,
+            bottom: t + 300,
+        };
+        assert_eq!(
+            pull_onto_screen(pic(3700, 900), &[left, right]),
+            pic(3440, 780)
+        );
+        assert_eq!(
+            pull_onto_screen(pic(-200, 100), &[left, right]),
+            pic(0, 100)
+        );
+        assert_eq!(
+            pull_onto_screen(pic(100, 100), &[left, right]),
+            pic(100, 100)
+        );
+    }
 
     #[test]
     fn pasting_past_the_edge_keeps_only_what_fits() {
