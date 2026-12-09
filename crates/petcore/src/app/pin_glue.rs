@@ -249,7 +249,11 @@ impl App {
             }
             return;
         }
-        match snip_io::paste_image(self.hwnd) {
+        let pasted = match snip_io::paste_image(self.hwnd) {
+            Ok(None) => self.copied_picture(),
+            other => other,
+        };
+        match pasted {
             Ok(Some(image)) => {
                 let at = place_near_cursor(&image);
                 self.pin_image(image, at);
@@ -261,6 +265,14 @@ impl App {
             ),
             Err(e) => self.snip_error("剪貼簿被別的程式拿著，我拿不到圖耶～", e),
         }
+    }
+
+    /// 在檔案總管複製的圖檔：第一個讀得出來的。
+    fn copied_picture(&self) -> Result<Option<Image>> {
+        Ok(snip_io::copied_files(self.hwnd)?.iter().find_map(|path| {
+            let (w, h, pixels) = self.wic.decode_premultiplied(path).ok()?;
+            Some(Image::from_premultiplied(w as i32, h as i32, pixels))
+        }))
     }
 
     /// 藏起全部釘圖的快捷鍵：有藏著的就全部叫回來，不然全部藏起來。

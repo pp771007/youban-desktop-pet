@@ -1,5 +1,6 @@
 //! 截圖要跟系統打交道的部分：拍下整個桌面、列出畫面上的視窗、放進剪貼簿、問要存在哪裡。
 
+use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 
 use petkit::config::Area;
@@ -12,12 +13,12 @@ use windows::Win32::System::DataExchange::{
     RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows::Win32::System::Ole::{CF_BITMAP, CF_DIB, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{CF_BITMAP, CF_DIB, CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FOLDERID_Pictures, FileSaveDialog, IFileSaveDialog, IShellItem, KF_FLAG_DEFAULT,
-    SHCreateItemFromParsingName, SHGetKnownFolderPath, SIGDN_FILESYSPATH,
+    DragQueryFileW, FOLDERID_Pictures, FileSaveDialog, HDROP, IFileSaveDialog, IShellItem,
+    KF_FLAG_DEFAULT, SHCreateItemFromParsingName, SHGetKnownFolderPath, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Error, HSTRING, Result, w};
@@ -37,6 +38,22 @@ pub struct Image {
 }
 
 impl Image {
+    /// 預乘透明度的 BGRA（讀進來的圖檔）：透明的地方鋪成白底。
+    pub fn from_premultiplied(width: i32, height: i32, mut pixels: Vec<u8>) -> Image {
+        for px in pixels.chunks_exact_mut(BYTES_PER_PIXEL) {
+            let clear = u8::MAX - px[3];
+            for c in &mut px[..3] {
+                *c = c.saturating_add(clear);
+            }
+            px[3] = u8::MAX;
+        }
+        Image {
+            width,
+            height,
+            pixels,
+        }
+    }
+
     /// 某一點的顏色 (r, g, b)；超出範圍回 `None`。
     pub fn rgb(&self, x: i32, y: i32) -> Option<(u8, u8, u8)> {
         if x < 0 || y < 0 || x >= self.width || y >= self.height {
@@ -405,6 +422,31 @@ pub fn paste_image(owner: HWND) -> Result<Option<Image>> {
     }
 }
 
+/// 剪貼簿裡的檔案（在檔案總管按了複製）；沒有回空的。
+pub fn copied_files(owner: HWND) -> Result<Vec<PathBuf>> {
+    let format = u32::from(CF_HDROP.0);
+    unsafe {
+        if IsClipboardFormatAvailable(format).is_err() {
+            return Ok(Vec::new());
+        }
+        OpenClipboard(Some(owner))?;
+        let result = (|| {
+            let drop = HDROP(GetClipboardData(format)?.0);
+            let count = DragQueryFileW(drop, u32::MAX, None);
+            Ok((0..count)
+                .map(|i| {
+                    let len = DragQueryFileW(drop, i, None) as usize;
+                    let mut buf = vec![0u16; len + 1];
+                    DragQueryFileW(drop, i, Some(&mut buf));
+                    PathBuf::from(std::ffi::OsString::from_wide(&buf[..len]))
+                })
+                .collect())
+        })();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
 /// 傳統點陣圖格式：檔頭接著由下往上的像素。
 fn dib(image: &Image) -> Vec<u8> {
     let header = BITMAPINFOHEADER {
@@ -547,6 +589,17 @@ pub fn ask_save_path(owner: Option<HWND>, file_name: &str) -> Result<Option<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transparent_picture_file_is_laid_on_white() {
+        // 半透明的紅（預乘）、完全透明、不透明的藍。
+        let px = vec![0, 0, 128, 128, 0, 0, 0, 0, 255, 0, 0, 255];
+        let image = Image::from_premultiplied(3, 1, px);
+        assert_eq!(image.rgb(0, 0), Some((255, 127, 127)));
+        assert_eq!(image.rgb(1, 0), Some((255, 255, 255)));
+        assert_eq!(image.rgb(2, 0), Some((0, 0, 255)));
+        assert!(image.pixels.chunks(4).all(|p| p[3] == u8::MAX));
+    }
 
     fn image(w: i32, h: i32) -> Image {
         let pixels = (0..w * h).flat_map(|i| [i as u8, 0, 0, u8::MAX]).collect();
