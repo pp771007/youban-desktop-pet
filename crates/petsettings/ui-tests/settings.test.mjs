@@ -36,7 +36,7 @@ function mockBackend(tokens) {
   const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const LUNAR_DAYS = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
   const db = {
-    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, announceRestore: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', relayKeepDays: 7, relayMaxEntries: 200, features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false } },
+    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, announceRestore: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', relayKeepDays: 7, relayMaxEntries: 200, snipKey: 'F1', pinKey: 'F3', snipPet: true, snipCursor: false, features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false } },
     // 氣象署授權碼（真的存在 Windows 認證管理員）。
     cwaKey: null,
     // 工作區：一個程式、一個 Claude、一個開在 Claude 那個視窗裡的命令列分頁。
@@ -83,6 +83,8 @@ function mockBackend(tokens) {
     },
     calls: [],
     running: true,
+    // 柚伴註冊不到的快捷鍵（核心寫的 hotkeys.json）。
+    hotkeyStatus: [],
     // 上一次（很久以前）查的結果還留在檔案裡。
     updateSteps: [{ state: 'upToDate' }],
   };
@@ -108,6 +110,16 @@ function mockBackend(tokens) {
       upcoming: [2027, 2028, 2029].map((y, i) => ({ date: `${y}-04-${11 + i}`, nth: a.year ? y - a.year : null })),
       daysLeft: 12,
     }),
+    // 真的會向 Windows 試註冊一次（petkit::hotkey::available）；這裡 F2 當成被別的程式用走。
+    check_hotkey: ({ text }) => {
+      if (text === 'F2') throw 'taken';
+      if (/^(Shift\+)?[A-Z0-9]$/.test(text)) throw 'typing';
+      return text;
+    },
+    hotkey_status: () => [...db.hotkeyStatus],
+    // 真的會掛鍵盤攔截（src/hotkey_record.rs）；測試用 `__mock.emit('hotkey-recorded', …)` 當成按了鍵。
+    record_hotkey_start: () => { db.calls.push({ cmd: 'record_hotkey_start' }); },
+    record_hotkey_stop: () => { db.calls.push({ cmd: 'record_hotkey_stop' }); },
     load_config: () => structuredClone(db.config),
     save_config: ({ config }) => { db.config = structuredClone(config); },
     load_reminders: () => structuredClone(db.file),
@@ -1039,6 +1051,51 @@ for (const scheme of ['light', 'dark']) {
     await page.getByRole('button', { name: '目前位置' }).hover();
     await weather('locate-outside-hover');
     await page.evaluate(() => { state.locate = { busy: false, error: null }; render(); });
+  }
+
+  // 截圖：點快捷鍵那格錄新的組合（按鍵由設定程式那邊接，這裡用事件代替按鍵）
+  await page.locator('.nav-item[data-page="snip"]').click();
+  await page.waitForFunction(() => state.page === 'snip');
+  const hotkeyButton = page.getByRole('button', { name: '快捷鍵' });
+  if (scheme === 'light') {
+    const press = async (payload) => {
+      await hotkeyButton.click();
+      await page.evaluate((p) => window.__mock.emit('hotkey-recorded', p), payload);
+      await page.waitForFunction(() => !state.recording);
+    };
+    check((await hotkeyButton.innerText()).trim() === 'F1', 'the snip hotkey shows the configured key');
+    await hotkeyButton.click();
+    check((await hotkeyButton.innerText()).includes('按下新的組合鍵') && await page.evaluate(() => window.__mock.calls.at(-1).cmd === 'record_hotkey_start'), 'clicking the hotkey starts recording');
+    await page.evaluate(() => window.__mock.emit('hotkey-recorded', { kind: 'key', text: 'Ctrl+Shift+A' }));
+    await page.waitForFunction(() => !state.recording);
+    check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A', 'a recorded combination is saved');
+    // 不能用的不存，原因寫在那一列
+    await press({ kind: 'key', text: 'F2' });
+    check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await page.getByRole('alert').innerText()).includes('被別的程式用走了'), 'a key taken by another program is not saved and says why');
+    await press({ kind: 'key', text: 'Q' });
+    check((await page.getByRole('alert').innerText()).includes('跟打字撞到'), 'a plain letter is refused because it clashes with typing');
+    // Esc = 不錄了，原本的留著；點別的地方也是
+    await press({ kind: 'cancel' });
+    check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await hotkeyButton.innerText()).replace(/\s/g, '') === 'CtrlShiftA', 'Esc stops recording and keeps the old key');
+    await hotkeyButton.click();
+    await page.locator('h1').click();
+    check(await page.evaluate(() => !state.recording && window.__mock.calls.at(-1).cmd === 'record_hotkey_stop'), 'clicking elsewhere stops recording');
+    // 柚伴開著時發現被別的程式佔走：寫進 hotkeys.json，畫面跟著標出來
+    await page.evaluate(() => { window.__mock.hotkeyStatus = ['Ctrl+Shift+A']; window.__mock.emit('data-changed', 'hotkeys'); });
+    await page.getByRole('alert').waitFor();
+    check((await page.getByRole('alert').innerText()).includes('被別的程式用走了'), 'a hotkey the pet could not register is flagged');
+    await page.getByRole('button', { name: '清除' }).click();
+    check(await page.evaluate(() => window.__mock.config.snipKey) === null && (await hotkeyButton.innerText()).includes('不用快捷鍵') && !(await page.getByRole('alert').count()), 'clearing the hotkey turns it off');
+    await page.evaluate(() => { window.__mock.hotkeyStatus = []; state.config.snipKey = 'F2'; state.hotkeyError = { snipKey: 'taken' }; state.moreOpen.snip = true; render(); });
+  }
+  if (shotDir) {
+    await page.screenshot({ path: path.join(shotDir, `settings-snip-${scheme}.png`) });
+    await hotkeyButton.hover();
+    const hotkeyCard = page.locator('.card', { has: hotkeyButton });
+    await hotkeyCard.screenshot({ path: path.join(shotDir, `settings-snip-hover-${scheme}.png`) });
+    await hotkeyButton.click();
+    await hotkeyCard.screenshot({ path: path.join(shotDir, `settings-snip-recording-${scheme}.png`) });
+    await page.evaluate(() => window.__mock.emit('hotkey-recorded', { kind: 'cancel' }));
   }
   check(errors.length === 0, `no page errors (${scheme}) ${errors.join(' | ')}`);
   await ctx.close();

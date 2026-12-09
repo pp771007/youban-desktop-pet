@@ -557,6 +557,9 @@ struct App {
         Option<petkit::hotkey::Hotkey>,
         Option<petkit::hotkey::Hotkey>,
     )>,
+    /// 註冊不到（被別的程式佔走）的快捷鍵（編號, 鍵）與上次再試的時間。
+    hotkeys_missing: Vec<(i32, petkit::hotkey::Hotkey)>,
+    hotkeys_retried: f64,
     /// 打開中的右鍵選單，與打開時列出的桌寵（選了第幾隻要對回 id）。
     menu: Option<PopupMenu>,
     menu_pets: Vec<PetChoice>,
@@ -724,6 +727,8 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         area_editor: None,
         snip: None,
         hotkeys: None,
+        hotkeys_missing: Vec::new(),
+        hotkeys_retried: 0.0,
         menu: None,
         menu_pets: Vec::new(),
         focus_written: None,
@@ -2622,6 +2627,7 @@ impl App {
         if now - self.last_module_tick >= MODULE_TICK_SECS {
             self.last_module_tick = now;
             self.slow_tick(now);
+            self.retry_hotkeys(now);
         }
         self.drive_soak(now)?;
         if hidden {

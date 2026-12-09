@@ -13,6 +13,8 @@ use crate::snip_io;
 const SNIP_CLASS: PCWSTR = w!("YoubanDesktopPet.Snip");
 /// 全域快捷鍵的編號（`WM_HOTKEY` 帶回來的）。
 const HOTKEY_SNIP: i32 = 1;
+/// 被別的程式佔走的快捷鍵多久再試一次：那個程式關掉之後柚伴自己接手，設定程式上的紅字跟著消失。
+const HOTKEY_RETRY_SECS: f64 = 10.0;
 /// 按鍵訊息 lParam 的第 30 位元：按下前就已經是按著的（自動重複）。
 const KEY_WAS_DOWN: isize = 1 << 30;
 
@@ -82,29 +84,69 @@ extern "system" fn snip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
 }
 
 impl App {
-    /// 照設定註冊截圖的全域快捷鍵（設定改了就重來）。註冊不到（被別的程式佔走）記進 log。
+    /// 照設定註冊截圖的全域快捷鍵（設定改了就重來），結果寫給設定程式看（被別的程式佔走的標出來）。
     pub(super) fn sync_hotkeys(&mut self) {
         let wanted = (self.config.snip_key, self.config.pin_key);
         if self.hotkeys == Some(wanted) {
             return;
         }
         self.hotkeys = Some(wanted);
+        let mut missing = Vec::new();
         for (id, key) in [(HOTKEY_SNIP, wanted.0)] {
             unsafe {
                 let _ = UnregisterHotKey(Some(self.hwnd), id);
             }
-            if let Some(key) = key {
-                self.register_hotkey(id, key);
+            if let Some(key) = key
+                && !self.register_hotkey(id, key)
+            {
+                missing.push((id, key));
             }
+        }
+        self.set_missing_hotkeys(missing);
+    }
+
+    /// 被佔走的快捷鍵隔一陣子再試一次（只有結果變了才記 log、改狀態檔）。
+    pub(super) fn retry_hotkeys(&mut self, now: f64) {
+        if self.hotkeys_missing.is_empty() || now - self.hotkeys_retried < HOTKEY_RETRY_SECS {
+            return;
+        }
+        self.hotkeys_retried = now;
+        let hwnd = self.hwnd;
+        let still: Vec<_> = self
+            .hotkeys_missing
+            .iter()
+            .copied()
+            .filter(|&(id, key)| {
+                let ok =
+                    unsafe { RegisterHotKey(Some(hwnd), id, key.modifiers(), key.key) }.is_ok();
+                if ok {
+                    log!("hotkey {key} registered after it was freed");
+                }
+                !ok
+            })
+            .collect();
+        if still.len() != self.hotkeys_missing.len() {
+            self.set_missing_hotkeys(still);
         }
     }
 
-    fn register_hotkey(&self, id: i32, key: Hotkey) {
+    fn set_missing_hotkeys(&mut self, missing: Vec<(i32, Hotkey)>) {
+        let status = petkit::hotkey::Status {
+            unavailable: missing.iter().map(|&(_, key)| key).collect(),
+        };
+        if let Err(e) = status.save(&paths::hotkey_status_file()) {
+            log!("save hotkey status failed: {e}");
+        }
+        self.hotkeys_missing = missing;
+    }
+
+    fn register_hotkey(&self, id: i32, key: Hotkey) -> bool {
         let result = unsafe { RegisterHotKey(Some(self.hwnd), id, key.modifiers(), key.key) };
-        match result {
+        match &result {
             Ok(()) => log!("hotkey {key} registered"),
             Err(e) => log!("hotkey {key} unavailable: {e}"),
         }
+        result.is_ok()
     }
 
     pub(super) fn hotkey(&mut self, id: i32) {

@@ -130,6 +130,12 @@ const state = {
   weatherDay: 'today',
   /** 各頁「更多設定」是不是打開的（頁面 id → true）。 */
   moreOpen: {},
+  /** 柚伴註冊不到的快捷鍵（`hotkey_status`）。 */
+  hotkeyStatus: [],
+  /** 正在錄哪一個快捷鍵（設定檔欄位名），沒在錄是 null。 */
+  recording: null,
+  /** 剛錄到、不能用的原因（欄位名 → `HOTKEY_ERRORS` 的鍵）。 */
+  hotkeyError: {},
 };
 
 // ---------- 小工具 ----------
@@ -2401,9 +2407,95 @@ async function checkUpdate() {
   if (state.page === 'general') render();
 }
 
+// ---------- 頁面：截圖 ----------
+// 快捷鍵那格點一下就開始錄：按鍵由設定程式那邊接（`src/hotkey_record.rs`，被別的程式佔走的組合網頁收不到），
+// 錄到的組合再問能不能用（`check_hotkey`），能用才存。
+
+const HOTKEY_ERRORS = {
+  taken: '被別的程式用走了，換一組試試',
+  typing: '單按字母、數字會跟打字撞到，加上 Ctrl、Alt 或 Win',
+  bad: '這個鍵不能當快捷鍵，換一個試試',
+};
+async function refreshHotkeyStatus() {
+  state.hotkeyStatus = await invoke('hotkey_status');
+}
+
+async function setHotkey(key, value) {
+  state.config[key] = value;
+  await saveConfig();
+  render();
+}
+
+function startRecording(key) {
+  state.recording = key;
+  delete state.hotkeyError[key];
+  invoke('record_hotkey_start');
+  document.addEventListener('mousedown', onRecordClickAway, true);
+  window.addEventListener('blur', cancelRecording);
+  render();
+}
+
+/** 錄到了（設定程式那邊自己會停）或不錄了：畫面回到平常的樣子。 */
+function endRecording() {
+  state.recording = null;
+  document.removeEventListener('mousedown', onRecordClickAway, true);
+  window.removeEventListener('blur', cancelRecording);
+  render();
+}
+
+function cancelRecording() {
+  if (!state.recording) return;
+  invoke('record_hotkey_stop');
+  endRecording();
+}
+
+/** 錄的時候點了別的地方 = 不錄了（點的是那顆鈕自己的話交給它的 onclick）。 */
+function onRecordClickAway(e) {
+  if (!e.target.closest('.hotkey')) cancelRecording();
+}
+
+/** `hotkey-recorded`：`{ kind: 'cancel' | 'bad' | 'key', text }`（`src/hotkey_record.rs` 的 `Recorded`）。 */
+async function onHotkeyRecorded({ kind, text }) {
+  const key = state.recording;
+  if (!key) return;
+  if (kind === 'bad') state.hotkeyError[key] = 'bad';
+  if (kind === 'key' && text !== state.config[key]) {
+    try {
+      state.config[key] = await invoke('check_hotkey', { text });
+      await saveConfig();
+    } catch (reason) {
+      state.hotkeyError[key] = reason;
+    }
+  }
+  endRecording();
+}
+
+/** 快捷鍵那一列：點那格開始錄，旁邊「清除」= 不用快捷鍵；不能用的原因直接寫在標題底下。 */
+function hotkeyRow(key, title) {
+  const value = state.config[key];
+  const recording = state.recording === key;
+  const error = state.hotkeyError[key] ?? (value && state.hotkeyStatus.includes(value) ? 'taken' : null);
+  const caps = recording ? '按下新的組合鍵…' : value ? value.split('+').map((k) => h('kbd', {}, k)) : '不用快捷鍵';
+  const control = h('div', { class: 'row' },
+    h('button', { class: `btn btn-secondary hotkey${recording ? ' recording' : ''}${error ? ' invalid' : ''}`, 'aria-label': title, onclick: () => (recording ? cancelRecording() : startRecording(key)) }, caps),
+    value && !recording ? h('button', { class: 'btn btn-ghost btn-small', onclick: () => setHotkey(key, null) }, icon('x'), '清除') : null);
+  return settingRow(title, control, error ? h('span', { class: 'setting-error', role: 'alert' }, HOTKEY_ERRORS[error]) : null);
+}
+
+function renderSnip(page) {
+  page.append(h('div', { class: 'page-head' },
+    h('h1', {}, '截圖'),
+    h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => invoke('send_core', { command: { cmd: 'snip' } }) }, icon('screenshot'), '截圖')));
+  page.append(h('div', { class: 'card' }, hotkeyRow('snipKey', '快捷鍵')));
+  page.append(moreSettings('snip', '桌寵、滑鼠要不要截進去', [
+    settingRow('桌寵也截進去', configSwitch('snipPet', '桌寵也截進去')),
+    settingRow('滑鼠游標也截進去', configSwitch('snipCursor', '滑鼠游標也截進去')),
+  ]));
+}
+
 // ---------- 骨架 ----------
 
-const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWindows, workspaces: renderWorkspaces, focus: renderFocus, relay: renderRelay, weather: renderWeather, general: renderGeneral, 'pet-edit': renderPetEdit };
+const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWindows, workspaces: renderWorkspaces, focus: renderFocus, relay: renderRelay, weather: renderWeather, snip: renderSnip, general: renderGeneral, 'pet-edit': renderPetEdit };
 /** 不在側欄上的頁面算在哪一個分類底下。 */
 const NAV_PARENT = { 'pet-edit': 'pets' };
 
@@ -2500,6 +2592,10 @@ const RELOADERS = {
   update: async () => { state.update = await invoke('update_status'); },
   workspaces: refreshWorkspaces,
   weather: refreshForecast,
+  hotkeys: async () => {
+    await refreshHotkeyStatus();
+    if (state.page === 'snip') render();
+  },
 };
 
 /** 桌寵那邊叫來的頁（`--page`，或已經開著時 `open-page` 事件）；沒指定就開上次那頁。叫到提醒頁的固定停在「提醒」分頁。 */
@@ -2545,6 +2641,7 @@ async function main() {
   document.getElementById('app-version').textContent = constants.version;
   state.pets = pets;
   await loadReminders();
+  await refreshHotkeyStatus();
   updateBrand();
   for (const b of document.querySelectorAll('.nav-item')) b.addEventListener('click', () => go(b.dataset.page));
   document.getElementById('drawer-backdrop').addEventListener('click', closeEditor);
@@ -2556,6 +2653,7 @@ async function main() {
   if (missing.length) throw new Error(`RELOADERS missing ${missing.join(', ')}`);
   await window.__TAURI__.event.listen('data-changed', (e) => onDataChanged(e.payload));
   await window.__TAURI__.event.listen('open-page', (e) => openPage(e.payload));
+  await window.__TAURI__.event.listen('hotkey-recorded', (e) => onHotkeyRecorded(e.payload));
   await pollCore();
   await openPage(initialPage);
   setInterval(pollCore, CORE_POLL_MS);

@@ -5,6 +5,7 @@
 #![windows_subsystem = "windows"]
 
 mod app_icons;
+mod hotkey_record;
 mod importer;
 mod locate;
 mod watch;
@@ -19,6 +20,7 @@ use petkit::companion::CompanionFile;
 use petkit::config::{ColorScheme, Config, load_json};
 use petkit::focus_status::FocusStatus;
 use petkit::holidays::{self, DayKind};
+use petkit::hotkey::{self, Hotkey};
 use petkit::paths;
 use petkit::relay_log::RelayLog;
 use petkit::reminders::{PreviewItem, Reminder, ReminderFile};
@@ -167,6 +169,41 @@ fn anniversary_info(anniversary: anniversary::Anniversary) -> AnniversaryInfo {
         upcoming,
         days_left,
     }
+}
+
+/// 錄到的快捷鍵（`Ctrl+Shift+A` 這種寫法）能不能用：能用回標準寫法，不能用回原因
+/// （`bad` 不能當快捷鍵、`typing` 單按會在打字時誤觸、`taken` 被別的程式或系統佔走）。
+/// 柚伴自己正在用的那組會被當成 `taken`：畫面先排除跟目前設定一樣的。
+#[tauri::command]
+fn check_hotkey(text: String) -> Result<String, &'static str> {
+    let key = Hotkey::parse(&text).ok_or("bad")?;
+    hotkey::available(&key).map_err(|taken| match taken {
+        hotkey::Taken::Typing => "typing",
+        hotkey::Taken::ByOther => "taken",
+    })?;
+    Ok(key.to_string())
+}
+
+/// 開始錄快捷鍵：接下來按的組合由 `hotkey_record` 接走，畫面收到 `hotkey-recorded`。錄到一次就自己停。
+#[tauri::command]
+fn record_hotkey_start(app: tauri::AppHandle) {
+    hotkey_record::start(app);
+}
+
+/// 沒錄到就不錄了（按 Esc、點別的地方、切走視窗）。
+#[tauri::command]
+fn record_hotkey_stop() {
+    hotkey_record::stop();
+}
+
+/// 柚伴註冊不到（被別的程式佔走）的快捷鍵。
+#[tauri::command]
+fn hotkey_status() -> Vec<String> {
+    hotkey::Status::load(&paths::hotkey_status_file())
+        .unavailable
+        .iter()
+        .map(ToString::to_string)
+        .collect()
 }
 
 #[tauri::command]
@@ -869,6 +906,10 @@ fn main() {
             constants,
             load_config,
             save_config,
+            check_hotkey,
+            hotkey_status,
+            record_hotkey_start,
+            record_hotkey_stop,
             load_reminders,
             save_reminders,
             load_relay_log,
@@ -914,6 +955,8 @@ fn main() {
             workspaces::claude_sessions,
             workspaces::pick_path,
         ])
+        // 沒用到裝置事件；開著的話錄快捷鍵的鍵盤攔截收不到按鍵（`hotkey_record.rs`）。
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         .register_uri_scheme_protocol(PET_SCHEME, |_, request| serve_pet_file(&request))
         .setup(|app| {
             use tauri::Manager;

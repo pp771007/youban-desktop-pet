@@ -31,9 +31,10 @@ pub enum Kind {
     Update,
     Workspaces,
     Weather,
+    Hotkeys,
 }
 
-pub const KINDS: [Kind; 9] = [
+pub const KINDS: [Kind; 10] = [
     Kind::Config,
     Kind::Reminders,
     Kind::Pets,
@@ -43,6 +44,7 @@ pub const KINDS: [Kind; 9] = [
     Kind::Update,
     Kind::Workspaces,
     Kind::Weather,
+    Kind::Hotkeys,
 ];
 
 impl Kind {
@@ -63,6 +65,8 @@ impl Kind {
             Kind::Workspaces => vec![paths::workspaces_file(), paths::workspace_state_file()],
             // 核心抓好新的天氣（天氣頁上面的預報）。
             Kind::Weather => vec![paths::weather_cache_file()],
+            // 核心註冊快捷鍵的結果：被別的程式佔走的那一格標出來。
+            Kind::Hotkeys => vec![paths::hotkey_status_file()],
         }
     }
 

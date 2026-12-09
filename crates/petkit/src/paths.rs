@@ -105,6 +105,11 @@ pub fn update_status_file() -> PathBuf {
     update_dir().join("status.json")
 }
 
+/// 快捷鍵註冊得到嗎（`hotkey::Status`）：核心寫、設定程式讀。
+pub fn hotkey_status_file() -> PathBuf {
+    local_dir().join("hotkeys.json")
+}
+
 /// 專注進行到哪（`focus_status::FocusStatus`）。
 pub fn focus_status_file() -> PathBuf {
     local_dir().join("focus.json")

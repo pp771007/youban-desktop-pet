@@ -174,6 +174,30 @@ pub fn key_name(vk: u32) -> Option<String> {
         .map(|(n, _)| (*n).to_owned())
 }
 
+/// 核心註冊快捷鍵的結果（`paths::hotkey_status_file`）：核心寫、設定程式讀，被別的程式佔走的那一格標出來。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Status {
+    /// 註冊不到的快捷鍵。
+    pub unavailable: Vec<Hotkey>,
+}
+
+impl Status {
+    pub fn load(path: &std::path::Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(self)?)
+    }
+}
+
 /// 為什麼不能用這組快捷鍵。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Taken {

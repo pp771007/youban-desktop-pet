@@ -838,6 +838,12 @@ button, input, select { font: inherit; color: inherit; }
 .area-swatch { width: 14px; height: 14px; flex: none; border: 2px solid var(--area); border-radius: 3px; background: color-mix(in srgb, var(--area) 22%, transparent); }
 .setting-desc { color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
 
+/* 快捷鍵那格：每個鍵一顆鍵帽；錄的時候框成主題色，不能用的時候框成紅色（原因寫在標題底下）。 */
+.hotkey { min-width: 140px; justify-content: center; gap: calc(var(--space-1) * 1px); }
+.hotkey kbd { font: inherit; font-weight: 700; min-width: 24px; padding: 0 calc(var(--space-2) * 1px); border: var(--outline) solid var(--color-border-strong); border-radius: calc(var(--radius-sm) * 1px); background: var(--color-surface-sunken); }
+.hotkey.recording { border-color: var(--color-accent); color: var(--color-accent-text); box-shadow: 0 var(--lift) 0 var(--color-accent); }
+.hotkey.invalid:not(.recording) { border-color: var(--color-danger); box-shadow: 0 var(--lift) 0 var(--color-danger); }
+
 /* 「更多設定」：預設收起來，標題後面淡淡寫裡面有什麼；打開時箭頭轉下來，裡面的設定列用同一條虛線隔開。 */
 .more { margin-top: calc(var(--space-4) * 1px); }
 .more + .card { margin-top: calc(var(--space-4) * 1px); }
