@@ -1,8 +1,12 @@
-//! 截圖的標註：矩形、橢圓、直線、箭頭、畫筆、螢光筆、馬賽克、模糊、文字；顏色與粗細；復原、重做。
+//! 截圖的標註：矩形、橢圓、直線、箭頭、畫筆、螢光筆、馬賽克、模糊、聚光燈、放大鏡、步驟編號、文字；
+//! 顏色與粗細；復原、重做。
 //! 座標都是拍下來那張圖的實體像素（跟框選一樣），畫的時候只露出框選的那塊。
 //!
 //! 選了工具之後在框裡拖曳就是畫（框不能再拉）；再點一次同一個工具或按右鍵放下工具，回到調整框。
-//! 按著 Shift：框、圈、馬賽克、模糊是正方形、正圓；直線、箭頭鎖在 45 度的倍數；畫筆、螢光筆按著的那段畫成直線。
+//! 按著 Shift：框、圈、馬賽克、模糊、聚光燈、放大鏡是正方形、正圓；直線、箭頭鎖在 45 度的倍數；
+//! 畫筆、螢光筆按著的那段畫成直線。
+//! 聚光燈：框起來的地方以外整片變暗（好幾個框共用同一片暗，標註畫在暗的上面）。
+//! 放大鏡：拉出一個圓，裡面是圓心附近放大的樣子。步驟編號：點一下放一個 1、2、3…（拖著可以挪位置）。
 //! 文字：點一下開始打（輸入法組字中的字畫在原地），Enter、Esc 或點別的地方打完；只有一行。
 //!
 //! 規則不碰視窗，可以直接測；怎麼畫在 `snip_paint`。
@@ -26,10 +30,13 @@ pub enum Kind {
     Marker,
     Mosaic,
     Blur,
+    Spotlight,
+    Magnify,
+    Step,
     Text,
 }
 
-pub const KINDS: [Kind; 9] = [
+pub const KINDS: [Kind; 12] = [
     Kind::Rect,
     Kind::Ellipse,
     Kind::Line,
@@ -38,13 +45,16 @@ pub const KINDS: [Kind; 9] = [
     Kind::Marker,
     Kind::Mosaic,
     Kind::Blur,
+    Kind::Spotlight,
+    Kind::Magnify,
+    Kind::Step,
     Kind::Text,
 ];
 
 impl Kind {
-    /// 有顏色可以選（馬賽克、模糊的顏色來自底下的畫面）。
+    /// 有顏色可以選（馬賽克、模糊的顏色來自底下的畫面，聚光燈是變暗）。
     pub fn has_color(self) -> bool {
-        !matches!(self, Kind::Mosaic | Kind::Blur)
+        !matches!(self, Kind::Mosaic | Kind::Blur | Kind::Spotlight)
     }
 
     /// 選好之後按這個字母換到這個工具（工具列浮出的提示也寫它）。
@@ -58,6 +68,9 @@ impl Kind {
             Kind::Marker => 'M',
             Kind::Mosaic => 'X',
             Kind::Blur => 'B',
+            Kind::Spotlight => 'S',
+            Kind::Magnify => 'G',
+            Kind::Step => 'N',
             Kind::Text => 'T',
         }
     }
@@ -67,13 +80,17 @@ impl Kind {
         KINDS.iter().copied().find(|k| k.key() as u16 == vk)
     }
 
-    /// 第 `size` 段粗細的大小（DIP）：線寬、螢光筆寬、字級、馬賽克格子、模糊的程度。
+    /// 第 `size` 段粗細的大小（DIP）：線寬、螢光筆寬、字級、馬賽克格子、模糊的程度、編號的直徑；
+    /// 聚光燈是暗的程度、放大鏡是倍數（不是 DIP，工具列的預覽拿來比大小）。
     pub fn width_dip(self, size: usize) -> f32 {
         match self {
             Kind::Rect | Kind::Ellipse | Kind::Line | Kind::Arrow | Kind::Pen => STROKE_DIP[size],
             Kind::Marker => MARKER_DIP[size],
             Kind::Mosaic => MOSAIC_DIP[size],
             Kind::Blur => BLUR_DIP[size],
+            Kind::Spotlight => SPOTLIGHT_DIM[size],
+            Kind::Magnify => MAGNIFY_ZOOM[size],
+            Kind::Step => STEP_DIP[size],
             Kind::Text => TEXT_DIP[size],
         }
     }
@@ -114,6 +131,13 @@ const BLUR_DIP: [f32; SIZES] = [4.0, 7.0, 12.0];
 const BLUR_PAD_CELLS: i32 = 2;
 /// 小圖抹勻幾次（每次是 3×3 平均）。
 const BLUR_PASSES: usize = 2;
+/// 聚光燈框外面蓋上去的黑有多不透明。
+pub const SPOTLIGHT_DIM: [f32; SIZES] = [0.35, 0.55, 0.75];
+/// 放大鏡放大幾倍；外框的粗細（DIP）。
+pub const MAGNIFY_ZOOM: [f32; SIZES] = [1.5, 2.0, 3.0];
+const MAGNIFY_RIM_DIP: f32 = 3.0;
+/// 步驟編號的圓的直徑。
+const STEP_DIP: [f32; SIZES] = [22.0, 30.0, 40.0];
 /// 螢光筆蓋上去的透明度：底下的字還看得到。
 pub const MARKER_ALPHA: f32 = 0.4;
 /// 拖不到這麼大的矩形、橢圓、箭頭、馬賽克當成手滑，不留。
@@ -199,7 +223,24 @@ pub enum Shape {
         a: (i32, i32),
         b: (i32, i32),
         block: i32,
-        grid: BlurGrid,
+        grid: Patch,
+    },
+    /// 顏色是蓋上去的黑（透明度 = 暗的程度）。
+    Spotlight {
+        a: Point,
+        b: Point,
+    },
+    /// `patch` 是圓心附近原本的樣子（還沒放大）。
+    Magnify {
+        a: (i32, i32),
+        b: (i32, i32),
+        zoom: f32,
+        patch: Patch,
+    },
+    /// 圓心與第幾號；線寬是直徑。
+    Step {
+        at: Point,
+        n: u32,
     },
     Text {
         at: Point,
@@ -215,10 +256,10 @@ pub struct Mark {
     pub width: f32,
 }
 
-/// 模糊用的小圖：一個像素是一格（`block`×`block`）抹勻後的顏色，BGRA。
-/// 左上角那格是整張圖的第 (`left`, `top`) 格；畫的時候平滑放大回 `block` 倍。
+/// 從拍下來的圖取的一小張，BGRA：一個像素是一格（`block`×`block`）。
+/// 左上角那格是整張圖的第 (`left`, `top`) 格。模糊是每格抹勻後的顏色，放大鏡是原樣（`block` = 1）。
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct BlurGrid {
+pub struct Patch {
     pub left: i32,
     pub top: i32,
     pub cols: i32,
@@ -323,7 +364,16 @@ impl Annotator {
             return;
         };
         let size = self.style.size;
-        let color = self.style.rgba();
+        let color = if kind == Kind::Spotlight {
+            Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: SPOTLIGHT_DIM[size],
+            }
+        } else {
+            self.style.rgba()
+        };
         let p = (x, y);
         let (shape, width) = match kind {
             Kind::Rect => (Shape::Rect { a: p, b: p }, STROKE_DIP[size] * scale),
@@ -360,9 +410,36 @@ impl Annotator {
                         a: at,
                         b: at,
                         block: ((BLUR_DIP[size] * scale).round() as i32).max(2),
-                        grid: BlurGrid::default(),
+                        grid: Patch::default(),
                     },
                     0.0,
+                )
+            }
+            Kind::Spotlight => (Shape::Spotlight { a: p, b: p }, 0.0),
+            Kind::Magnify => {
+                let at = (x as i32, y as i32);
+                (
+                    Shape::Magnify {
+                        a: at,
+                        b: at,
+                        zoom: MAGNIFY_ZOOM[size],
+                        patch: Patch::default(),
+                    },
+                    MAGNIFY_RIM_DIP * scale,
+                )
+            }
+            Kind::Step => {
+                let placed = self
+                    .marks
+                    .iter()
+                    .filter(|m| matches!(m.shape, Shape::Step { .. }))
+                    .count();
+                (
+                    Shape::Step {
+                        at: p,
+                        n: placed as u32 + 1,
+                    },
+                    STEP_DIP[size] * scale,
                 )
             }
             Kind::Text => {
@@ -387,9 +464,10 @@ impl Annotator {
             return;
         };
         match &mut m.shape {
-            Shape::Rect { a, b } | Shape::Ellipse { a, b } => {
+            Shape::Rect { a, b } | Shape::Ellipse { a, b } | Shape::Spotlight { a, b } => {
                 *b = if shift { square(*a, p) } else { p };
             }
+            Shape::Step { at, .. } => *at = p,
             Shape::Arrow { from, to } | Shape::Line { from, to } => {
                 *to = if shift { snap_45(*from, p) } else { p };
             }
@@ -406,7 +484,7 @@ impl Annotator {
                     points.push(p);
                 }
             }
-            Shape::Mosaic { a, b, .. } | Shape::Blur { a, b, .. } => {
+            Shape::Mosaic { a, b, .. } | Shape::Blur { a, b, .. } | Shape::Magnify { a, b, .. } => {
                 let start = (a.0 as f32, a.1 as f32);
                 let end = if shift { square(start, p) } else { p };
                 *b = (end.0 as i32, end.1 as i32);
@@ -425,21 +503,23 @@ impl Annotator {
             (a.0 - b.0).abs() >= MIN_SHAPE_PX && (a.1 - b.1).abs() >= MIN_SHAPE_PX
         };
         let keep = match &m.shape {
-            Shape::Rect { a, b } | Shape::Ellipse { a, b } => big(*a, *b),
+            Shape::Rect { a, b } | Shape::Ellipse { a, b } | Shape::Spotlight { a, b } => {
+                big(*a, *b)
+            }
             Shape::Arrow { from, to } | Shape::Line { from, to } => {
                 length(*from, *to) >= MIN_SHAPE_PX
             }
-            Shape::Mosaic { a, b, .. } | Shape::Blur { a, b, .. } => {
+            Shape::Mosaic { a, b, .. } | Shape::Blur { a, b, .. } | Shape::Magnify { a, b, .. } => {
                 big((a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32))
             }
-            Shape::Stroke { .. } | Shape::Text { .. } => true,
+            Shape::Stroke { .. } | Shape::Text { .. } | Shape::Step { .. } => true,
         };
         if keep {
             self.add(m);
         }
     }
 
-    /// 正在拉的馬賽克、模糊重算（框變了才會呼叫）。
+    /// 正在拉的馬賽克、模糊、放大鏡重算（框變了才會呼叫）。
     pub fn refresh_mosaic(&mut self, image: &Image, cache: &mut MosaicCache) {
         match self.drawing.as_mut().map(|m| &mut m.shape) {
             Some(Shape::Mosaic { a, b, block, cells }) => {
@@ -447,6 +527,9 @@ impl Annotator {
             }
             Some(Shape::Blur { a, b, block, grid }) => {
                 *grid = cache.blur(image, &Area::from_corners(*a, *b), *block);
+            }
+            Some(Shape::Magnify { a, b, zoom, patch }) => {
+                *patch = magnify_patch(image, &Area::from_corners(*a, *b), *zoom);
             }
             _ => {}
         }
@@ -543,6 +626,33 @@ fn length(a: Point, b: Point) -> f32 {
     ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
 }
 
+/// 放大鏡要放大的那一小塊：圓心附近、圓的大小除以倍數，四周多取一格（平滑放大時邊緣才接得上）。
+fn magnify_patch(image: &Image, lens: &Area, zoom: f32) -> Patch {
+    let (cx, cy) = (
+        (lens.left + lens.right) as f32 / 2.0,
+        (lens.top + lens.bottom) as f32 / 2.0,
+    );
+    let (hw, hh) = (
+        (lens.right - lens.left) as f32 / 2.0 / zoom,
+        (lens.bottom - lens.top) as f32 / 2.0 / zoom,
+    );
+    let src = Area {
+        left: (cx - hw).floor() as i32 - 1,
+        top: (cy - hh).floor() as i32 - 1,
+        right: (cx + hw).ceil() as i32 + 1,
+        bottom: (cy + hh).ceil() as i32 + 1,
+    };
+    let crop = image.crop(&src);
+    Patch {
+        left: src.left.clamp(0, image.width),
+        top: src.top.clamp(0, image.height),
+        cols: crop.width,
+        rows: crop.height,
+        block: 1,
+        pixels: crop.pixels,
+    }
+}
+
 /// 從 `a` 拉到 `p` 的正方形：邊長取比較長的那邊，往 `p` 那一側長。
 fn square(a: Point, p: Point) -> Point {
     let (dx, dy) = (p.0 - a.0, p.1 - a.1);
@@ -618,7 +728,7 @@ impl MosaicCache {
 
     /// 模糊的小圖：框內每一格的平均顏色（往外多取 `BLUR_PAD_CELLS` 格，超出圖的取最邊那格），
     /// 再抹勻 `BLUR_PASSES` 次。
-    pub fn blur(&mut self, image: &Image, area: &Area, block: i32) -> BlurGrid {
+    pub fn blur(&mut self, image: &Image, area: &Area, block: i32) -> Patch {
         let (max_x, max_y) = (
             (image.width - 1).div_euclid(block),
             (image.height - 1).div_euclid(block),
@@ -629,7 +739,7 @@ impl MosaicCache {
         let bottom = (area.bottom - 1).min(image.height - 1).div_euclid(block) + BLUR_PAD_CELLS;
         let (cols, rows) = (right - left + 1, bottom - top + 1);
         if cols <= 0 || rows <= 0 {
-            return BlurGrid::default();
+            return Patch::default();
         }
         let mut rgb = Vec::with_capacity((cols * rows) as usize);
         for gy in top..=bottom {
@@ -649,7 +759,7 @@ impl MosaicCache {
             .iter()
             .flat_map(|c| [c[2] as u8, c[1] as u8, c[0] as u8, u8::MAX])
             .collect();
-        BlurGrid {
+        Patch {
             left,
             top,
             cols,
@@ -707,6 +817,51 @@ fn average(image: &Image, left: i32, top: i32, block: i32) -> (u8, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn steps(ann: &Annotator) -> Vec<u32> {
+        ann.marks()
+            .filter_map(|m| match m.shape {
+                Shape::Step { n, .. } => Some(n),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn step_numbers_count_up_and_take_back_an_undone_number() {
+        let mut ann = Annotator::new(Style::default());
+        ann.pick(Kind::Step);
+        for x in [10.0, 50.0, 90.0] {
+            ann.down((x, 10.0), 1.0);
+            ann.up((x, 10.0), false);
+        }
+        assert_eq!(steps(&ann), [1, 2, 3]);
+        ann.undo();
+        ann.down((90.0, 40.0), 1.0);
+        ann.up((90.0, 40.0), false);
+        assert_eq!(steps(&ann), [1, 2, 3]);
+    }
+
+    #[test]
+    fn the_magnifier_takes_the_middle_of_the_lens() {
+        let image = Image {
+            width: 100,
+            height: 100,
+            pixels: vec![0; 100 * 100 * 4],
+        };
+        let lens = Area {
+            left: 20,
+            top: 20,
+            right: 60,
+            bottom: 60,
+        };
+        // 圓心 (40, 40)、放大兩倍：取 30～50，四周多一格。
+        let patch = magnify_patch(&image, &lens, 2.0);
+        assert_eq!(
+            (patch.left, patch.top, patch.cols, patch.rows),
+            (29, 29, 22, 22)
+        );
+    }
 
     #[test]
     fn the_custom_colour_is_used_once_picked() {

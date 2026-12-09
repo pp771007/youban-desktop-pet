@@ -81,6 +81,9 @@ pub enum Icon {
     Rotate,
     Flip,
     ClickThrough,
+    Step,
+    Spotlight,
+    Magnify,
 }
 
 impl Icon {
@@ -145,6 +148,9 @@ impl Icon {
             Icon::Rotate => include_str!("../../petsettings/ui/icons/rotate.svg"),
             Icon::Flip => include_str!("../../petsettings/ui/icons/flip.svg"),
             Icon::ClickThrough => include_str!("../../petsettings/ui/icons/click-through.svg"),
+            Icon::Step => include_str!("../../petsettings/ui/icons/step.svg"),
+            Icon::Spotlight => include_str!("../../petsettings/ui/icons/spotlight.svg"),
+            Icon::Magnify => include_str!("../../petsettings/ui/icons/magnify.svg"),
         }
     }
 }

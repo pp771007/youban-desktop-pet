@@ -342,6 +342,27 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     marked.moved((530.0, 370.0), false);
     marked.refresh_mosaic(&image, &mut MosaicCache::default());
     marked.up((530.0, 370.0), false);
+    // 聚光燈照著按鈕、放大鏡、三個編號（黃底的字要是深色）。
+    let mut lit = Annotator::new(Style::default());
+    lit.pick(Kind::Spotlight);
+    lit.down((292.0, 112.0), s);
+    lit.up((450.0, 170.0), false);
+    lit.pick(Kind::Magnify);
+    lit.down((620.0, 250.0), s);
+    lit.moved((800.0, 410.0), true);
+    lit.refresh_mosaic(&image, &mut MosaicCache::default());
+    lit.up((800.0, 410.0), true);
+    lit.pick(Kind::Step);
+    for (i, at) in [(300.0, 200.0), (440.0, 240.0), (560.0, 380.0)]
+        .into_iter()
+        .enumerate()
+    {
+        lit.style.color = i;
+        lit.style.size = i;
+        lit.down(at, s);
+        lit.up(at, false);
+    }
+    lit.pick(Kind::Spotlight);
     let plain = Annotator::new(Style::default());
     // （亮著的框, 把手, 滑鼠, 放大鏡, 工具列, 滑過的按鈕, 標註）
     let mut text = Annotator::new(Style::default());
@@ -354,7 +375,7 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
         Option<Option<Kind>>,
         Option<Tool>,
         &Annotator,
-    ); 4] = [
+    ); 5] = [
         (button, false, (360, 140), true, None, None, &plain),
         (
             sel,
@@ -382,6 +403,15 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
             Some(Some(Kind::Text)),
             Some(Tool::Size(2)),
             &text,
+        ),
+        (
+            sel,
+            true,
+            (600, 300),
+            false,
+            Some(Some(Kind::Spotlight)),
+            Some(Tool::Mark(Kind::Step)),
+            &lit,
         ),
     ];
     let mut tiles = Vec::new();

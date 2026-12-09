@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Imaging::{
     WICBitmapCacheOnLoad,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::core::{HSTRING, Result};
+use windows::core::{HSTRING, Interface, Result};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::icons::{Icon, Icons};
@@ -22,7 +22,7 @@ use crate::render::Gfx;
 use crate::snip::{Action, color_text};
 use crate::snip_io::Image;
 use crate::snip_mark::{
-    self, Annotator, COLOR_NAMES, COLORS, CUSTOM_COLOR, KINDS, Kind, Mark, SIZES, Shape,
+    self, Annotator, COLOR_NAMES, COLORS, CUSTOM_COLOR, KINDS, Kind, Mark, Patch, SIZES, Shape,
 };
 use crate::theme::{self, Palette, Rgba};
 
@@ -100,9 +100,23 @@ const CUE_GAP_DIP: f32 = 5.0;
 const HINT_ICON_DIP: f32 = 16.0;
 /// 工具列按鈕滑過去浮出的名稱：離按鈕多遠、字與鍵帽之間多寬。
 const TIP_GAP_DIP: f32 = 6.0;
-/// 粗細的名稱：文字工具是字的大小，其他是線的粗細。
+/// 粗細的名稱：文字、編號是大小，聚光燈是暗的程度，放大鏡是倍數，其他是線的粗細。
 const SIZE_NAMES: [&str; SIZES] = ["細", "中", "粗"];
 const TEXT_SIZE_NAMES: [&str; SIZES] = ["小", "中", "大"];
+const SPOTLIGHT_SIZE_NAMES: [&str; SIZES] = ["淡", "中", "深"];
+/// 跟 `snip_mark::MAGNIFY_ZOOM` 同順序。
+const MAGNIFY_SIZE_NAMES: [&str; SIZES] = ["1.5 倍", "2 倍", "3 倍"];
+const MAGNIFY_PREVIEWS: [&str; SIZES] = ["1.5×", "2×", "3×"];
+const PREVIEW_MAGNIFY_DIP: f32 = 12.0;
+/// 編號的預覽：最大那顆的直徑；聚光燈的預覽：外框邊長、中間亮的那格邊長。
+const PREVIEW_STEP_DIP: f32 = 18.0;
+const PREVIEW_SPOT_DIP: f32 = 18.0;
+const PREVIEW_SPOT_HOLE_DIP: f32 = 8.0;
+/// 編號的數字佔直徑多少；圓的顏色比這亮就寫深色的字。
+const STEP_FONT_PER_DIAMETER: f32 = 0.58;
+const STEP_LIGHT: f32 = 0.6;
+/// 聚光燈的暗是一整片挖掉框的形狀：先鋪這麼大，畫布外面的會被切掉。
+const SPOTLIGHT_REACH: f32 = 1.0e5;
 
 /// 提示前面畫的是什麼。
 #[derive(Clone, Copy)]
@@ -167,7 +181,11 @@ impl Tool {
             Tool::Save => ("存檔", Some("Ctrl+S".into())),
             Tool::Cancel => ("取消", Some("Esc".into())),
             Tool::Copy => ("複製", Some("Enter".into())),
-            Tool::Size(i) if kind == Some(Kind::Text) => (TEXT_SIZE_NAMES[i], None),
+            Tool::Size(i) if matches!(kind, Some(Kind::Text | Kind::Step)) => {
+                (TEXT_SIZE_NAMES[i], None)
+            }
+            Tool::Size(i) if kind == Some(Kind::Spotlight) => (SPOTLIGHT_SIZE_NAMES[i], None),
+            Tool::Size(i) if kind == Some(Kind::Magnify) => (MAGNIFY_SIZE_NAMES[i], None),
             Tool::Size(i) => (SIZE_NAMES[i], None),
             Tool::Color(i) => (COLOR_NAMES[i], None),
             Tool::Custom => ("自訂顏色", None),
@@ -184,6 +202,9 @@ impl Tool {
             Tool::Mark(Kind::Marker) => Icon::Highlighter,
             Tool::Mark(Kind::Mosaic) => Icon::Mosaic,
             Tool::Mark(Kind::Blur) => Icon::Blur,
+            Tool::Mark(Kind::Spotlight) => Icon::Spotlight,
+            Tool::Mark(Kind::Magnify) => Icon::Magnify,
+            Tool::Mark(Kind::Step) => Icon::Step,
             Tool::Mark(Kind::Text) => Icon::Type,
             Tool::Undo => Icon::Undo,
             Tool::Redo => Icon::Redo,
@@ -206,6 +227,9 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Marker => "螢光筆",
         Kind::Mosaic => "馬賽克",
         Kind::Blur => "模糊",
+        Kind::Spotlight => "聚光燈",
+        Kind::Magnify => "放大鏡",
+        Kind::Step => "步驟編號",
         Kind::Text => "文字",
     }
 }
@@ -601,13 +625,17 @@ impl SnipPainter {
         let pad = TOOLBAR_PAD_DIP * s;
         let kind = ann.tool.unwrap_or(Kind::Pen);
         let largest = kind.width_dip(SIZES - 1);
-        // 文字工具的粗細畫成三個大小不同的「A」。
-        let previews = if kind == Kind::Text {
+        // 文字工具的粗細畫成三個大小不同的「A」，放大鏡寫倍數。
+        let previews = if matches!(kind, Kind::Text | Kind::Magnify) {
             (0..SIZES)
                 .map(|i| {
-                    let size = PREVIEW_TEXT_DIP * kind.width_dip(i) / largest * s;
+                    let (size, label) = if kind == Kind::Text {
+                        (PREVIEW_TEXT_DIP * kind.width_dip(i) / largest * s, "A")
+                    } else {
+                        (PREVIEW_MAGNIFY_DIP * s, MAGNIFY_PREVIEWS[i])
+                    };
                     let format = mark_format(&self.gfx.dwrite, &mut self.mark_formats, size)?;
-                    let layout = text_layout(&self.gfx.dwrite, &format, "A")?;
+                    let layout = text_layout(&self.gfx.dwrite, &format, label)?;
                     let mut m = DWRITE_TEXT_METRICS::default();
                     unsafe { layout.GetMetrics(&mut m)? };
                     Ok(Some((layout, m.width, m.height)))
@@ -684,15 +712,16 @@ impl SnipPainter {
                             let frac = kind.width_dip(i) / largest;
                             brush.SetColor(&ink.d2d());
                             match (kind, &previews[i]) {
-                                (Kind::Text, Some((layout, tw, th))) => rt.DrawTextLayout(
-                                    Vector2 {
-                                        X: cx - tw / 2.0,
-                                        Y: cy - th / 2.0,
-                                    },
-                                    layout,
-                                    &brush,
-                                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                                ),
+                                (Kind::Text | Kind::Magnify, Some((layout, tw, th))) => rt
+                                    .DrawTextLayout(
+                                        Vector2 {
+                                            X: cx - tw / 2.0,
+                                            Y: cy - th / 2.0,
+                                        },
+                                        layout,
+                                        &brush,
+                                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                    ),
                                 (Kind::Mosaic, _) => {
                                     // 一塊方形切成格子、深淺交錯：格子越大越粗。
                                     let half = PREVIEW_MOSAIC_DIP * s / 2.0;
@@ -712,6 +741,28 @@ impl SnipPainter {
                                                 &brush,
                                             );
                                         }
+                                    }
+                                }
+                                (Kind::Step, _) => {
+                                    rt.FillEllipse(
+                                        &circle(PREVIEW_STEP_DIP * frac * s / 2.0),
+                                        &brush,
+                                    );
+                                }
+                                (Kind::Spotlight, _) => {
+                                    // 一圈暗（越深越不透明），中間亮的一格。
+                                    let (half, hole) = (
+                                        PREVIEW_SPOT_DIP * s / 2.0,
+                                        PREVIEW_SPOT_HOLE_DIP * s / 2.0,
+                                    );
+                                    brush.SetColor(&ink.with_alpha(kind.width_dip(i)));
+                                    for band in [
+                                        rectf(cx - half, cy - half, cx + half, cy - hole),
+                                        rectf(cx - half, cy + hole, cx + half, cy + half),
+                                        rectf(cx - half, cy - hole, cx - hole, cy + hole),
+                                        rectf(cx + hole, cy - hole, cx + half, cy + hole),
+                                    ] {
+                                        rt.FillRectangle(&band, &brush);
                                     }
                                 }
                                 (Kind::Blur, _) => {
@@ -1165,6 +1216,7 @@ pub fn draw_marks(
             },
             None,
         )?;
+        spotlight(rt, &factory, &brush, annotator)?;
         for m in annotator.marks() {
             draw_mark(rt, &factory, &brush, &round, dwrite, formats, m)?;
         }
@@ -1211,6 +1263,70 @@ pub fn draw_marks(
         );
         rt.FillRectangle(&caret, &brush);
         Ok(Some(caret))
+    }
+}
+
+/// 聚光燈：所有框以外蓋一片黑（暗的程度照最後拉的那個），畫在其他標註底下。
+unsafe fn spotlight(
+    rt: &ID2D1RenderTarget,
+    factory: &ID2D1Factory,
+    brush: &ID2D1SolidColorBrush,
+    annotator: &Annotator,
+) -> Result<()> {
+    let spots: Vec<(D2D_RECT_F, Rgba)> = annotator
+        .marks()
+        .filter_map(|m| match m.shape {
+            Shape::Spotlight { a, b } => Some((corners(a, b), m.color)),
+            _ => None,
+        })
+        .collect();
+    let Some(&(_, color)) = spots.last() else {
+        return Ok(());
+    };
+    unsafe {
+        let r = SPOTLIGHT_REACH;
+        let mut dark: ID2D1Geometry = factory
+            .CreateRectangleGeometry(&rectf(-r, -r, r, r))?
+            .cast()?;
+        for (hole, _) in &spots {
+            let hole = factory.CreateRectangleGeometry(hole)?;
+            let path = factory.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            dark.CombineWithGeometry(
+                &hole,
+                D2D1_COMBINE_MODE_EXCLUDE,
+                None,
+                D2D1_DEFAULT_FLATTENING_TOLERANCE,
+                &sink,
+            )?;
+            sink.Close()?;
+            dark = path.cast()?;
+        }
+        brush.SetColor(&color.d2d());
+        rt.FillGeometry(&dark, brush, None);
+    }
+    Ok(())
+}
+
+/// 小圖貼成畫布上的圖。
+unsafe fn patch_bitmap(rt: &ID2D1RenderTarget, patch: &Patch) -> Result<ID2D1Bitmap> {
+    unsafe {
+        rt.CreateBitmap(
+            D2D_SIZE_U {
+                width: patch.cols as u32,
+                height: patch.rows as u32,
+            },
+            Some(patch.pixels.as_ptr() as *const _),
+            patch.cols as u32 * 4,
+            &D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            },
+        )
     }
 }
 
@@ -1305,23 +1421,7 @@ unsafe fn draw_mark(
                 if grid.cols <= 0 || grid.rows <= 0 {
                     return Ok(());
                 }
-                let format = D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                };
-                let small = rt.CreateBitmap(
-                    D2D_SIZE_U {
-                        width: grid.cols as u32,
-                        height: grid.rows as u32,
-                    },
-                    Some(grid.pixels.as_ptr() as *const _),
-                    grid.cols as u32 * 4,
-                    &D2D1_BITMAP_PROPERTIES {
-                        pixelFormat: format,
-                        dpiX: 96.0,
-                        dpiY: 96.0,
-                    },
-                )?;
+                let small = patch_bitmap(rt, grid)?;
                 let clip = Area::from_corners(*a, *b);
                 let k = grid.block as f32;
                 rt.PushAxisAlignedClip(
@@ -1352,6 +1452,70 @@ unsafe fn draw_mark(
                 let format = mark_format(dwrite, formats, w)?;
                 let layout = text_layout(dwrite, &format, text)?;
                 rt.DrawTextLayout(point(*at), &layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            // 在 `spotlight` 一起畫。
+            Shape::Spotlight { .. } => {}
+            Shape::Magnify { a, b, zoom, patch } => {
+                if patch.cols <= 0 || patch.rows <= 0 {
+                    return Ok(());
+                }
+                let lens = Area::from_corners(*a, *b);
+                let (cx, cy) = (
+                    (lens.left + lens.right) as f32 / 2.0,
+                    (lens.top + lens.bottom) as f32 / 2.0,
+                );
+                let ellipse = D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: (lens.right - lens.left) as f32 / 2.0,
+                    radiusY: (lens.bottom - lens.top) as f32 / 2.0,
+                };
+                let small = patch_bitmap(rt, patch)?;
+                let fill = rt.CreateBitmapBrush(
+                    &small,
+                    Some(&D2D1_BITMAP_BRUSH_PROPERTIES {
+                        extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                        extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                        interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    }),
+                    None,
+                )?;
+                // 小圖的 (0, 0) 在整張圖的 (left, top)；以圓心為中心放大 `zoom` 倍。
+                let z = *zoom;
+                fill.SetTransform(&Matrix3x2 {
+                    M11: z,
+                    M12: 0.0,
+                    M21: 0.0,
+                    M22: z,
+                    M31: z * patch.left as f32 + cx * (1.0 - z),
+                    M32: z * patch.top as f32 + cy * (1.0 - z),
+                });
+                rt.FillEllipse(&ellipse, &fill);
+                rt.DrawEllipse(&ellipse, brush, w, None);
+            }
+            Shape::Step { at, n } => {
+                let r = w / 2.0;
+                rt.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: point(*at),
+                        radiusX: r,
+                        radiusY: r,
+                    },
+                    brush,
+                );
+                let c = m.color;
+                let light = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > STEP_LIGHT;
+                brush.SetColor(&if light { COLORS[4].d2d() } else { WHITE });
+                let format = mark_format(dwrite, formats, w * STEP_FONT_PER_DIAMETER)?;
+                let wide: Vec<u16> = n.to_string().encode_utf16().collect();
+                let layout = dwrite.CreateTextLayout(&wide, &format, w, w)?;
+                layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                rt.DrawTextLayout(
+                    point((at.0 - r, at.1 - r)),
+                    &layout,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
             }
         }
     }
