@@ -40,7 +40,7 @@ use windows::core::{Error, HSTRING, PCWSTR, Result, w};
 use windows_numerics::Vector2;
 
 use crate::area_editor::{AreaEditor, AreaInput, AreaKind, AreaPreview, Outcome};
-use crate::behavior::{self, Emote, Env, Happening, Input, ItemView, Pet, Platform, Rect};
+use crate::behavior::{self, Demo, Emote, Env, Happening, Input, ItemView, Pet, Platform, Rect};
 use crate::bubble::{
     self, Bubble, Card, CardAction, More, Pointer, Press, Scene as CardScene, Shown, Snooze,
 };
@@ -491,6 +491,8 @@ struct App {
     last_topmost: f64,
     card_hwnd: HWND,
     rng: u64,
+    /// 測試指令指定的變化款：下一次挑變化款時用它（挑過就清掉）。
+    forced_variant: Option<String>,
     soak: Option<Soak>,
     chatter: Chatter,
     speech: Option<Speech>,
@@ -673,6 +675,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         // 先把種子打散：種子只有低 32 位元有值，xorshift 前幾次輸出的高位元幾乎都是 0，
         // `rand01`（取高位元）會一直挑到第一種點心／球。
         rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+        forced_variant: None,
         soak: soak_secs.map(|s| Soak::new(s, 0.0)),
         chatter,
         speech: None,
@@ -1830,6 +1833,7 @@ impl App {
                     self.now(),
                 );
             }
+            ipc::CMD_DEMO => self.run_demo(v["name"].as_str(), v["variant"].as_str()),
             // 自動測試用：把桌寵拎到 (x, y) 放手（跟真的用滑鼠拖一樣走拖曳流程）。
             ipc::CMD_DROP => {
                 if let (Some(x), Some(y)) = (v["x"].as_f64(), v["y"].as_f64()) {
@@ -3813,8 +3817,44 @@ impl App {
         }
     }
 
-    /// 依權重隨機挑一個變化款。
+    fn run_demo(&mut self, name: Option<&str>, variant: Option<&str>) {
+        if let Some(id) = variant {
+            self.forced_variant = Some(id.to_owned());
+            self.anim.state = "";
+            return;
+        }
+        let demo = match name.unwrap_or_default() {
+            "hop" => Demo::Hop,
+            "look" => Demo::Look,
+            "stretch" => Demo::Stretch,
+            "doze" => Demo::Doze,
+            "petted" => Demo::Petted,
+            "walk" => Demo::Walk { secs: 3.0 },
+            "climb" => Demo::ClimbLeft,
+            "sleep" => Demo::Sleep,
+            "sit" => Demo::Sit,
+            "yawn" => Demo::Yawn,
+            "talk" => Demo::Talk,
+            "dizzy" => Demo::Dizzy,
+            other => {
+                log!("unknown demo '{other}'");
+                return;
+            }
+        };
+        let (now, env) = (self.now(), self.env());
+        self.pet.start_demo(demo, now, &env);
+    }
+
+    /// 依權重隨機挑一個變化款（測試指令指定了就用指定的）。
     fn pick_variant(&mut self, source: &str) -> usize {
+        if let Some(id) = self.forced_variant.take()
+            && let Some(i) = self.pack.states[source]
+                .variants
+                .iter()
+                .position(|v| v.id == id)
+        {
+            return i;
+        }
         let variants = &self.sprites.states[source].variants;
         let total: u32 = variants.iter().map(|v| v.weight).sum();
         if total == 0 || variants.len() == 1 {

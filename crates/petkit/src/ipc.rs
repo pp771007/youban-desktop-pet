@@ -88,6 +88,9 @@ pub const CMD_CHECK_UPDATE: &str = "checkUpdate";
 pub const CMD_APPLY_UPDATE: &str = "applyUpdate";
 /// 自動測試用：把桌寵拎到 `{"x", "y"}` 放手。
 pub const CMD_DROP: &str = "drop";
+/// 測試用：馬上演一個動作 `{"name"}`（`hop`、`look`、`stretch`、`doze`、`petted`、`walk`、`climb`、
+/// `sleep`、`sit`、`yawn`、`talk`、`dizzy`）；`{"variant"}` = 現在這個動作換成這一款（`chew`、`default`）。
+pub const CMD_DEMO: &str = "demo";
 /// 自動測試用：走一次「記憶體一路往上漲」的提醒流程（存診斷檔＋冒泡）。
 pub const CMD_TEST_MEMORY_ALERT: &str = "testMemoryAlert";
 /// 讓桌寵講一句 `{"text", "secs"}`（測試講話泡泡用）。
