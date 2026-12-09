@@ -99,6 +99,8 @@ pub struct Held {
 pub enum Outcome {
     Copy(Image),
     Save(Image),
+    /// 不問存在哪，直接存進快速存檔的資料夾。
+    QuickSave(Image),
     /// 釘到螢幕上：`POINT` 是那塊在螢幕上的左上角（原地浮起來）。
     Pin(Image, POINT),
     /// 複製一段字（色碼）。
@@ -190,6 +192,7 @@ pub struct Selector {
 pub enum Action {
     Copy,
     Save,
+    QuickSave,
     Pin,
     CopyColor,
     Cancel,
@@ -472,7 +475,13 @@ impl Selector {
         match (vk, ctrl) {
             (VK_ESCAPE, _) => return Some(Action::Cancel),
             (VK_RETURN, _) | (VK_C, true) if self.is_selected() => return Some(Action::Copy),
-            (VK_S, true) if self.is_selected() => return Some(Action::Save),
+            (VK_S, true) if self.is_selected() => {
+                return Some(if shift {
+                    Action::QuickSave
+                } else {
+                    Action::Save
+                });
+            }
             (VK_C, false) if self.wants_magnifier() => return Some(Action::CopyColor),
             (VK_BACK, _) => return self.right_click(),
             (VK_A, true) => {
@@ -987,6 +996,7 @@ impl Snip {
             Some(Action::Cancel) => Some(Outcome::Cancel),
             Some(Action::Copy) => self.output()?.map(Outcome::Copy),
             Some(Action::Save) => self.output()?.map(Outcome::Save),
+            Some(Action::QuickSave) => self.output()?.map(Outcome::QuickSave),
             Some(Action::Pin) => self.pinned()?,
             Some(Action::CopyColor) => {
                 let (x, y) = self.selector.cursor;
@@ -1283,6 +1293,30 @@ pub fn color_text((r, g, b): (u8, u8, u8), hex: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_shift_s_saves_without_asking() {
+        let mut s = Selector::new(
+            Area {
+                left: 0,
+                top: 0,
+                right: 100,
+                bottom: 100,
+            },
+            Vec::new(),
+            Vec::new(),
+            (50, 50),
+            4,
+        );
+        s.recall(Area {
+            left: 10,
+            top: 10,
+            right: 40,
+            bottom: 40,
+        });
+        assert_eq!(s.key(VK_S, true, false), Some(Action::Save));
+        assert_eq!(s.key(VK_S, true, true), Some(Action::QuickSave));
+    }
 
     #[test]
     fn the_history_keeps_the_latest_first_without_repeats_and_steps_both_ways() {

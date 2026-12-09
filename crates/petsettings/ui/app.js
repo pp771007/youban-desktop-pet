@@ -2494,11 +2494,34 @@ function renderSnip(page) {
   page.append(h('div', { class: 'card' },
     hotkeyRow('snipKey', '截圖快捷鍵'),
     hotkeyRow('pinKey', '釘圖快捷鍵', '截好的或剪貼簿的圖釘在最上層')));
-  page.append(moreSettings('snip', '桌寵、滑鼠要不要截進去，藏起釘圖的快捷鍵', [
+  page.append(moreSettings('snip', '桌寵、滑鼠要不要截進去，快速存檔的資料夾，藏起釘圖的快捷鍵', [
     settingRow('桌寵也截進去', configSwitch('snipPet', '桌寵也截進去')),
     settingRow('滑鼠游標也截進去', configSwitch('snipCursor', '滑鼠游標也截進去')),
+    snipFolderRow(),
     hotkeyRow('pinsHideKey', '藏起全部釘圖', '再按一次叫回來'),
   ]));
+}
+
+/** 快速存檔（Ctrl+Shift+S）的資料夾：沒挑過是圖片資料夾裡的「柚伴截圖」。 */
+function snipFolderRow() {
+  const dir = state.config.snipSaveDir;
+  const pick = async () => {
+    const picked = await invoke('pick_path', { folder: true, start: dir });
+    if (!picked) return;
+    state.config.snipSaveDir = picked;
+    await saveConfig();
+    render();
+  };
+  const reset = async () => {
+    state.config.snipSaveDir = null;
+    await saveConfig();
+    render();
+  };
+  return settingRow('快速存檔的資料夾',
+    h('div', { class: 'row' },
+      h('button', { class: 'btn btn-secondary', onclick: pick }, icon('folder-open'), '換資料夾'),
+      dir ? h('button', { class: 'btn btn-ghost btn-small', onclick: reset }, icon('rotate-ccw'), '用預設') : null),
+    dir ?? '圖片\\柚伴截圖');
 }
 
 // ---------- 骨架 ----------

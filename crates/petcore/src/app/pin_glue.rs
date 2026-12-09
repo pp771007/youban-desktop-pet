@@ -332,6 +332,14 @@ impl App {
             PinInput::Key {
                 vk: VK_S,
                 ctrl: true,
+                shift: true,
+            } => {
+                let image = self.pins[i].image().clone();
+                self.quick_save(&image);
+            }
+            PinInput::Key {
+                vk: VK_S,
+                ctrl: true,
                 ..
             } => self.save_pin(i),
             PinInput::Key {

@@ -18,6 +18,13 @@ const SNIP_CLASS: PCWSTR = w!("YoubanDesktopPet.Snip");
 const HOTKEY_SNIP: i32 = 1;
 const HOTKEY_PIN: i32 = 2;
 const HOTKEY_PINS_HIDE: i32 = 3;
+/// 快速存檔沒設資料夾時，存在圖片資料夾底下的這個資料夾。
+const QUICK_SAVE_DIR: &str = "柚伴截圖";
+
+/// 存檔的檔名（不含副檔名）：截下來的時間。
+fn snip_file_stem() -> String {
+    format!("截圖_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"))
+}
 /// 被別的程式佔走的快捷鍵多久再試一次：那個程式關掉之後柚伴自己接手，設定程式上的紅字跟著消失。
 const HOTKEY_RETRY_SECS: f64 = 10.0;
 /// 按鍵訊息 lParam 的第 30 位元：按下前就已經是按著的（自動重複）。
@@ -281,7 +288,7 @@ impl App {
         }
         if matches!(
             outcome,
-            Some(Outcome::Copy(_) | Outcome::Save(_) | Outcome::Pin(..))
+            Some(Outcome::Copy(_) | Outcome::Save(_) | Outcome::QuickSave(_) | Outcome::Pin(..))
         ) && let Some(area) = area
         {
             crate::snip::remember(&mut self.snip_history, area);
@@ -298,6 +305,7 @@ impl App {
                 Err(e) => self.snip_error("剪貼簿被別的程式拿著，我放不進去耶～", e),
             },
             Outcome::Save(image) => self.save_snip(None, &image),
+            Outcome::QuickSave(image) => self.quick_save(&image),
             Outcome::Pin(image, at) => self.pin_image(image, at),
         }
     }
@@ -315,7 +323,7 @@ impl App {
 
     /// 問要存在哪（`owner` 是存檔視窗擋住的那個視窗：從釘圖存的話是那張釘圖）。
     pub(super) fn save_snip(&mut self, owner: Option<HWND>, image: &Image) {
-        let name = format!("截圖_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+        let name = format!("{}.png", snip_file_stem());
         match snip_io::ask_save_path(owner, &name) {
             Ok(Some(path)) => {
                 match self.wic.save_png(
@@ -330,6 +338,40 @@ impl App {
             }
             Ok(None) => {}
             Err(e) => self.snip_error("存檔的視窗打不開耶～", e),
+        }
+    }
+
+    /// 快速存檔（Ctrl+Shift+S）：不問，直接存進設定的資料夾；沒設的話是圖片資料夾底下的 `QUICK_SAVE_DIR`。
+    pub(super) fn quick_save(&mut self, image: &Image) {
+        let dir = match self.config.snip_save_dir.as_deref().map(str::trim) {
+            Some(d) if !d.is_empty() => Some(std::path::PathBuf::from(d)),
+            _ => snip_io::pictures_dir().map(|p| p.join(QUICK_SAVE_DIR)),
+        };
+        let saved = dir
+            .ok_or_else(|| Error::new(E_FAIL, "no pictures folder"))
+            .and_then(|dir| {
+                std::fs::create_dir_all(&dir).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+                let path = snip_io::free_path(&dir, &snip_file_stem());
+                self.wic
+                    .save_png(
+                        &path,
+                        image.width as u32,
+                        image.height as u32,
+                        &image.pixels,
+                    )
+                    .map(|()| path)
+            });
+        match saved {
+            Ok(path) => {
+                log!("snip quick-saved {}", path.display());
+                // 只寫資料夾名稱：整條路徑太長，還會露出使用者名稱（截圖分享出去時）。
+                let folder = path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .map(|n| format!("在「{}」資料夾裡", n.to_string_lossy()));
+                self.enqueue_reply("core", "info".into(), Card::success("幫你存好囉～", folder));
+            }
+            Err(e) => self.snip_error("存不進去耶～到設定裡換個資料夾試試看", e),
         }
     }
 

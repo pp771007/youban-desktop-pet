@@ -141,6 +141,8 @@ pub struct Config {
     /// 截圖時桌寵（連同牠的泡泡、點心）、滑鼠游標要不要一起截進去。
     pub snip_pet: bool,
     pub snip_cursor: bool,
+    /// 快速存檔（Ctrl+Shift+S）存到哪；`None` = 圖片資料夾底下的「柚伴截圖」。
+    pub snip_save_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +310,7 @@ impl Default for Config {
             pins_hide_key: Some(DEFAULT_PINS_HIDE_KEY),
             snip_pet: true,
             snip_cursor: false,
+            snip_save_dir: None,
         }
     }
 }
