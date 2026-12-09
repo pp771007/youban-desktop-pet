@@ -790,6 +790,18 @@ impl Snip {
         self.found.clone()
     }
 
+    /// 直接框好 `area`（虛擬桌面座標）：給釘圖畫重點時用。
+    pub fn select(&mut self, area: Area) {
+        let (ox, oy) = (self.shot.origin.x, self.shot.origin.y);
+        self.selector.recall(Area {
+            left: area.left - ox,
+            top: area.top - oy,
+            right: area.right - ox,
+            bottom: area.bottom - oy,
+        });
+        let _ = self.draw();
+    }
+
     /// 標註用的顏色粗細（下次打開時沿用）。
     pub fn style(&self) -> Style {
         self.annotator.style

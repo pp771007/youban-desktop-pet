@@ -223,6 +223,45 @@ impl App {
 
     /// 開框選畫面：先拍下整個桌面（設定不拍桌寵就先把牠藏起來，拍完放回來）。
     pub(super) fn open_snip(&mut self) {
+        self.open_snip_on(None);
+    }
+
+    /// 在第 `i` 張釘圖上畫重點：藏起它、拍螢幕，把它的原圖貼回原處再框好，畫完換掉那張釘圖。
+    pub(super) fn edit_pin(&mut self, i: usize) {
+        if self.snip.is_some() {
+            return;
+        }
+        let pin = &mut self.pins[i];
+        let image = pin.image().clone();
+        let at = pin.origin();
+        pin.set_hidden(true);
+        self.editing_pin = Some((pin.hwnd().0 as isize, None));
+        self.open_snip_on(Some((image, at)));
+        let area = Area {
+            left: at.x,
+            top: at.y,
+            right: at.x + self.pins[i].image().width,
+            bottom: at.y + self.pins[i].image().height,
+        };
+        match self.snip.as_mut() {
+            Some(snip) => snip.select(area),
+            // 沒打開（出錯了）：放回去。
+            None => self.end_pin_edit(),
+        }
+    }
+
+    /// 畫重點結束（取消、出錯）：釘圖原樣叫回來。
+    fn end_pin_edit(&mut self) {
+        let Some((h, _)) = self.editing_pin.take() else {
+            return;
+        };
+        if let Some(pin) = self.pins.iter_mut().find(|p| p.hwnd().0 as isize == h) {
+            pin.set_hidden(false);
+        }
+    }
+
+    /// 打開框選畫面；`on` 是要貼回畫面上的釘圖（原圖與左上角，螢幕座標）。
+    fn open_snip_on(&mut self, on: Option<(Image, POINT)>) {
         self.snip_at = None;
         if self.snip.is_some() {
             log!("snip already open");
@@ -241,7 +280,11 @@ impl App {
         }
         snip_io::wait_for_compose();
         let targets = snip_io::targets();
-        let opened = snip_io::capture(self.config.snip_cursor).and_then(|shot| {
+        let opened = snip_io::capture(self.config.snip_cursor).and_then(|mut shot| {
+            if let Some((image, at)) = &on {
+                shot.image
+                    .paste(image, at.x - shot.origin.x, at.y - shot.origin.y);
+            }
             Snip::open(
                 &self.gfx,
                 SNIP_CLASS,
@@ -308,6 +351,12 @@ impl App {
         outcome: Option<&Outcome>,
     ) {
         self.snip = None;
+        match (&mut self.editing_pin, outcome) {
+            // 沒有結果（出錯）：釘圖放回去。
+            (Some(_), None) => self.end_pin_edit(),
+            (Some((_, at)), Some(_)) => *at = area,
+            (None, _) => {}
+        }
         let picked = style.custom != self.snip_style.custom;
         self.snip_style = style;
         if picked {
@@ -324,6 +373,9 @@ impl App {
 
     /// 框選畫面收掉之後：複製、存檔、釘起來。
     pub(super) fn snip_outcome(&mut self, outcome: Outcome) {
+        if self.editing_pin.is_some() {
+            return self.pin_edited(outcome);
+        }
         match outcome {
             Outcome::Cancel => log!("snip cancelled"),
             Outcome::Copy(image) => self.copy_snip(&image),
@@ -334,6 +386,44 @@ impl App {
             Outcome::Save(image) => self.save_snip(None, &image),
             Outcome::QuickSave(image) => self.quick_save(&image),
             Outcome::Pin(image, at) => self.pin_image(image, at),
+        }
+    }
+
+    /// 釘圖畫完重點：複製、存檔照做，再把釘圖換成畫好的那塊（放在框的位置）；取消就原樣放回。
+    fn pin_edited(&mut self, outcome: Outcome) {
+        let Some((h, area)) = self.editing_pin else {
+            return;
+        };
+        let (image, at) = match outcome {
+            Outcome::Copy(image) => {
+                self.copy_snip(&image);
+                (image, None)
+            }
+            Outcome::Save(image) => {
+                self.save_snip(None, &image);
+                (image, None)
+            }
+            Outcome::QuickSave(image) => {
+                self.quick_save(&image);
+                (image, None)
+            }
+            Outcome::Pin(image, at) => (image, Some(at)),
+            Outcome::Cancel | Outcome::Text(_) => {
+                self.end_pin_edit();
+                return self.snip_outcome(outcome);
+            }
+        };
+        self.editing_pin = None;
+        let at = at
+            .or(area.map(|a| POINT {
+                x: a.left,
+                y: a.top,
+            }))
+            .unwrap_or_default();
+        if let Some(pin) = self.pins.iter_mut().find(|p| p.hwnd().0 as isize == h)
+            && let Err(e) = pin.replace(image, at)
+        {
+            log!("pin edit failed: {e}");
         }
     }
 

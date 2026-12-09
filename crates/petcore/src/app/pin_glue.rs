@@ -394,6 +394,7 @@ impl App {
         let mut entries = vec![
             Item::keyed(MENU_PIN_COPY, "複製", Icon::Copy, Some("Ctrl+C".into())),
             Item::keyed(MENU_PIN_SAVE, "存檔", Icon::Save, Some("Ctrl+S".into())),
+            Item::entry(MENU_PIN_EDIT, "畫重點", Icon::Pencil),
             Item::keyed(MENU_PIN_CLOSE, "收掉", Icon::Close, Some("Esc".into())),
         ];
         entries.push(if self.pins[i].is_thumb() {
@@ -480,6 +481,7 @@ impl App {
                     log!("pin turn failed: {e}");
                 }
             }
+            (MENU_PIN_EDIT, Some(i)) => self.edit_pin(i),
             (MENU_PIN_THROUGH, Some(i)) => {
                 if let Err(e) = self.pins[i].set_through(true) {
                     log!("pin click-through failed: {e}");
@@ -510,7 +512,8 @@ impl App {
             (MENU_SHOW_PINS, _) => self.show_pins(),
             (
                 MENU_PIN_COPY | MENU_PIN_SAVE | MENU_PIN_CLOSE | MENU_PIN_THUMB | MENU_PIN_LEFT
-                | MENU_PIN_RIGHT | MENU_PIN_MIRROR | MENU_PIN_UPSIDE | MENU_PIN_THROUGH,
+                | MENU_PIN_RIGHT | MENU_PIN_MIRROR | MENU_PIN_UPSIDE | MENU_PIN_THROUGH
+                | MENU_PIN_EDIT,
                 None,
             ) => {}
             _ => return false,

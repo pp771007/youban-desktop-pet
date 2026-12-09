@@ -230,6 +230,7 @@ const MENU_PIN_UPSIDE: u32 = 34;
 const MENU_PIN_THROUGH: u32 = 35;
 /// 桌寵選單：有釘圖讓滑鼠穿過去時，讓它們再接得住滑鼠（穿過去的釘圖自己點不到）。
 const MENU_PINS_CLICKABLE: u32 = 36;
+const MENU_PIN_EDIT: u32 = 37;
 const SNIP_DELAY_SECS: u32 = 3;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
@@ -583,6 +584,8 @@ struct App {
     snip_history: Vec<Area>,
     /// 「幾秒後截圖」到幾點要拍（`snip_glue::tick_snip_later`）。
     snip_at: Option<f64>,
+    /// 框選畫面開來給某張釘圖畫重點：那張釘圖（藏著）與現在框著的範圍（畫完放回這裡）。
+    editing_pin: Option<(isize, Option<Area>)>,
     /// 釘在螢幕上的圖（`pin_glue`）。
     pins: Vec<crate::pin::Pin>,
     /// 打開中的右鍵選單是對著哪一張釘圖開的（視窗代號）；桌寵的選單是 `None`。
@@ -764,6 +767,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         },
         snip_history: Vec::new(),
         snip_at: None,
+        editing_pin: None,
         pins: Vec::new(),
         menu_pin: None,
         hotkeys: None,

@@ -341,6 +341,30 @@ impl Pin {
         self.zoom_to(self.zoom, x, y)
     }
 
+    /// 圖的左上角在螢幕上的哪裡。
+    pub fn origin(&self) -> POINT {
+        let f = self.frame();
+        POINT { x: f.x, y: f.y }
+    }
+
+    /// 畫完重點：換成新的圖，左上角放在 `at`，回到原尺寸、叫出來。
+    pub fn replace(&mut self, image: Image, at: POINT) -> Result<()> {
+        self.image = image;
+        self.painter.reset();
+        self.zoom = 0;
+        self.thumb = false;
+        self.chip = None;
+        let (w, h) = self.size();
+        self.present(Frame {
+            x: at.x,
+            y: at.y,
+            w,
+            h,
+        })?;
+        self.set_hidden(false);
+        Ok(())
+    }
+
     /// 轉 90 度或翻面：圖的正中間不動。
     pub fn turn(&mut self, turn: Turn) -> Result<()> {
         self.image = self.image.turned(turn);

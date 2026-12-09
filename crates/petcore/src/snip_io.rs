@@ -92,6 +92,21 @@ impl Image {
         }
     }
 
+    /// 把 `src` 貼在 (`x`, `y`)（超出的部分切掉）。
+    pub fn paste(&mut self, src: &Image, x: i32, y: i32) {
+        let (left, right) = (x.max(0), (x + src.width).min(self.width));
+        if left >= right {
+            return;
+        }
+        let row = (right - left) as usize * BYTES_PER_PIXEL;
+        for dy in y.max(0)..(y + src.height).min(self.height) {
+            let from =
+                ((dy - y) as usize * src.width as usize + (left - x) as usize) * BYTES_PER_PIXEL;
+            let to = (dy as usize * self.width as usize + left as usize) * BYTES_PER_PIXEL;
+            self.pixels[to..to + row].copy_from_slice(&src.pixels[from..from + row]);
+        }
+    }
+
     /// 某一點的顏色 (r, g, b)；超出範圍回 `None`。
     pub fn rgb(&self, x: i32, y: i32) -> Option<(u8, u8, u8)> {
         if x < 0 || y < 0 || x >= self.width || y >= self.height {
@@ -627,6 +642,26 @@ pub fn ask_save_path(owner: Option<HWND>, file_name: &str) -> Result<Option<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasting_past_the_edge_keeps_only_what_fits() {
+        let mut dest = Image {
+            width: 3,
+            height: 2,
+            pixels: vec![0; 3 * 2 * 4],
+        };
+        let src = Image {
+            width: 2,
+            height: 2,
+            pixels: vec![9; 2 * 2 * 4],
+        };
+        dest.paste(&src, 2, -1);
+        let painted: Vec<_> = (0..2)
+            .flat_map(|y| (0..3).map(move |x| (x, y)))
+            .filter(|&(x, y)| dest.rgb(x, y) == Some((9, 9, 9)))
+            .collect();
+        assert_eq!(painted, [(2, 0)]);
+    }
 
     #[test]
     fn turning_moves_each_corner_where_it_belongs() {

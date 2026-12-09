@@ -1039,6 +1039,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let pin = vec![
         Item::keyed(40, "複製", Icon::Copy, Some("Ctrl+C".into())),
         Item::keyed(41, "存檔", Icon::Save, Some("Ctrl+S".into())),
+        Item::entry(51, "畫重點", Icon::Pencil),
         Item::keyed(42, "收掉", Icon::Close, Some("Esc".into())),
         Item::keyed(44, "縮成小圖", Icon::Minimize, Some("Shift+雙擊".into())),
         Entry::Label {
