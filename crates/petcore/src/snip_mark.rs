@@ -1,8 +1,8 @@
-//! 截圖的標註：矩形、橢圓、箭頭、畫筆、螢光筆、馬賽克、文字；顏色與粗細；復原、重做。
+//! 截圖的標註：矩形、橢圓、直線、箭頭、畫筆、螢光筆、馬賽克、模糊、文字；顏色與粗細；復原、重做。
 //! 座標都是拍下來那張圖的實體像素（跟框選一樣），畫的時候只露出框選的那塊。
 //!
 //! 選了工具之後在框裡拖曳就是畫（框不能再拉）；再點一次同一個工具或按右鍵放下工具，回到調整框。
-//! 按著 Shift：框、圈、馬賽克是正方形、正圓；箭頭鎖在 45 度的倍數；畫筆、螢光筆按著的那段畫成直線。
+//! 按著 Shift：框、圈、馬賽克、模糊是正方形、正圓；直線、箭頭鎖在 45 度的倍數；畫筆、螢光筆按著的那段畫成直線。
 //! 文字：點一下開始打（輸入法組字中的字畫在原地），Enter、Esc 或點別的地方打完；只有一行。
 //!
 //! 規則不碰視窗，可以直接測；怎麼畫在 `snip_paint`。
@@ -20,27 +20,31 @@ use crate::theme::Rgba;
 pub enum Kind {
     Rect,
     Ellipse,
+    Line,
     Arrow,
     Pen,
     Marker,
     Mosaic,
+    Blur,
     Text,
 }
 
-pub const KINDS: [Kind; 7] = [
+pub const KINDS: [Kind; 9] = [
     Kind::Rect,
     Kind::Ellipse,
+    Kind::Line,
     Kind::Arrow,
     Kind::Pen,
     Kind::Marker,
     Kind::Mosaic,
+    Kind::Blur,
     Kind::Text,
 ];
 
 impl Kind {
-    /// 有顏色可以選（馬賽克的顏色來自底下的畫面）。
+    /// 有顏色可以選（馬賽克、模糊的顏色來自底下的畫面）。
     pub fn has_color(self) -> bool {
-        self != Kind::Mosaic
+        !matches!(self, Kind::Mosaic | Kind::Blur)
     }
 
     /// 選好之後按這個字母換到這個工具（工具列浮出的提示也寫它）。
@@ -48,10 +52,12 @@ impl Kind {
         match self {
             Kind::Rect => 'R',
             Kind::Ellipse => 'E',
+            Kind::Line => 'L',
             Kind::Arrow => 'A',
             Kind::Pen => 'P',
             Kind::Marker => 'M',
             Kind::Mosaic => 'X',
+            Kind::Blur => 'B',
             Kind::Text => 'T',
         }
     }
@@ -61,12 +67,13 @@ impl Kind {
         KINDS.iter().copied().find(|k| k.key() as u16 == vk)
     }
 
-    /// 第 `size` 段粗細的大小（DIP）：線寬、螢光筆寬、字級、馬賽克格子。
+    /// 第 `size` 段粗細的大小（DIP）：線寬、螢光筆寬、字級、馬賽克格子、模糊的程度。
     pub fn width_dip(self, size: usize) -> f32 {
         match self {
-            Kind::Rect | Kind::Ellipse | Kind::Arrow | Kind::Pen => STROKE_DIP[size],
+            Kind::Rect | Kind::Ellipse | Kind::Line | Kind::Arrow | Kind::Pen => STROKE_DIP[size],
             Kind::Marker => MARKER_DIP[size],
             Kind::Mosaic => MOSAIC_DIP[size],
+            Kind::Blur => BLUR_DIP[size],
             Kind::Text => TEXT_DIP[size],
         }
     }
@@ -99,6 +106,12 @@ const STROKE_DIP: [f32; SIZES] = [2.0, 4.0, 7.0];
 const MARKER_DIP: [f32; SIZES] = [10.0, 18.0, 28.0];
 const TEXT_DIP: [f32; SIZES] = [16.0, 22.0, 32.0];
 const MOSAIC_DIP: [f32; SIZES] = [8.0, 14.0, 22.0];
+/// 模糊：先縮成這麼大一格的小圖、抹勻，再平滑地放大回去（格子越大越糊）。
+const BLUR_DIP: [f32; SIZES] = [4.0, 7.0, 12.0];
+/// 模糊的小圖往框外多取幾格：邊緣跟外面接得起來，不會在框邊出現一圈深色。
+const BLUR_PAD_CELLS: i32 = 2;
+/// 小圖抹勻幾次（每次是 3×3 平均）。
+const BLUR_PASSES: usize = 2;
 /// 螢光筆蓋上去的透明度：底下的字還看得到。
 pub const MARKER_ALPHA: f32 = 0.4;
 /// 拖不到這麼大的矩形、橢圓、箭頭、馬賽克當成手滑，不留。
@@ -139,6 +152,10 @@ pub enum Shape {
         a: Point,
         b: Point,
     },
+    Line {
+        from: Point,
+        to: Point,
+    },
     Arrow {
         from: Point,
         to: Point,
@@ -154,6 +171,13 @@ pub enum Shape {
         block: i32,
         cells: Vec<Cell>,
     },
+    /// 只畫在 `a`、`b` 框起來的地方；`grid` 比框大一圈。
+    Blur {
+        a: (i32, i32),
+        b: (i32, i32),
+        block: i32,
+        grid: BlurGrid,
+    },
     Text {
         at: Point,
         text: String,
@@ -166,6 +190,18 @@ pub struct Mark {
     pub color: Rgba,
     /// 線寬；文字是字的大小。
     pub width: f32,
+}
+
+/// 模糊用的小圖：一個像素是一格（`block`×`block`）抹勻後的顏色，BGRA。
+/// 左上角那格是整張圖的第 (`left`, `top`) 格；畫的時候平滑放大回 `block` 倍。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BlurGrid {
+    pub left: i32,
+    pub top: i32,
+    pub cols: i32,
+    pub rows: i32,
+    pub block: i32,
+    pub pixels: Vec<u8>,
 }
 
 /// 正在打的字：點下去的位置（字的左上角）與那一行。
@@ -272,6 +308,7 @@ impl Annotator {
         let (shape, width) = match kind {
             Kind::Rect => (Shape::Rect { a: p, b: p }, STROKE_DIP[size] * scale),
             Kind::Ellipse => (Shape::Ellipse { a: p, b: p }, STROKE_DIP[size] * scale),
+            Kind::Line => (Shape::Line { from: p, to: p }, STROKE_DIP[size] * scale),
             Kind::Arrow => (Shape::Arrow { from: p, to: p }, STROKE_DIP[size] * scale),
             Kind::Pen | Kind::Marker => {
                 let marker = kind == Kind::Marker;
@@ -292,6 +329,18 @@ impl Annotator {
                         b: at,
                         block: ((MOSAIC_DIP[size] * scale).round() as i32).max(2),
                         cells: Vec::new(),
+                    },
+                    0.0,
+                )
+            }
+            Kind::Blur => {
+                let at = (x as i32, y as i32);
+                (
+                    Shape::Blur {
+                        a: at,
+                        b: at,
+                        block: ((BLUR_DIP[size] * scale).round() as i32).max(2),
+                        grid: BlurGrid::default(),
                     },
                     0.0,
                 )
@@ -321,7 +370,9 @@ impl Annotator {
             Shape::Rect { a, b } | Shape::Ellipse { a, b } => {
                 *b = if shift { square(*a, p) } else { p };
             }
-            Shape::Arrow { from, to } => *to = if shift { snap_45(*from, p) } else { p },
+            Shape::Arrow { from, to } | Shape::Line { from, to } => {
+                *to = if shift { snap_45(*from, p) } else { p };
+            }
             Shape::Stroke { points, .. } if shift => {
                 let from = *self.straight_from.get_or_insert(points.len() - 1);
                 points.truncate(from + 1);
@@ -335,7 +386,7 @@ impl Annotator {
                     points.push(p);
                 }
             }
-            Shape::Mosaic { a, b, .. } => {
+            Shape::Mosaic { a, b, .. } | Shape::Blur { a, b, .. } => {
                 let start = (a.0 as f32, a.1 as f32);
                 let end = if shift { square(start, p) } else { p };
                 *b = (end.0 as i32, end.1 as i32);
@@ -355,8 +406,12 @@ impl Annotator {
         };
         let keep = match &m.shape {
             Shape::Rect { a, b } | Shape::Ellipse { a, b } => big(*a, *b),
-            Shape::Arrow { from, to } => length(*from, *to) >= MIN_SHAPE_PX,
-            Shape::Mosaic { a, b, .. } => big((a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32)),
+            Shape::Arrow { from, to } | Shape::Line { from, to } => {
+                length(*from, *to) >= MIN_SHAPE_PX
+            }
+            Shape::Mosaic { a, b, .. } | Shape::Blur { a, b, .. } => {
+                big((a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32))
+            }
             Shape::Stroke { .. } | Shape::Text { .. } => true,
         };
         if keep {
@@ -364,14 +419,16 @@ impl Annotator {
         }
     }
 
-    /// 正在拉的馬賽克重算格子（框變了才會呼叫）。
+    /// 正在拉的馬賽克、模糊重算（框變了才會呼叫）。
     pub fn refresh_mosaic(&mut self, image: &Image, cache: &mut MosaicCache) {
-        if let Some(Mark {
-            shape: Shape::Mosaic { a, b, block, cells },
-            ..
-        }) = self.drawing.as_mut()
-        {
-            *cells = cache.cells(image, &Area::from_corners(*a, *b), *block);
+        match self.drawing.as_mut().map(|m| &mut m.shape) {
+            Some(Shape::Mosaic { a, b, block, cells }) => {
+                *cells = cache.cells(image, &Area::from_corners(*a, *b), *block);
+            }
+            Some(Shape::Blur { a, b, block, grid }) => {
+                *grid = cache.blur(image, &Area::from_corners(*a, *b), *block);
+            }
+            _ => {}
         }
     }
 
@@ -538,6 +595,71 @@ impl MosaicCache {
         }
         cells
     }
+
+    /// 模糊的小圖：框內每一格的平均顏色（往外多取 `BLUR_PAD_CELLS` 格，超出圖的取最邊那格），
+    /// 再抹勻 `BLUR_PASSES` 次。
+    pub fn blur(&mut self, image: &Image, area: &Area, block: i32) -> BlurGrid {
+        let (max_x, max_y) = (
+            (image.width - 1).div_euclid(block),
+            (image.height - 1).div_euclid(block),
+        );
+        let left = area.left.max(0).div_euclid(block) - BLUR_PAD_CELLS;
+        let top = area.top.max(0).div_euclid(block) - BLUR_PAD_CELLS;
+        let right = (area.right - 1).min(image.width - 1).div_euclid(block) + BLUR_PAD_CELLS;
+        let bottom = (area.bottom - 1).min(image.height - 1).div_euclid(block) + BLUR_PAD_CELLS;
+        let (cols, rows) = (right - left + 1, bottom - top + 1);
+        if cols <= 0 || rows <= 0 {
+            return BlurGrid::default();
+        }
+        let mut rgb = Vec::with_capacity((cols * rows) as usize);
+        for gy in top..=bottom {
+            for gx in left..=right {
+                let (bx, by) = (gx.clamp(0, max_x), gy.clamp(0, max_y));
+                let c = *self
+                    .averages
+                    .entry((block, bx, by))
+                    .or_insert_with(|| average(image, bx * block, by * block, block));
+                rgb.push([f32::from(c.0), f32::from(c.1), f32::from(c.2)]);
+            }
+        }
+        for _ in 0..BLUR_PASSES {
+            rgb = box_3x3(&rgb, cols as usize, rows as usize);
+        }
+        let pixels = rgb
+            .iter()
+            .flat_map(|c| [c[2] as u8, c[1] as u8, c[0] as u8, u8::MAX])
+            .collect();
+        BlurGrid {
+            left,
+            top,
+            cols,
+            rows,
+            block,
+            pixels,
+        }
+    }
+}
+
+/// 每格換成自己與周圍八格的平均（邊上的只算圖裡面的）。
+fn box_3x3(src: &[[f32; 3]], cols: usize, rows: usize) -> Vec<[f32; 3]> {
+    let mut out = Vec::with_capacity(src.len());
+    for y in 0..rows {
+        for x in 0..cols {
+            let mut sum = [0.0f32; 3];
+            let mut n = 0.0;
+            for ny in y.saturating_sub(1)..=(y + 1).min(rows - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(cols - 1) {
+                    let c = src[ny * cols + nx];
+                    sum[0] += c[0];
+                    sum[1] += c[1];
+                    sum[2] += c[2];
+                    n += 1.0;
+                }
+            }
+            out.push([sum[0] / n, sum[1] / n, sum[2] / n]);
+        }
+    }
+    out
 }
 
 /// 一整格（切到圖的範圍）的平均顏色。
@@ -565,6 +687,42 @@ fn average(image: &Image, left: i32, top: i32, block: i32) -> (u8, u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_snaps_to_45_degrees_and_a_tiny_one_is_dropped() {
+        let mut a = Annotator::new(Style::default());
+        a.pick(Kind::Line);
+        a.down((10.0, 10.0), 1.0);
+        a.up((60.0, 14.0), true);
+        a.down((100.0, 100.0), 1.0);
+        a.up((101.0, 101.0), false);
+        let shapes: Vec<_> = a.marks().map(|m| m.shape.clone()).collect();
+        assert_eq!(
+            shapes,
+            [Shape::Line {
+                from: (10.0, 10.0),
+                to: (10.0 + (50.0f32.powi(2) + 16.0).sqrt(), 10.0),
+            }]
+        );
+    }
+
+    #[test]
+    fn the_blur_grid_reaches_past_the_box_and_keeps_a_flat_colour_flat() {
+        let image = Image {
+            width: 40,
+            height: 30,
+            pixels: [10u8, 20, 30, 255].repeat(40 * 30),
+        };
+        let area = Area {
+            left: 8,
+            top: 8,
+            right: 20,
+            bottom: 12,
+        };
+        let g = MosaicCache::default().blur(&image, &area, 4);
+        assert_eq!((g.left, g.top, g.cols, g.rows), (0, 0, 7, 5));
+        assert!(g.pixels.chunks_exact(4).all(|p| p == [10, 20, 30, 255]));
+    }
 
     fn drag(a: &mut Annotator, from: Point, to: Point) {
         a.down(from, 1.0);

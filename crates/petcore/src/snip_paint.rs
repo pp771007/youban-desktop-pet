@@ -48,6 +48,11 @@ const PREVIEW_LINE_LEN_DIP: f32 = 16.0;
 const PREVIEW_TEXT_DIP: f32 = 20.0;
 const PREVIEW_MOSAIC_DIP: f32 = 16.0;
 const PREVIEW_MOSAIC_CELL_DIP: f32 = 8.0;
+/// 模糊的粗細：一個實心小點，外面的淡圈越糊越寬。
+const PREVIEW_BLUR_CORE_DIP: f32 = 3.0;
+const PREVIEW_BLUR_SPREAD_DIP: f32 = 3.0;
+const PREVIEW_BLUR_RINGS: usize = 3;
+const PREVIEW_BLUR_RING_ALPHA: f32 = 0.22;
 /// 顏色是圓形色塊（選中的外面多一圈）；細框讓白色、黑色在哪種底上都看得出來。
 const SWATCH_DIP: f32 = 8.0;
 const SWATCH_EDGE_ALPHA: f32 = 0.35;
@@ -162,10 +167,12 @@ impl Tool {
         Some(match self {
             Tool::Mark(Kind::Rect) => Icon::Square,
             Tool::Mark(Kind::Ellipse) => Icon::Ellipse,
+            Tool::Mark(Kind::Line) => Icon::Line,
             Tool::Mark(Kind::Arrow) => Icon::Arrow,
             Tool::Mark(Kind::Pen) => Icon::Pencil,
             Tool::Mark(Kind::Marker) => Icon::Highlighter,
             Tool::Mark(Kind::Mosaic) => Icon::Mosaic,
+            Tool::Mark(Kind::Blur) => Icon::Blur,
             Tool::Mark(Kind::Text) => Icon::Type,
             Tool::Undo => Icon::Undo,
             Tool::Redo => Icon::Redo,
@@ -182,10 +189,12 @@ fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Rect => "框框",
         Kind::Ellipse => "圓圈",
+        Kind::Line => "直線",
         Kind::Arrow => "箭頭",
         Kind::Pen => "畫筆",
         Kind::Marker => "螢光筆",
         Kind::Mosaic => "馬賽克",
+        Kind::Blur => "模糊",
         Kind::Text => "文字",
     }
 }
@@ -199,7 +208,7 @@ fn main_groups() -> Vec<Vec<Tool>> {
     ]
 }
 
-/// 拿著標註工具時的第二列：粗細、顏色（馬賽克沒有顏色）。
+/// 拿著標註工具時的第二列：粗細、顏色（馬賽克、模糊沒有顏色）。
 fn style_groups(kind: Kind) -> Vec<Vec<Tool>> {
     let mut groups = vec![(0..SIZES).map(Tool::Size).collect()];
     if kind.has_color() {
@@ -691,6 +700,17 @@ impl SnipPainter {
                                         }
                                     }
                                 }
+                                (Kind::Blur, _) => {
+                                    let core = PREVIEW_BLUR_CORE_DIP * s;
+                                    for i in (1..=PREVIEW_BLUR_RINGS).rev() {
+                                        let r =
+                                            core + PREVIEW_BLUR_SPREAD_DIP * s * frac * i as f32;
+                                        brush.SetColor(&ink.with_alpha(PREVIEW_BLUR_RING_ALPHA));
+                                        rt.FillEllipse(&circle(r), &brush);
+                                    }
+                                    brush.SetColor(&ink.d2d());
+                                    rt.FillEllipse(&circle(core), &brush);
+                                }
                                 _ => {
                                     let w = (PREVIEW_LINE_DIP * frac * s).max(s);
                                     let half = PREVIEW_LINE_LEN_DIP * s / 2.0;
@@ -1157,6 +1177,7 @@ unsafe fn draw_mark(
         brush.SetColor(&m.color.d2d());
         match &m.shape {
             Shape::Rect { a, b } => rt.DrawRectangle(&corners(*a, *b), brush, w, round),
+            Shape::Line { from, to } => rt.DrawLine(point(*from), point(*to), brush, w, round),
             Shape::Ellipse { a, b } => {
                 let r = corners(*a, *b);
                 rt.DrawEllipse(
@@ -1228,6 +1249,53 @@ unsafe fn draw_mark(
                         brush,
                     );
                 }
+            }
+            Shape::Blur { a, b, grid, .. } => {
+                if grid.cols <= 0 || grid.rows <= 0 {
+                    return Ok(());
+                }
+                let format = D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                };
+                let small = rt.CreateBitmap(
+                    D2D_SIZE_U {
+                        width: grid.cols as u32,
+                        height: grid.rows as u32,
+                    },
+                    Some(grid.pixels.as_ptr() as *const _),
+                    grid.cols as u32 * 4,
+                    &D2D1_BITMAP_PROPERTIES {
+                        pixelFormat: format,
+                        dpiX: 96.0,
+                        dpiY: 96.0,
+                    },
+                )?;
+                let clip = Area::from_corners(*a, *b);
+                let k = grid.block as f32;
+                rt.PushAxisAlignedClip(
+                    &rectf(
+                        clip.left as f32,
+                        clip.top as f32,
+                        clip.right as f32,
+                        clip.bottom as f32,
+                    ),
+                    D2D1_ANTIALIAS_MODE_ALIASED,
+                );
+                // 一格的顏色在格子正中間，平滑放大：格子之間漸層過去，就是糊掉的樣子。
+                rt.DrawBitmap(
+                    &small,
+                    Some(&rectf(
+                        grid.left as f32 * k,
+                        grid.top as f32 * k,
+                        (grid.left + grid.cols) as f32 * k,
+                        (grid.top + grid.rows) as f32 * k,
+                    )),
+                    1.0,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+                rt.PopAxisAlignedClip();
             }
             Shape::Text { at, text } => {
                 let format = mark_format(dwrite, formats, w)?;

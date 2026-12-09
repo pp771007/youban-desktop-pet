@@ -76,6 +76,8 @@ pub enum Icon {
     MouseScroll,
     Minimize,
     Maximize,
+    Line,
+    Blur,
 }
 
 impl Icon {
@@ -135,6 +137,8 @@ impl Icon {
             Icon::MouseScroll => include_str!("../../petsettings/ui/icons/mouse-scroll.svg"),
             Icon::Minimize => include_str!("../../petsettings/ui/icons/minimize.svg"),
             Icon::Maximize => include_str!("../../petsettings/ui/icons/maximize.svg"),
+            Icon::Line => include_str!("../../petsettings/ui/icons/line.svg"),
+            Icon::Blur => include_str!("../../petsettings/ui/icons/blur.svg"),
         }
     }
 }

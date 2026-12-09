@@ -297,7 +297,7 @@ fn snip_backdrop(w: i32, h: i32) -> crate::snip_io::Image {
 
 /// 框選畫面的幾個狀態：滑鼠移到按鈕上（放大鏡）、選好了（滑過複製鈕）、拿著框框工具畫了幾筆。
 pub fn snip(out: &Path, dpi: u32) -> Result<()> {
-    use crate::snip_mark::{Annotator, Kind, Style};
+    use crate::snip_mark::{Annotator, Kind, MosaicCache, Style};
     use crate::snip_paint::{SnipPainter, SnipScene, Tool, toolbar_layout};
     use petkit::config::Area;
 
@@ -334,6 +334,14 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     marked.down((550.0, 110.0), s);
     marked.moved((870.0, 340.0), false);
     marked.up((870.0, 340.0), false);
+    marked.pick(Kind::Line);
+    marked.down((300.0, 395.0), s);
+    marked.up((520.0, 395.0), false);
+    marked.pick(Kind::Blur);
+    marked.down((290.0, 170.0), s);
+    marked.moved((530.0, 370.0), false);
+    marked.refresh_mosaic(&image, &mut MosaicCache::default());
+    marked.up((530.0, 370.0), false);
     let plain = Annotator::new(Style::default());
     // （亮著的框, 把手, 滑鼠, 放大鏡, 工具列, 滑過的按鈕, 標註）
     let mut text = Annotator::new(Style::default());
@@ -362,8 +370,8 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
             true,
             (600, 300),
             false,
-            Some(Some(Kind::Rect)),
-            Some(Tool::Mark(Kind::Arrow)),
+            Some(Some(Kind::Blur)),
+            Some(Tool::Mark(Kind::Line)),
             &marked,
         ),
         (
