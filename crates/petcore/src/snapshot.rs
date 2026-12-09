@@ -940,6 +940,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let main = vec![
         Entry::Header("小柚・陪你第 12 天".into()),
         Item::entry(20, "隱藏桌寵", Icon::EyeOff),
+        Item::entry(25, "截圖", Icon::Screenshot),
         Entry::Item(switch.clone()),
         Entry::Item(Item {
             id: 3,
@@ -974,6 +975,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let hidden = vec![
         Entry::Header("小柚・陪你第 12 天".into()),
         Item::entry(21, "顯示桌寵", Icon::Eye),
+        Item::entry(25, "截圖", Icon::Screenshot),
         Entry::Item(switch.clone()),
         Entry::Separator,
         Item::entry(8, "設定…", Icon::Settings),
