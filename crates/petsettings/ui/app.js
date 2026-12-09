@@ -45,6 +45,8 @@ const PLAYER_TICK_MS = 50;
 const TOAST_MS = 2200;
 const CORE_POLL_MS = 3000;
 const PREVIEW_DEBOUNCE_MS = 150;
+/** 時間格停手多久才存（`timeSwitch`）：要比 Chromium 時間格「等第二個數字」的時間長，打得慢一點的「1、7」才不會先存成 01。 */
+const TIME_COMMIT_DELAY_MS = 1500;
 /** 核心還在查或下載，要繼續等結果。 */
 const UPDATE_BUSY = ['checking', 'downloading'];
 /** 沒指定頁（右鍵「設定…」）時開上次停的那頁（`loadLastPage`）；第一次、或讀不到時開側欄最上面這頁。 */
@@ -2032,8 +2034,8 @@ function renderWeather(page) {
     h('button', { class: 'btn btn-secondary btn-small', disabled: !state.coreRunning || !town, onclick: () => invoke('send_core', { command: { cmd: 'weather', day: 'today' } }) }, icon('play'), '看看樣子')));
   page.append(h('div', { class: 'card' },
     settingRow('地點', h('div', { class: 'row' }, townPicker(town, (code) => { state.locate.error = null; set('weatherTown', code); }), locateButton(set)), locateError()),
-    settingRow('講今天的天氣', timeSwitch('weatherToday', 'weatherTodayAt', '講今天的天氣', set)),
-    settingRow('講明天的天氣', timeSwitch('weatherTomorrow', 'weatherTomorrowAt', '講明天的天氣', set))));
+    settingRow('講今天的天氣', timeSwitch('weatherToday', 'weatherTodayAt', '講今天的天氣')),
+    settingRow('講明天的天氣', timeSwitch('weatherTomorrow', 'weatherTomorrowAt', '講明天的天氣'))));
   page.append(moreSettings('weather', '跳出方式、資料來源', [
     settingRow('跳出方式', segmented(STYLE_CHOICES, c.weatherStyle, (v) => set('weatherStyle', v))),
     settingRow('資料來源', segmented(WEATHER_SOURCES, c.weatherSource, (v) => set('weatherSource', v))),
@@ -2086,11 +2088,26 @@ function locateError() {
   return h('div', { class: 'setting-error' }, e === 'outsideTaiwan' ? '目前位置不在台灣，請直接選縣市' : '找不到目前位置，請直接選縣市');
 }
 
-/** 幾點講＋開關：關著時時間那格停用。 */
-function timeSwitch(onKey, atKey, label, set) {
+/** 幾點講＋開關：關著時時間那格停用。
+ *  時間格每打一個數字就發一次 change，打「17」的「1」時值已經是 01:00：這時存了，核心會當成 01:00 已經過了馬上講；
+ *  這時重畫，換上的新格子會把接著打的「7」當成新的一格（變 07）。所以停手一下或離開那格才存，而且不重畫。 */
+function timeSwitch(onKey, atKey, label) {
   const c = state.config;
+  let timer = null;
+  const commit = (e) => {
+    clearTimeout(timer);
+    const v = e.target.value;
+    if (v && v !== c[atKey]) {
+      c[atKey] = v;
+      saveConfig();
+    }
+  };
   return h('div', { class: 'row' },
-    h('input', { class: 'input input-time', type: 'time', value: c[atKey], disabled: !c[onKey], 'aria-label': `${label}的時間`, onchange: (e) => { if (e.target.value) set(atKey, e.target.value); } }),
+    h('input', {
+      class: 'input input-time', type: 'time', value: c[atKey], disabled: !c[onKey], 'aria-label': `${label}的時間`,
+      onchange: (e) => { clearTimeout(timer); timer = setTimeout(() => commit(e), TIME_COMMIT_DELAY_MS); },
+      onblur: commit,
+    }),
     configSwitch(onKey, label));
 }
 

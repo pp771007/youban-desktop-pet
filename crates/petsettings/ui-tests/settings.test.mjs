@@ -608,6 +608,11 @@ for (const scheme of ['light', 'dark']) {
     await page.evaluate(() => { window.__mock.locateError = null; });
     await page.getByLabel('縣市').selectOption('臺北市');
     await page.getByLabel('鄉鎮市區').selectOption('63000020');
+    // 一格一格打：打到一半（「1」）不能存，也不能重畫把打到一半的格子換掉，不然「17」會變「07」。
+    await page.getByLabel('講明天的天氣的時間').focus();
+    await page.keyboard.type('1730');
+    await page.getByLabel('講明天的天氣的時間').blur();
+    check(await page.evaluate(() => window.__mock.config.weatherTomorrowAt) === '17:30', 'typing the weather time digit by digit keeps every digit');
     await page.getByRole('checkbox', { name: '講明天的天氣' }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.weatherTomorrow) === false && await page.getByLabel('講明天的天氣的時間').isDisabled(), 'switching tomorrow off disables its time');
     check(!(await page.getByText('跳出方式', { exact: true }).isVisible()), 'pop-up style is tucked into more settings');
