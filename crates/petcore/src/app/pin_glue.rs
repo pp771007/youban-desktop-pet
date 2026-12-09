@@ -393,7 +393,7 @@ impl App {
         self.menu = None;
         let mut entries = vec![
             Item::keyed(MENU_PIN_COPY, "複製", Icon::Copy, Some("Ctrl+C".into())),
-            Item::keyed(MENU_PIN_SAVE, "存檔", Icon::Save, Some("Ctrl+S".into())),
+            Item::keyed(MENU_PIN_SAVE, "存檔…", Icon::Save, Some("Ctrl+S".into())),
             Item::entry(MENU_PIN_EDIT, "畫重點", Icon::Pencil),
             Item::keyed(MENU_PIN_CLOSE, "收掉", Icon::Close, Some("Esc".into())),
         ];

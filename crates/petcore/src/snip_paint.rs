@@ -58,7 +58,8 @@ const PREVIEW_BLUR_RINGS: usize = 3;
 const PREVIEW_BLUR_RING_ALPHA: f32 = 0.22;
 /// 顏色是圓形色塊（選中的外面多一圈）；細框讓白色、黑色在哪種底上都看得出來。
 const SWATCH_DIP: f32 = 8.0;
-const SWATCH_EDGE_ALPHA: f32 = 0.35;
+/// 外框跟工具列底色的對比至少 3:1（白色色塊在淺色、黑色色塊在深色時就靠它看出邊）。
+const SWATCH_EDGE_ALPHA: f32 = 0.75;
 const SWATCH_RING_DIP: f32 = 11.0;
 const SWATCH_RING_WIDTH_DIP: f32 = 2.0;
 /// 還沒挑過自訂顏色：虛線圈裡一個加號。
