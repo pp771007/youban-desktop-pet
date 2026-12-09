@@ -2,6 +2,7 @@
 //! 座標都是拍下來那張圖的實體像素（跟框選一樣），畫的時候只露出框選的那塊。
 //!
 //! 選了工具之後在框裡拖曳就是畫（框不能再拉）；再點一次同一個工具或按右鍵放下工具，回到調整框。
+//! 按著 Shift：框、圈、馬賽克是正方形、正圓；箭頭鎖在 45 度的倍數；畫筆、螢光筆按著的那段畫成直線。
 //! 文字：點一下開始打（輸入法組字中的字畫在原地），Enter、Esc 或點別的地方打完；只有一行。
 //!
 //! 規則不碰視窗，可以直接測；怎麼畫在 `snip_paint`。
@@ -181,6 +182,8 @@ pub struct Annotator {
     marks: Vec<Mark>,
     undone: Vec<Mark>,
     drawing: Option<Mark>,
+    /// 畫筆按著 Shift 的那段直線從第幾個點拉出去（放開 Shift 就接著隨手畫）。
+    straight_from: Option<usize>,
     typing: Option<Typing>,
 }
 
@@ -192,6 +195,7 @@ impl Annotator {
             marks: Vec::new(),
             undone: Vec::new(),
             drawing: None,
+            straight_from: None,
             typing: None,
         }
     }
@@ -258,6 +262,7 @@ impl Annotator {
 
     pub fn down(&mut self, (x, y): Point, scale: f32) {
         self.finish_text();
+        self.straight_from = None;
         let Some(kind) = self.tool else {
             return;
         };
@@ -307,27 +312,41 @@ impl Annotator {
         });
     }
 
-    pub fn moved(&mut self, p: Point) {
+    /// 拖到 `p`；`shift` = 按著 Shift（見檔頭）。
+    pub fn moved(&mut self, p: Point, shift: bool) {
         let Some(m) = self.drawing.as_mut() else {
             return;
         };
         match &mut m.shape {
-            Shape::Rect { b, .. } | Shape::Ellipse { b, .. } => *b = p,
-            Shape::Arrow { to, .. } => *to = p,
+            Shape::Rect { a, b } | Shape::Ellipse { a, b } => {
+                *b = if shift { square(*a, p) } else { p };
+            }
+            Shape::Arrow { from, to } => *to = if shift { snap_45(*from, p) } else { p },
+            Shape::Stroke { points, .. } if shift => {
+                let from = *self.straight_from.get_or_insert(points.len() - 1);
+                points.truncate(from + 1);
+                let end = snap_45(points[from], p);
+                points.push(end);
+            }
             Shape::Stroke { points, .. } => {
+                self.straight_from = None;
                 let last = *points.last().expect("starts with one point");
                 if (p.0 - last.0).abs() >= 1.0 || (p.1 - last.1).abs() >= 1.0 {
                     points.push(p);
                 }
             }
-            Shape::Mosaic { b, .. } => *b = (p.0 as i32, p.1 as i32),
+            Shape::Mosaic { a, b, .. } => {
+                let start = (a.0 as f32, a.1 as f32);
+                let end = if shift { square(start, p) } else { p };
+                *b = (end.0 as i32, end.1 as i32);
+            }
             Shape::Text { .. } => {}
         }
     }
 
     /// 放開：夠大的留下來（畫筆點一下也算，是一個點）。
-    pub fn up(&mut self, p: Point) {
-        self.moved(p);
+    pub fn up(&mut self, p: Point, shift: bool) {
+        self.moved(p, shift);
         let Some(m) = self.drawing.take() else {
             return;
         };
@@ -447,6 +466,26 @@ fn length(a: Point, b: Point) -> f32 {
     ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
 }
 
+/// 從 `a` 拉到 `p` 的正方形：邊長取比較長的那邊，往 `p` 那一側長。
+fn square(a: Point, p: Point) -> Point {
+    let (dx, dy) = (p.0 - a.0, p.1 - a.1);
+    let side = dx.abs().max(dy.abs());
+    let toward = |d: f32| if d < 0.0 { -side } else { side };
+    (a.0 + toward(dx), a.1 + toward(dy))
+}
+
+/// 從 `a` 往 `p` 的方向，轉到最近的 45 度倍數（長度不變）。
+fn snap_45(a: Point, p: Point) -> Point {
+    let (dx, dy) = (p.0 - a.0, p.1 - a.1);
+    let len = length(a, p);
+    let step = std::f32::consts::FRAC_PI_4;
+    let angle = (dy.atan2(dx) / step).round() * step;
+    // 水平、垂直的要剛好（sin、cos 算出來會差一點點）。
+    let (c, s) = (angle.cos(), angle.sin());
+    let snap = |v: f32| if v.abs() < 1e-4 { 0.0 } else { v };
+    (a.0 + len * snap(c), a.1 + len * snap(s))
+}
+
 /// 箭頭的頭：尖端、左右兩個角。線寬越粗頭越大，但不會比整支箭頭長。
 pub fn arrow_head(from: Point, to: Point, width: f32) -> Option<[Point; 3]> {
     let len = length(from, to);
@@ -529,8 +568,50 @@ mod tests {
 
     fn drag(a: &mut Annotator, from: Point, to: Point) {
         a.down(from, 1.0);
-        a.moved(((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0));
-        a.up(to);
+        a.moved(((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0), false);
+        a.up(to, false);
+    }
+
+    #[test]
+    fn shift_makes_squares_and_snaps_arrows_to_45_degrees() {
+        let mut a = picked(Kind::Rect);
+        a.down((10.0, 10.0), 1.0);
+        a.up((50.0, 30.0), true);
+        a.pick(Kind::Arrow);
+        a.down((0.0, 0.0), 1.0);
+        a.up((100.0, 8.0), true);
+        let marks: Vec<_> = a.marks().map(|m| m.shape.clone()).collect();
+        assert_eq!(
+            marks[0],
+            Shape::Rect {
+                a: (10.0, 10.0),
+                b: (50.0, 50.0)
+            }
+        );
+        let Shape::Arrow { to, .. } = marks[1] else {
+            panic!("an arrow");
+        };
+        assert_eq!(to.1, 0.0, "nearly flat snaps to exactly horizontal");
+    }
+
+    #[test]
+    fn the_pen_draws_a_straight_line_while_shift_is_held_then_goes_on_freehand() {
+        let mut a = picked(Kind::Pen);
+        a.down((0.0, 0.0), 1.0);
+        a.moved((5.0, 3.0), false);
+        a.moved((20.0, 4.0), true);
+        a.moved((40.0, 6.0), true);
+        a.moved((45.0, 20.0), false);
+        a.up((45.0, 20.0), false);
+        let Some(Shape::Stroke { points, .. }) = a.marks().next().map(|m| m.shape.clone()) else {
+            panic!("a stroke");
+        };
+        assert_eq!(points[1], (5.0, 3.0));
+        assert_eq!(
+            points[2].1, 3.0,
+            "the straight part stays on the row it started from"
+        );
+        assert_eq!(points.len(), 4, "the straight part is one segment");
     }
 
     fn picked(kind: Kind) -> Annotator {
@@ -563,7 +644,7 @@ mod tests {
         assert!(a.is_empty());
         a.pick(Kind::Pen);
         a.down((10.0, 10.0), 1.0);
-        a.up((10.0, 10.0));
+        a.up((10.0, 10.0), false);
         assert_eq!(a.marks().count(), 1);
     }
 

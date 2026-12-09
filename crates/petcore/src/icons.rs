@@ -74,6 +74,8 @@ pub enum Icon {
     Undo,
     Redo,
     MouseScroll,
+    Minimize,
+    Maximize,
 }
 
 impl Icon {
@@ -131,6 +133,8 @@ impl Icon {
             Icon::Undo => include_str!("../../petsettings/ui/icons/undo.svg"),
             Icon::Redo => include_str!("../../petsettings/ui/icons/redo.svg"),
             Icon::MouseScroll => include_str!("../../petsettings/ui/icons/mouse-scroll.svg"),
+            Icon::Minimize => include_str!("../../petsettings/ui/icons/minimize.svg"),
+            Icon::Maximize => include_str!("../../petsettings/ui/icons/maximize.svg"),
         }
     }
 }

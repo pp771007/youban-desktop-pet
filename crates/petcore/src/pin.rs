@@ -1,6 +1,8 @@
 //! 釘在螢幕上的圖：一張圖一個最上層的小視窗，照原來的位置、一比一的大小擺著，拿來對照或照著打字。
 //! 拖曳移動、滾輪縮放、Ctrl＋滾輪調透明度（正中間浮出比例）；雙擊或 Esc 收掉。
-//! 滑鼠移上去，圖下緣出現一排按鈕（比例／回原尺寸、複製、存檔、收掉）；右鍵選單也有。
+//! 鍵盤也行：方向鍵移 1 像素（Shift 一次 10）、＋／－縮放、Ctrl＋／－調透明度。中鍵回到原尺寸、完全不透明。
+//! Shift＋雙擊縮成小縮圖（再雙擊放回來）；釘圖可以一次全部藏起來（快捷鍵在 `App`）。
+//! 滑鼠移上去，圖下緣出現一排按鈕（比例／還原、複製、存檔、收掉）；右鍵選單也有。
 //! 外圍一圈陰影，作用中的那張是強調色（畫法在 `pin_paint`）。
 //!
 //! 不跨重開保留：釘圖是看完就丟的參考。有釘圖時自動更新不會挑這時候換版（`quiet_for_update`），
@@ -24,6 +26,7 @@ use windows::Win32::Graphics::Gdi::{
     HGDIOBJ, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::Ime::{HIMC, ImmAssociateContextEx};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, Result, w};
 
@@ -41,6 +44,10 @@ const OPACITY_STEPS: RangeInclusive<i32> = 0..=8;
 /// 一格滾輪的量（`WHEEL_DELTA`）：觸控板一次送的量比較小，累積滿一格才算。
 const WHEEL_NOTCH: i32 = 120;
 const BASE_DPI: f32 = 96.0;
+/// 小縮圖的長邊（DIP）。
+const THUMB_DIP: f32 = 96.0;
+/// Shift＋方向鍵一次移幾像素。
+const NUDGE_FAR_PX: i32 = 10;
 /// 正中間浮出的比例：停多久、淡多久、多久重畫一次。
 const CHIP_SHOW: Duration = Duration::from_millis(900);
 const CHIP_FADE: Duration = Duration::from_millis(300);
@@ -66,10 +73,15 @@ pub enum PinInput {
         y: i32,
     },
     Close,
+    /// Shift＋雙擊：縮成小縮圖／放回來。
+    Thumb,
+    /// 中鍵：回到原尺寸、完全不透明。
+    Reset,
     Menu,
     Key {
         vk: u16,
         ctrl: bool,
+        shift: bool,
     },
 }
 
@@ -101,6 +113,12 @@ impl Frame {
 /// 縮放第幾格 → 倍數。
 pub fn scale(steps: i32) -> f32 {
     ZOOM_STEP.powi(steps)
+}
+
+/// 小縮圖要縮成幾倍：長邊變成 `THUMB_DIP`；本來就比這小的不放大。
+fn thumb_scale(width: i32, height: i32, dpi_scale: f32) -> f32 {
+    let long = width.max(height).max(1) as f32;
+    (THUMB_DIP * dpi_scale / long).min(1.0)
 }
 
 /// 透明度第幾格 → 不透明度（0 格 = 完全不透明）。
@@ -171,6 +189,10 @@ pub struct Pin {
     bar: Option<Bar>,
     /// 正中間浮出的比例，什麼時候開始浮的。
     chip: Option<(String, Instant)>,
+    /// 縮成小縮圖了（縮放的格數留著，放回來還是原本的大小）。
+    thumb: bool,
+    /// 被「全部藏起來」藏著。
+    hidden: bool,
 }
 
 impl Drop for Pin {
@@ -229,9 +251,13 @@ impl Pin {
             hover: None,
             bar: None,
             chip: None,
+            thumb: false,
+            hidden: false,
         };
         pin.draw()?;
         unsafe {
+            // 釘圖沒有要打字的地方：中文輸入法開著的話，＋、－會被拿去組字，按了沒反應。
+            let _ = ImmAssociateContextEx(hwnd, HIMC::default(), 0);
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
         }
@@ -249,7 +275,18 @@ impl Pin {
     /// 滾輪：縮放（游標指著的那一點不動），按著 Ctrl 是調透明度。正中間浮出現在的比例。
     pub fn wheel(&mut self, delta: i32, ctrl: bool, x: i32, y: i32) -> Result<()> {
         let n = notches(&mut self.wheel_rest, delta);
-        if n == 0 {
+        self.change(n, ctrl, x, y)
+    }
+
+    /// ＋／－（按著 Ctrl 是透明度）：以圖的正中間縮放。
+    pub fn step(&mut self, n: i32, ctrl: bool) -> Result<()> {
+        let f = self.frame();
+        self.change(n, ctrl, f.x + f.w / 2, f.y + f.h / 2)
+    }
+
+    /// 放大 `n` 格（負的是縮小），或 `ctrl` 時清楚 `n` 格。小縮圖只調透明度。
+    fn change(&mut self, n: i32, ctrl: bool, x: i32, y: i32) -> Result<()> {
+        if n == 0 || (self.thumb && !ctrl) {
             return Ok(());
         }
         if ctrl {
@@ -270,14 +307,69 @@ impl Pin {
     /// 換到第 `zoom` 格：螢幕上 `(x, y)` 那一點不動。
     fn zoom_to(&mut self, zoom: i32, x: i32, y: i32) -> Result<()> {
         self.zoom = zoom;
-        let s = scale(zoom);
-        let w = ((self.image.width as f32 * s).round() as i32).max(1);
-        let h = ((self.image.height as f32 * s).round() as i32).max(1);
+        let (w, h) = self.size();
         let f = self.frame().zoomed(w, h, x, y);
         self.present(f)
     }
 
+    /// 圖現在該多大：小縮圖是長邊固定的縮小版，不然照縮放的格數。
+    fn size(&self) -> (i32, i32) {
+        let s = if self.thumb {
+            thumb_scale(self.image.width, self.image.height, self.scale)
+        } else {
+            scale(self.zoom)
+        };
+        let px = |v: i32| ((v as f32 * s).round() as i32).max(1);
+        (px(self.image.width), px(self.image.height))
+    }
+
+    /// 回到原尺寸、完全不透明（小縮圖也放回來）；螢幕上 `(x, y)` 那一點不動。
+    pub fn reset(&mut self, x: i32, y: i32) -> Result<()> {
+        self.fade = 0;
+        self.thumb = false;
+        self.show_chip(format!("{}%", zoom_percent(0)));
+        self.zoom_to(0, x, y)
+    }
+
+    /// 縮成小縮圖或放回來；螢幕上 `(x, y)`（游標）那一點不動，放回來時游標還在圖上。
+    pub fn toggle_thumb(&mut self, x: i32, y: i32) -> Result<()> {
+        self.thumb = !self.thumb;
+        self.chip = None;
+        self.zoom_to(self.zoom, x, y)
+    }
+
+    pub fn is_thumb(&self) -> bool {
+        self.thumb
+    }
+
+    /// 方向鍵：移一格（`far` = Shift，一次 `NUDGE_FAR_PX`）。
+    pub fn nudge(&mut self, dx: i32, dy: i32, far: bool) -> Result<()> {
+        let n = if far { NUDGE_FAR_PX } else { 1 };
+        let f = self.frame();
+        self.present(Frame {
+            x: f.x + dx * n,
+            y: f.y + dy * n,
+            ..f
+        })
+    }
+
+    /// 全部藏起來／叫回來（叫回來不搶焦點）。
+    pub fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
+        }
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
     fn show_chip(&mut self, text: String) {
+        // 小縮圖上放不下，浮出來比縮圖還大。
+        if self.thumb {
+            return;
+        }
         self.chip = Some((text, Instant::now()));
         unsafe {
             SetTimer(Some(self.hwnd), CHIP_TIMER, CHIP_TICK_MS, None);
@@ -339,8 +431,7 @@ impl Pin {
             return Ok(Some(button));
         }
         let f = self.frame();
-        self.show_chip(format!("{}%", zoom_percent(0)));
-        self.zoom_to(0, f.x + f.w / 2, f.y + f.h / 2)?;
+        self.reset(f.x + f.w / 2, f.y + f.h / 2)?;
         Ok(None)
     }
 
@@ -371,7 +462,7 @@ impl Pin {
     }
 
     fn layout(&self, f: Frame) -> Option<Bar> {
-        if !self.hovered {
+        if !self.hovered || self.thumb {
             return None;
         }
         bar_layout(&self.image_rect(f), self.scale)
@@ -412,7 +503,7 @@ impl Pin {
         let scene = PinScene {
             image: &self.image,
             frame: self.image_rect(f),
-            smooth: self.zoom != 0,
+            smooth: self.zoom != 0 || self.thumb,
             focused: self.focused,
             bar: self.bar.as_ref(),
             hover: self.hover,
@@ -527,6 +618,13 @@ fn zoom_percent(zoom: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thumbnail_shrinks_the_long_side_but_never_enlarges() {
+        assert_eq!(thumb_scale(960, 480, 1.0), 0.1);
+        assert_eq!(thumb_scale(480, 960, 1.5), 0.15);
+        assert_eq!(thumb_scale(40, 30, 1.0), 1.0);
+    }
 
     #[test]
     fn zooming_keeps_the_point_under_the_cursor() {

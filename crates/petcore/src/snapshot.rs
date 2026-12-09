@@ -328,12 +328,12 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     let mut marked = Annotator::new(Style::default());
     marked.pick(Kind::Arrow);
     marked.down((620.0, 360.0), s);
-    marked.moved((700.0, 260.0));
-    marked.up((700.0, 260.0));
+    marked.moved((700.0, 260.0), false);
+    marked.up((700.0, 260.0), false);
     marked.pick(Kind::Rect);
     marked.down((550.0, 110.0), s);
-    marked.moved((870.0, 340.0));
-    marked.up((870.0, 340.0));
+    marked.moved((870.0, 340.0), false);
+    marked.up((870.0, 340.0), false);
     let plain = Annotator::new(Style::default());
     // （亮著的框, 把手, 滑鼠, 放大鏡, 工具列, 滑過的按鈕, 標註）
     let mut text = Annotator::new(Style::default());
@@ -989,6 +989,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Item::keyed(40, "複製", Icon::Copy, Some("Ctrl+C".into())),
         Item::keyed(41, "存檔", Icon::Save, Some("Ctrl+S".into())),
         Item::keyed(42, "收掉", Icon::Close, Some("Esc".into())),
+        Item::keyed(44, "縮成小圖", Icon::Minimize, Some("Shift+雙擊".into())),
+        Item::keyed(45, "全部藏起來", Icon::EyeOff, Some("Shift+F3".into())),
         Item::entry(43, "全部收掉（2 張）", Icon::Close),
     ];
     let mut chip =

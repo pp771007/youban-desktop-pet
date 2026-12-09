@@ -217,6 +217,10 @@ const MENU_PIN_COPY: u32 = 23;
 const MENU_PIN_SAVE: u32 = 24;
 const MENU_PIN_CLOSE: u32 = 25;
 const MENU_PIN_CLOSE_ALL: u32 = 26;
+const MENU_PIN_THUMB: u32 = 27;
+const MENU_PIN_HIDE_ALL: u32 = 28;
+/// 桌寵選單：釘圖被全部藏起來時，叫回來。
+const MENU_SHOW_PINS: u32 = 29;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 /// 提醒頁，並打開新增提醒的編輯框（`ui/app.js` 的 `ADD_REMINDER_PAGE`）。
@@ -569,11 +573,8 @@ struct App {
     pins: Vec<crate::pin::Pin>,
     /// 打開中的右鍵選單是對著哪一張釘圖開的（視窗代號）；桌寵的選單是 `None`。
     menu_pin: Option<isize>,
-    /// 已經向系統註冊的（截圖, 釘圖）快捷鍵；設定改了才重新註冊。
-    hotkeys: Option<(
-        Option<petkit::hotkey::Hotkey>,
-        Option<petkit::hotkey::Hotkey>,
-    )>,
+    /// 已經向系統註冊的快捷鍵（編號, 鍵）；設定改了才重新註冊。
+    hotkeys: Option<[(i32, Option<petkit::hotkey::Hotkey>); 3]>,
     /// 註冊不到（被別的程式佔走）的快捷鍵（編號, 鍵）與上次再試的時間。
     hotkeys_missing: Vec<(i32, petkit::hotkey::Hotkey)>,
     hotkeys_retried: f64,
@@ -2051,6 +2052,19 @@ impl App {
                 self.config.snip_key.map(|k| k.to_string()),
             ),
         );
+        // 釘圖全部藏著時：快捷鍵沒設或忘了是哪個，從這裡也叫得回來。
+        let hidden = self.hidden_pins();
+        if hidden > 0 {
+            entries.insert(
+                3,
+                Item::keyed(
+                    MENU_SHOW_PINS,
+                    format!("叫回釘圖（{hidden} 張）"),
+                    Icon::Eye,
+                    self.config.pins_hide_key.map(|k| k.to_string()),
+                ),
+            );
+        }
         if !self.user_hidden {
             entries.push(Entry::Item(Item {
                 id: MENU_PLAY,

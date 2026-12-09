@@ -62,7 +62,7 @@ const BLACK: Rgba = Rgba {
 /// 釘圖下緣的按鈕。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PinButton {
-    /// 寫著目前的比例，按了回原尺寸。
+    /// 寫著目前的比例，按了回原尺寸、完全不透明。
     Zoom,
     Copy,
     Save,
@@ -79,7 +79,7 @@ const BUTTONS: [PinButton; 4] = [
 impl PinButton {
     fn tip(self) -> (&'static str, Option<&'static str>) {
         match self {
-            PinButton::Zoom => ("原尺寸", None),
+            PinButton::Zoom => ("還原", Some("中鍵")),
             PinButton::Copy => ("複製", Some("Ctrl+C")),
             PinButton::Save => ("存檔", Some("Ctrl+S")),
             PinButton::Close => ("收掉", Some("Esc")),

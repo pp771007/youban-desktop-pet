@@ -1,7 +1,8 @@
 //! 區域截圖的框選畫面：開的那一刻把整個桌面拍下來凍結，蓋一層全螢幕視窗讓使用者框。
 //!
 //! - 滑鼠移到哪個視窗就框住它，視窗裡的小區塊（按鈕、側欄，`snip_uia` 在背景問到才有）框最裡層的；
-//!   滾輪往外一層層換到整個視窗、整個螢幕。點一下選那一塊；也可以自己拖一塊。
+//!   滾輪往外一層層換到整個視窗、整個螢幕。點一下選那一塊；也可以自己拖一塊（拖到一半按著空白鍵整塊搬）。
+//!   Ctrl+A 選滑鼠所在的整個螢幕，再按一次選全部螢幕。
 //! - 選好之後拉八個把手調大小、拖中間移動，方向鍵一次移 1 像素（Shift＋方向鍵改大小）。
 //! - 還沒選好時旁邊有放大鏡，看得到座標與那一點的顏色（C 複製色碼、Shift 換寫法）。
 //! - Enter／雙擊／Ctrl+C 複製，Ctrl+S 存檔，釘圖快捷鍵把選好的那塊原地釘在螢幕上（`pin`）；
@@ -40,6 +41,7 @@ const BASE_DPI: f32 = 96.0;
 const VK_BACK: u16 = 0x08;
 const VK_RETURN: u16 = 0x0D;
 const VK_SHIFT: u16 = 0x10;
+const VK_A: u16 = 0x41;
 const VK_ESCAPE: u16 = 0x1B;
 const VK_LEFT: u16 = 0x25;
 const VK_UP: u16 = 0x26;
@@ -57,8 +59,8 @@ const MIN_ELEMENT_PX: i32 = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnipInput {
     Down(i32, i32),
-    Move(i32, i32),
-    Up(i32, i32),
+    Move(i32, i32, Held),
+    Up(i32, i32, Held),
     DoubleClick(i32, i32),
     RightClick,
     Key {
@@ -79,6 +81,15 @@ pub enum SnipInput {
     Text(String),
     Composing(String),
     Composed(String),
+}
+
+/// 滑鼠訊息那一刻按著的鍵。要在視窗程序裡讀：事件排隊處理時再讀，可能已經讀到後面「放開」的訊息了。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Held {
+    /// 畫成正方形、正圓、直線。
+    pub shift: bool,
+    /// 拖曳選範圍時整塊搬。
+    pub space: bool,
 }
 
 /// 框選結束：要做什麼。
@@ -381,6 +392,27 @@ impl Selector {
         }
     }
 
+    /// 拖曳選範圍的途中按著空白鍵：大小不變、整塊跟著滑鼠走（不出畫面）。其他時候跟 `moved` 一樣。
+    pub fn pan(&mut self, x: i32, y: i32) {
+        let Stage::Dragging { anchor } = self.stage else {
+            return self.moved(x, y);
+        };
+        let b = &self.bounds;
+        let (dx, dy) = (x - self.cursor.0, y - self.cursor.1);
+        let dx = dx.clamp(
+            b.left - anchor.0.min(x - dx),
+            b.right - 1 - anchor.0.max(x - dx),
+        );
+        let dy = dy.clamp(
+            b.top - anchor.1.min(y - dy),
+            b.bottom - 1 - anchor.1.max(y - dy),
+        );
+        self.stage = Stage::Dragging {
+            anchor: (anchor.0 + dx, anchor.1 + dy),
+        };
+        self.cursor = (self.cursor.0 + dx, self.cursor.1 + dy);
+    }
+
     pub fn up(&mut self, x: i32, y: i32) {
         self.moved(x, y);
         match self.stage {
@@ -440,6 +472,10 @@ impl Selector {
             (VK_S, true) if self.is_selected() => return Some(Action::Save),
             (VK_C, false) if self.wants_magnifier() => return Some(Action::CopyColor),
             (VK_BACK, _) => return self.right_click(),
+            (VK_A, true) => {
+                self.select_screen();
+                return None;
+            }
             _ => {}
         }
         let (dx, dy) = arrow?;
@@ -454,6 +490,18 @@ impl Selector {
             }
             _ => Some(Action::NudgeCursor(dx, dy)),
         }
+    }
+
+    /// Ctrl+A：選滑鼠所在的整個螢幕；已經是了就選全部螢幕。
+    fn select_screen(&mut self) {
+        let (x, y) = self.cursor;
+        let screen = self.monitors.iter().find(|m| contains(m, x, y)).copied();
+        let pick = match screen {
+            Some(m) if self.selection != Some(m) || !self.has_selection() => m,
+            _ => self.bounds,
+        };
+        self.selection = Some(pick);
+        self.stage = Stage::Selected;
     }
 
     /// 從 `from` 拉 (dx, dy)：動到的邊跟著走；拉過對邊就翻過去。整塊移動不出畫面。
@@ -766,13 +814,15 @@ impl Snip {
                 self.annotator.insert(&s);
                 None
             }
-            SnipInput::Move(x, y) => {
+            SnipInput::Move(x, y, held) => {
                 self.hover_tool = self.tool_at(x, y);
                 if self.annotator.drawing() {
                     self.selector.cursor = (x, y);
-                    self.annotator.moved((x as f32, y as f32));
+                    self.annotator.moved((x as f32, y as f32), held.shift);
                     self.annotator
                         .refresh_mosaic(&self.shot.image, &mut self.mosaic);
+                } else if held.space {
+                    self.selector.pan(x, y);
                 } else {
                     self.selector.moved(x, y);
                 }
@@ -799,7 +849,7 @@ impl Snip {
                 }
                 None
             }
-            SnipInput::Up(x, y) => {
+            SnipInput::Up(x, y, held) => {
                 unsafe {
                     let _ = ReleaseCapture();
                 }
@@ -808,10 +858,10 @@ impl Snip {
                     Some(_) => None,
                     None if self.annotator.drawing() => {
                         let p = (x as f32, y as f32);
-                        self.annotator.moved(p);
+                        self.annotator.moved(p, held.shift);
                         self.annotator
                             .refresh_mosaic(&self.shot.image, &mut self.mosaic);
-                        self.annotator.up(p);
+                        self.annotator.up(p, held.shift);
                         None
                     }
                     None => {
@@ -863,6 +913,14 @@ impl Snip {
                 vk: VK_OEM_COMMA, ..
             } if self.last.is_some() => {
                 self.selector.recall(self.last.expect("checked"));
+                None
+            }
+            // 畫到一半才按 Shift：不用等滑鼠動就變成正方形、直線。
+            SnipInput::Key { vk: VK_SHIFT, .. } if self.annotator.drawing() => {
+                let (x, y) = self.selector.cursor;
+                self.annotator.moved((x as f32, y as f32), true);
+                self.annotator
+                    .refresh_mosaic(&self.shot.image, &mut self.mosaic);
                 None
             }
             SnipInput::Key {
@@ -1325,6 +1383,48 @@ mod tests {
                 bottom: 300
             })
         );
+    }
+
+    #[test]
+    fn space_carries_the_dragged_area_along_and_ctrl_a_takes_the_screen() {
+        let mut s = selector();
+        s.down(100, 100);
+        s.moved(200, 150);
+        s.pan(250, 170);
+        s.up(250, 170);
+        assert_eq!(
+            s.shown(),
+            Some(Area {
+                left: 150,
+                top: 120,
+                right: 251,
+                bottom: 171
+            }),
+            "same size, moved with the mouse"
+        );
+        let (left, right) = (
+            Area {
+                left: 0,
+                top: 0,
+                right: 1000,
+                bottom: 800,
+            },
+            Area {
+                left: 1000,
+                top: 0,
+                right: 2000,
+                bottom: 800,
+            },
+        );
+        let all = Area {
+            right: 2000,
+            ..left
+        };
+        let mut two = Selector::new(all, vec![], vec![left, right], (1500, 300), 6);
+        two.key(VK_A, true, false);
+        assert_eq!(two.shown(), Some(right), "the screen under the mouse");
+        two.key(VK_A, true, false);
+        assert_eq!(two.shown(), Some(all), "pressed again: every screen");
     }
 
     #[test]

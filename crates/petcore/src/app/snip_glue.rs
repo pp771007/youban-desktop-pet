@@ -3,12 +3,12 @@
 use petkit::hotkey::Hotkey;
 use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_MENU, VK_SHIFT,
+    GetKeyState, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_MENU, VK_SHIFT, VK_SPACE,
 };
 
 use super::ime::{self, Typed};
 use super::*;
-use crate::snip::{Outcome, Snip, SnipInput};
+use crate::snip::{Held, Outcome, Snip, SnipInput};
 use crate::snip_io::{self, Image};
 use crate::snip_mark::Style;
 use crate::snip_uia;
@@ -17,6 +17,7 @@ const SNIP_CLASS: PCWSTR = w!("YoubanDesktopPet.Snip");
 /// 全域快捷鍵的編號（`WM_HOTKEY` 帶回來的）。
 const HOTKEY_SNIP: i32 = 1;
 const HOTKEY_PIN: i32 = 2;
+const HOTKEY_PINS_HIDE: i32 = 3;
 /// 被別的程式佔走的快捷鍵多久再試一次：那個程式關掉之後柚伴自己接手，設定程式上的紅字跟著消失。
 const HOTKEY_RETRY_SECS: f64 = 10.0;
 /// 按鍵訊息 lParam 的第 30 位元：按下前就已經是按著的（自動重複）。
@@ -63,10 +64,14 @@ extern "system" fn snip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
     }
     let (x, y) = client_xy(lparam);
     let (x, y) = (x as i32, y as i32);
+    let held = || Held {
+        shift: key_down(VK_SHIFT),
+        space: key_down(VK_SPACE),
+    };
     let input = match msg {
         WM_LBUTTONDOWN => Some(SnipInput::Down(x, y)),
-        WM_MOUSEMOVE => Some(SnipInput::Move(x, y)),
-        WM_LBUTTONUP => Some(SnipInput::Up(x, y)),
+        WM_MOUSEMOVE => Some(SnipInput::Move(x, y, held())),
+        WM_LBUTTONUP => Some(SnipInput::Up(x, y, held())),
         WM_LBUTTONDBLCLK => Some(SnipInput::DoubleClick(x, y)),
         WM_RBUTTONUP => Some(SnipInput::RightClick),
         WM_MOUSEWHEEL => Some(SnipInput::Wheel(i32::from((wparam.0 >> 16) as u16 as i16))),
@@ -107,13 +112,17 @@ extern "system" fn snip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
 impl App {
     /// 照設定註冊截圖的全域快捷鍵（設定改了就重來），結果寫給設定程式看（被別的程式佔走的標出來）。
     pub(super) fn sync_hotkeys(&mut self) {
-        let wanted = (self.config.snip_key, self.config.pin_key);
+        let wanted = [
+            (HOTKEY_SNIP, self.config.snip_key),
+            (HOTKEY_PIN, self.config.pin_key),
+            (HOTKEY_PINS_HIDE, self.config.pins_hide_key),
+        ];
         if self.hotkeys == Some(wanted) {
             return;
         }
         self.hotkeys = Some(wanted);
         let mut missing = Vec::new();
-        for (id, key) in [(HOTKEY_SNIP, wanted.0), (HOTKEY_PIN, wanted.1)] {
+        for (id, key) in wanted {
             unsafe {
                 let _ = UnregisterHotKey(Some(self.hwnd), id);
             }
@@ -174,6 +183,7 @@ impl App {
         match id {
             HOTKEY_SNIP => self.open_snip(),
             HOTKEY_PIN => self.pin_hotkey(),
+            HOTKEY_PINS_HIDE => self.toggle_pins_hidden(),
             _ => log!("unknown hotkey {id}"),
         }
     }

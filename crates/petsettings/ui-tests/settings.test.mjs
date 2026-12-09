@@ -36,7 +36,7 @@ function mockBackend(tokens) {
   const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const LUNAR_DAYS = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
   const db = {
-    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, announceRestore: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', relayKeepDays: 7, relayMaxEntries: 200, snipKey: 'F1', pinKey: 'F3', snipPet: true, snipCursor: false, features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false } },
+    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, announceRestore: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', relayKeepDays: 7, relayMaxEntries: 200, snipKey: 'F1', pinKey: 'F3', pinsHideKey: 'Shift+F3', snipPet: true, snipCursor: false, features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false } },
     // 氣象署授權碼（真的存在 Windows 認證管理員）。
     cwaKey: null,
     // 工作區：一個程式、一個 Claude、一個開在 Claude 那個視窗裡的命令列分頁。
@@ -1076,6 +1076,8 @@ for (const scheme of ['light', 'dark']) {
     check((await page.getByRole('alert').innerText()).includes('跟打字撞到'), 'a plain letter is refused because it clashes with typing');
     await press({ kind: 'key', text: 'F3' });
     check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await page.getByRole('alert').innerText()).includes('跟另一個快捷鍵一樣'), 'the pin hotkey cannot be reused for the snip hotkey');
+    await press({ kind: 'key', text: 'Shift+F3' });
+    check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await page.getByRole('alert').innerText()).includes('跟另一個快捷鍵一樣'), 'the hide-pins hotkey cannot be reused either');
     // Esc = 不錄了，原本的留著；點別的地方也是
     await press({ kind: 'cancel' });
     check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await hotkeyButton.innerText()).replace(/\s/g, '') === 'CtrlShiftA', 'Esc stops recording and keeps the old key');

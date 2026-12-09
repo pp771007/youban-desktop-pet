@@ -2418,7 +2418,7 @@ const HOTKEY_ERRORS = {
   bad: '這個鍵不能當快捷鍵，換一個試試',
 };
 /** 柚伴的快捷鍵（設定檔欄位名）：彼此不能一樣。 */
-const HOTKEY_KEYS = ['snipKey', 'pinKey'];
+const HOTKEY_KEYS = ['snipKey', 'pinKey', 'pinsHideKey'];
 async function refreshHotkeyStatus() {
   state.hotkeyStatus = await invoke('hotkey_status');
 }
@@ -2494,9 +2494,10 @@ function renderSnip(page) {
   page.append(h('div', { class: 'card' },
     hotkeyRow('snipKey', '截圖快捷鍵'),
     hotkeyRow('pinKey', '釘圖快捷鍵', '截好的或剪貼簿的圖釘在最上層')));
-  page.append(moreSettings('snip', '桌寵、滑鼠要不要截進去', [
+  page.append(moreSettings('snip', '桌寵、滑鼠要不要截進去，藏起釘圖的快捷鍵', [
     settingRow('桌寵也截進去', configSwitch('snipPet', '桌寵也截進去')),
     settingRow('滑鼠游標也截進去', configSwitch('snipCursor', '滑鼠游標也截進去')),
+    hotkeyRow('pinsHideKey', '藏起全部釘圖', '再按一次叫回來'),
   ]));
 }
 

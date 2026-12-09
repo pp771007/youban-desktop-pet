@@ -26,6 +26,11 @@ pub const DEFAULT_REST_EVERY_MINUTES: u32 = 30;
 /// 截圖、釘圖的預設快捷鍵：單按一個鍵最快，F1、F3 平常很少用到。
 pub const DEFAULT_SNIP_KEY: Hotkey = Hotkey::plain(0x70);
 pub const DEFAULT_PIN_KEY: Hotkey = Hotkey::plain(0x72);
+/// 釘圖全部藏起來／叫回來：釘圖鍵加 Shift，一起記。
+pub const DEFAULT_PINS_HIDE_KEY: Hotkey = Hotkey {
+    shift: true,
+    ..DEFAULT_PIN_KEY
+};
 
 pub const DEFAULT_PET: &str = "capybara";
 /// 中尺寸：桌寵身高 128 DIP（100% 縮放時 128 像素）。
@@ -131,6 +136,8 @@ pub struct Config {
     /// 區域截圖、把圖釘在螢幕上的快捷鍵；`None` = 不用快捷鍵（右鍵選單照樣有）。
     pub snip_key: Option<Hotkey>,
     pub pin_key: Option<Hotkey>,
+    /// 釘圖全部藏起來／叫回來。
+    pub pins_hide_key: Option<Hotkey>,
     /// 截圖時桌寵（連同牠的泡泡、點心）、滑鼠游標要不要一起截進去。
     pub snip_pet: bool,
     pub snip_cursor: bool,
@@ -298,6 +305,7 @@ impl Default for Config {
             features: Features::default(),
             snip_key: Some(DEFAULT_SNIP_KEY),
             pin_key: Some(DEFAULT_PIN_KEY),
+            pins_hide_key: Some(DEFAULT_PINS_HIDE_KEY),
             snip_pet: true,
             snip_cursor: false,
         }

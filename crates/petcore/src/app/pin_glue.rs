@@ -13,13 +13,26 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_CONTROL,
+    VK_CONTROL, VK_SHIFT,
 };
 
 pub(super) const PIN_CLASS: PCWSTR = w!("YoubanDesktopPet.Pin");
 const VK_ESCAPE: u16 = 0x1B;
+const VK_LEFT: u16 = 0x25;
+const VK_UP: u16 = 0x26;
+const VK_RIGHT: u16 = 0x27;
+const VK_DOWN: u16 = 0x28;
 const VK_C: u16 = 0x43;
 const VK_S: u16 = 0x53;
+/// ＋、－：主鍵盤的（`=` 那顆不按 Shift 也算）與數字鍵盤的。
+const VK_ADD: u16 = 0x6B;
+const VK_SUBTRACT: u16 = 0x6D;
+const VK_OEM_PLUS: u16 = 0xBB;
+const VK_OEM_MINUS: u16 = 0xBD;
+
+fn held(vk: u16) -> bool {
+    unsafe { GetKeyState(i32::from(vk)) < 0 }
+}
 
 thread_local! {
     /// 正在拖的釘圖：按下時游標離視窗左上角多遠。拖曳在視窗程序裡直接搬，不排進佇列（跟手）。
@@ -149,17 +162,20 @@ extern "system" fn pin_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             }
             None
         }
+        WM_LBUTTONDBLCLK if held(VK_SHIFT.0) => Some(PinInput::Thumb),
         WM_LBUTTONDBLCLK => Some(PinInput::Close),
+        WM_MBUTTONUP => Some(PinInput::Reset),
         WM_RBUTTONUP | WM_CONTEXTMENU => Some(PinInput::Menu),
         WM_MOUSEWHEEL => Some(PinInput::Wheel {
             delta: i32::from((wparam.0 >> 16) as u16 as i16),
-            ctrl: unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0,
+            ctrl: held(VK_CONTROL.0),
             x: i32::from(lparam.0 as u16 as i16),
             y: i32::from((lparam.0 >> 16) as u16 as i16),
         }),
         WM_KEYDOWN => Some(PinInput::Key {
             vk: wparam.0 as u16,
-            ctrl: unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0,
+            ctrl: held(VK_CONTROL.0),
+            shift: held(VK_SHIFT.0),
         }),
         WM_PAINT => {
             unsafe {
@@ -199,6 +215,8 @@ fn place_near_cursor(image: &Image) -> POINT {
 
 impl App {
     pub(super) fn pin_image(&mut self, image: Image, at: POINT) {
+        // 藏著的先叫回來：不然新的出來了、舊的還藏著，很容易忘記有藏。
+        self.show_pins();
         let (w, h) = (image.width, image.height);
         let s = monitor_dpi(monitor_at(at.x as f32, at.y as f32)) as f32 / BASE_DPI as f32;
         match Pin::open(
@@ -245,9 +263,35 @@ impl App {
         }
     }
 
+    /// 藏起全部釘圖的快捷鍵：有藏著的就全部叫回來，不然全部藏起來。
+    pub(super) fn toggle_pins_hidden(&mut self) {
+        if self.pins.iter().any(Pin::is_hidden) {
+            self.show_pins();
+        } else {
+            for pin in &mut self.pins {
+                pin.set_hidden(true);
+            }
+        }
+    }
+
+    pub(super) fn show_pins(&mut self) {
+        for pin in self.pins.iter_mut().filter(|p| p.is_hidden()) {
+            pin.set_hidden(false);
+        }
+    }
+
+    /// 藏著的釘圖有幾張（桌寵選單放「叫回釘圖」用）。
+    pub(super) fn hidden_pins(&self) -> usize {
+        self.pins.iter().filter(|p| p.is_hidden()).count()
+    }
+
     pub(super) fn pin_input(&mut self, hwnd: isize, input: PinInput) -> Result<()> {
         let Some(i) = self.pins.iter().position(|p| p.hwnd().0 as isize == hwnd) else {
             return Ok(());
+        };
+        let screen = || {
+            let p = screen_cursor();
+            (p.x, p.y)
         };
         match input {
             PinInput::Paint => self.pins[i].draw()?,
@@ -264,17 +308,55 @@ impl App {
                 Some(PinButton::Zoom) | None => {}
             },
             PinInput::Wheel { delta, ctrl, x, y } => self.pins[i].wheel(delta, ctrl, x, y)?,
+            // 小縮圖雙擊是放回來，不是收掉（縮小的圖不小心點兩下就不見很可惜）。
+            PinInput::Thumb | PinInput::Close if self.pins[i].is_thumb() => {
+                let (x, y) = screen();
+                self.pins[i].toggle_thumb(x, y)?;
+            }
+            PinInput::Thumb => {
+                let (x, y) = screen();
+                self.pins[i].toggle_thumb(x, y)?;
+            }
+            PinInput::Reset => {
+                let (x, y) = screen();
+                self.pins[i].reset(x, y)?;
+            }
             PinInput::Close | PinInput::Key { vk: VK_ESCAPE, .. } => {
                 self.pins.remove(i);
             }
             PinInput::Key {
                 vk: VK_C,
                 ctrl: true,
+                ..
             } => self.copy_pin(i),
             PinInput::Key {
                 vk: VK_S,
                 ctrl: true,
+                ..
             } => self.save_pin(i),
+            PinInput::Key {
+                vk: VK_OEM_PLUS | VK_ADD,
+                ctrl,
+                ..
+            } => self.pins[i].step(1, ctrl)?,
+            PinInput::Key {
+                vk: VK_OEM_MINUS | VK_SUBTRACT,
+                ctrl,
+                ..
+            } => self.pins[i].step(-1, ctrl)?,
+            PinInput::Key {
+                vk: vk @ (VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN),
+                ctrl: false,
+                shift,
+            } => {
+                let (dx, dy) = match vk {
+                    VK_LEFT => (-1, 0),
+                    VK_RIGHT => (1, 0),
+                    VK_UP => (0, -1),
+                    _ => (0, 1),
+                };
+                self.pins[i].nudge(dx, dy, shift)?;
+            }
             PinInput::Key { .. } => {}
             PinInput::Menu => self.open_pin_menu(i)?,
         }
@@ -292,6 +374,22 @@ impl App {
             Item::keyed(MENU_PIN_SAVE, "存檔", Icon::Save, Some("Ctrl+S".into())),
             Item::keyed(MENU_PIN_CLOSE, "收掉", Icon::Close, Some("Esc".into())),
         ];
+        entries.push(if self.pins[i].is_thumb() {
+            Item::entry(MENU_PIN_THUMB, "放回原大小", Icon::Maximize)
+        } else {
+            Item::keyed(
+                MENU_PIN_THUMB,
+                "縮成小圖",
+                Icon::Minimize,
+                Some("Shift+雙擊".into()),
+            )
+        });
+        entries.push(Item::keyed(
+            MENU_PIN_HIDE_ALL,
+            "全部藏起來",
+            Icon::EyeOff,
+            self.config.pins_hide_key.map(|k| k.to_string()),
+        ));
         if self.pins.len() > 1 {
             entries.push(Item::entry(
                 MENU_PIN_CLOSE_ALL,
@@ -324,7 +422,19 @@ impl App {
                 self.pins.remove(i);
             }
             (MENU_PIN_CLOSE_ALL, _) => self.pins.clear(),
-            (MENU_PIN_COPY | MENU_PIN_SAVE | MENU_PIN_CLOSE, None) => {}
+            (MENU_PIN_THUMB, Some(i)) => {
+                let p = screen_cursor();
+                if let Err(e) = self.pins[i].toggle_thumb(p.x, p.y) {
+                    log!("pin thumbnail failed: {e}");
+                }
+            }
+            (MENU_PIN_HIDE_ALL, _) => {
+                for pin in &mut self.pins {
+                    pin.set_hidden(true);
+                }
+            }
+            (MENU_SHOW_PINS, _) => self.show_pins(),
+            (MENU_PIN_COPY | MENU_PIN_SAVE | MENU_PIN_CLOSE | MENU_PIN_THUMB, None) => {}
             _ => return false,
         }
         true
