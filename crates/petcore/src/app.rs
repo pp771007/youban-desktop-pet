@@ -2016,6 +2016,7 @@ impl App {
                     checked: p.id == self.pack.id,
                     children: Vec::new(),
                     beside: false,
+                    key: None,
                 })
             })
             .collect();
@@ -2029,6 +2030,7 @@ impl App {
             checked: false,
             children: choices,
             beside: false,
+            key: None,
         }));
         // 隱藏／顯示是同一個開關，兩種狀態都在標題下第一格（藏著時選單從托盤打開，要一眼找到）。
         // 藏著時點心和球沒有桌寵接，不放。
@@ -2040,7 +2042,15 @@ impl App {
                 Item::entry(MENU_HIDE_PET, "隱藏桌寵", Icon::EyeOff)
             },
         );
-        entries.insert(2, Item::entry(MENU_SNIP, "截圖", Icon::Screenshot));
+        entries.insert(
+            2,
+            Item::keyed(
+                MENU_SNIP,
+                "截圖",
+                Icon::Screenshot,
+                self.config.snip_key.map(|k| k.to_string()),
+            ),
+        );
         if !self.user_hidden {
             entries.push(Entry::Item(Item {
                 id: MENU_PLAY,
@@ -2054,6 +2064,7 @@ impl App {
                     Item::entry(MENU_BALL, "丟球", Icon::Ball),
                 ],
                 beside: false,
+                key: None,
             }));
         }
         let mut features = Vec::new();
@@ -2101,6 +2112,7 @@ impl App {
                             })
                             .collect(),
                         beside: false,
+                        key: None,
                     })),
                 }
             }

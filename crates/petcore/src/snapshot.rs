@@ -917,6 +917,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                 checked: i == 1,
                 children: Vec::new(),
                 beside: false,
+                key: None,
             })
         })
         .collect();
@@ -930,6 +931,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         checked: false,
         children: children.clone(),
         beside: false,
+        key: None,
     };
     let play = vec![
         Item::entry(33, "幫我決定…", Icon::Dice),
@@ -940,7 +942,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let main = vec![
         Entry::Header("小柚・陪你第 12 天".into()),
         Item::entry(20, "隱藏桌寵", Icon::EyeOff),
-        Item::entry(25, "截圖", Icon::Screenshot),
+        Item::keyed(25, "截圖", Icon::Screenshot, Some("Ctrl+Shift+A".into())),
         Entry::Item(switch.clone()),
         Entry::Item(Item {
             id: 3,
@@ -950,6 +952,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             checked: false,
             children: play.clone(),
             beside: false,
+            key: None,
         }),
         Entry::Separator,
         Item::entry(4, "開始專注 25 分鐘", Icon::Clock),
@@ -975,11 +978,18 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let hidden = vec![
         Entry::Header("小柚・陪你第 12 天".into()),
         Item::entry(21, "顯示桌寵", Icon::Eye),
-        Item::entry(25, "截圖", Icon::Screenshot),
+        Item::keyed(25, "截圖", Icon::Screenshot, Some("F1".into())),
         Entry::Item(switch.clone()),
         Entry::Separator,
         Item::entry(8, "設定…", Icon::Settings),
         Item::entry(9, "結束", Icon::Power),
+    ];
+    // 釘圖的右鍵選單：右邊寫著快捷鍵。
+    let pin = vec![
+        Item::keyed(40, "複製", Icon::Copy, Some("Ctrl+C".into())),
+        Item::keyed(41, "存檔", Icon::Save, Some("Ctrl+S".into())),
+        Item::keyed(42, "收掉", Icon::Close, Some("Esc".into())),
+        Item::entry(43, "全部收掉（2 張）", Icon::Close),
     ];
     let mut chip =
         crate::countdown::Countdown::new(&gfx, windows::Win32::Foundation::HWND::default())?;
@@ -1005,6 +1015,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
             (hidden.clone(), Some(1)),
+            (pin.clone(), Some(0)),
         ] {
             let (w, h) = menus.render(entries, palette, s, hover)?;
             sheet.push(w, h, menus.canvas.pixels());

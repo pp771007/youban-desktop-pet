@@ -76,11 +76,18 @@ pub struct Item {
     pub children: Vec<Entry>,
     /// 前面那個 `Label` 那一行右邊的小按鈕（字前面可以有 `icon`、沒有下一層）。
     pub beside: bool,
+    /// 靠右淡淡寫的快捷鍵（「F1」「Ctrl+Shift+A」）；選單照它的長度變寬，組合鍵也放得下。
+    pub key: Option<String>,
 }
 
 impl Item {
     /// 一般的一列（有圖示、沒打勾、沒有下一層）。
     pub fn entry(id: u32, label: impl Into<String>, icon: Icon) -> Entry {
+        Self::keyed(id, label, icon, None)
+    }
+
+    /// 一般的一列，右邊寫著快捷鍵（沒設快捷鍵就跟 `entry` 一樣）。
+    pub fn keyed(id: u32, label: impl Into<String>, icon: Icon, key: Option<String>) -> Entry {
         Entry::Item(Self {
             id,
             label: label.into(),
@@ -89,6 +96,7 @@ impl Item {
             checked: false,
             children: Vec::new(),
             beside: false,
+            key,
         })
     }
 
@@ -102,6 +110,7 @@ impl Item {
             checked: false,
             children: Vec::new(),
             beside: true,
+            key: None,
         })
     }
 }
@@ -142,6 +151,8 @@ pub enum Outcome {
 struct Row {
     rect: D2D_RECT_F,
     text: Option<(IDWriteTextLayout, Vector2)>,
+    /// 靠右的快捷鍵。
+    key: Option<(IDWriteTextLayout, Vector2)>,
 }
 
 /// 只管排版與畫，不管視窗；截圖工具也用它。
@@ -235,10 +246,11 @@ impl MenuPainter {
             self.icons.clear();
             self.scale = s;
         }
-        let (body, bold, caption) = (
+        let (body, bold, caption, key_format) = (
             self.format(theme::FONT_SIZE_BODY, false)?,
             self.format(theme::FONT_SIZE_BODY, true)?,
             self.format(theme::FONT_SIZE_CAPTION, true)?,
+            self.format(theme::FONT_SIZE_CAPTION, false)?,
         );
         let side = theme::SPACE_3 * s;
         let icon = ICON_DIP * s;
@@ -254,16 +266,27 @@ impl MenuPainter {
         self.lead = if has_picture { PICTURE_DIP } else { ICON_DIP } * s;
         let text_left = side + self.lead + side;
         let mut texts = Vec::new();
+        let mut keys = Vec::new();
         // 每一項至少要多寬（文字加兩邊）；小按鈕另外算（同一個選單的小按鈕都一樣寬，上下才對齊）。
         let mut needs = Vec::new();
         let mut chip_text = 0.0f32;
         for e in &entries {
+            let key = match e {
+                Entry::Item(Item {
+                    key: Some(k),
+                    beside: false,
+                    ..
+                }) => Some(text_layout(&self.gfx.dwrite, k, &key_format)?),
+                _ => None,
+            };
             let text = match e {
                 Entry::Header(label) => Some((label.as_str(), &caption, side + side)),
                 Entry::Label { text, .. } => Some((text.as_str(), &body, text_left)),
                 Entry::Item(item) => {
                     let trailing = if trailing_icon(item).is_some() {
                         TRAILING_GAP_DIP * s + icon + side
+                    } else if let Some((_, kw, _)) = &key {
+                        TRAILING_GAP_DIP * s + kw + side
                     } else {
                         side
                     };
@@ -299,6 +322,7 @@ impl MenuPainter {
                     None
                 }
             });
+            keys.push(key);
         }
         let chip_w = (chip_text + 2.0 * theme::SPACE_3 * s).ceil();
         let chip_gap = theme::SPACE_2 * s;
@@ -323,7 +347,7 @@ impl MenuPainter {
         self.rows.clear();
         // 目前這一行的小按鈕：(這一行的範圍, 第幾個, 共幾個)。
         let mut chips: Option<(D2D_RECT_F, usize, usize)> = None;
-        for (i, (e, text)) in entries.iter().zip(texts).enumerate() {
+        for (i, ((e, text), key)) in entries.iter().zip(texts).zip(keys).enumerate() {
             if is_beside(e) {
                 let Some((line, k, n)) = chips.as_mut() else {
                     continue;
@@ -346,7 +370,11 @@ impl MenuPainter {
                     };
                     (layout, at)
                 });
-                self.rows.push(Row { rect, text });
+                self.rows.push(Row {
+                    rect,
+                    text,
+                    key: None,
+                });
                 continue;
             }
             let h = match e {
@@ -375,7 +403,14 @@ impl MenuPainter {
                 };
                 (layout, Vector2 { X: x, Y: ty })
             });
-            self.rows.push(Row { rect, text });
+            let key = key.map(|(layout, kw, kh)| {
+                let at = Vector2 {
+                    X: rect.right - side - kw,
+                    Y: y + (h - kh) / 2.0,
+                };
+                (layout, at)
+            });
+            self.rows.push(Row { rect, text, key });
             y += h;
         }
         self.card = D2D_RECT_F {
@@ -661,6 +696,10 @@ impl MenuPainter {
                             brush.SetColor(&palette.text.d2d());
                             rt.DrawTextLayout(*at, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
                         }
+                        if let Some((layout, at)) = &row.key {
+                            brush.SetColor(&palette.text_muted.d2d());
+                            rt.DrawTextLayout(*at, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                        }
                     }
                 }
             }
@@ -749,6 +788,21 @@ fn across(entries: &[Entry], from: usize, right: bool) -> Option<usize> {
 }
 
 /// 右邊要畫什麼：有下一層畫箭頭；用小圖的那種打勾畫在右邊（左邊被小圖佔了）。(圖示, 用強調色)
+/// 一段字排好，連同寬、高。
+fn text_layout(
+    dwrite: &IDWriteFactory,
+    text: &str,
+    format: &IDWriteTextFormat,
+) -> Result<(IDWriteTextLayout, f32, f32)> {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    unsafe {
+        let layout = dwrite.CreateTextLayout(&wide, format, f32::MAX, f32::MAX)?;
+        let mut m = DWRITE_TEXT_METRICS::default();
+        layout.GetMetrics(&mut m)?;
+        Ok((layout, m.width, m.height))
+    }
+}
+
 fn trailing_icon(item: &Item) -> Option<(Icon, bool)> {
     if !item.children.is_empty() {
         Some((Icon::ChevronRight, false))
@@ -1233,6 +1287,35 @@ mod tests {
             Entry::Separator,
             Item::entry(6, "結束", Icon::Power),
         ]
+    }
+
+    #[test]
+    fn a_long_shortcut_widens_the_menu_and_sits_right_of_the_label() {
+        let gfx = Gfx::new().unwrap();
+        let mut menu = MenuPainter::new(&gfx).unwrap();
+        let short = vec![Item::entry(1, "截圖", Icon::Screenshot)];
+        let long = vec![Item::keyed(
+            1,
+            "截圖",
+            Icon::Screenshot,
+            Some("Ctrl+Shift+Alt+PrintScreen".into()),
+        )];
+        let (plain, _) = menu.layout(short, 1.0).unwrap();
+        let (wide, _) = menu.layout(long, 1.0).unwrap();
+        assert!(wide > plain, "{wide} should be wider than {plain}");
+        let row = &menu.rows[0];
+        let (label, at) = row.text.as_ref().unwrap();
+        let width = |layout: &IDWriteTextLayout| {
+            let mut m = DWRITE_TEXT_METRICS::default();
+            unsafe { layout.GetMetrics(&mut m).unwrap() };
+            m.width
+        };
+        let (key, key_at) = row.key.as_ref().unwrap();
+        assert!(key_at.X > at.X + width(label), "the key overlaps the label");
+        assert!(
+            key_at.X + width(key) <= row.rect.right,
+            "the key spills out of the row"
+        );
     }
 
     #[test]

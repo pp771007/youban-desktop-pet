@@ -288,9 +288,9 @@ impl App {
     fn open_pin_menu(&mut self, i: usize) -> Result<()> {
         self.menu = None;
         let mut entries = vec![
-            Item::entry(MENU_PIN_COPY, "複製", Icon::Copy),
-            Item::entry(MENU_PIN_SAVE, "存檔", Icon::Save),
-            Item::entry(MENU_PIN_CLOSE, "收掉", Icon::Close),
+            Item::keyed(MENU_PIN_COPY, "複製", Icon::Copy, Some("Ctrl+C".into())),
+            Item::keyed(MENU_PIN_SAVE, "存檔", Icon::Save, Some("Ctrl+S".into())),
+            Item::keyed(MENU_PIN_CLOSE, "收掉", Icon::Close, Some("Esc".into())),
         ];
         if self.pins.len() > 1 {
             entries.push(Item::entry(
