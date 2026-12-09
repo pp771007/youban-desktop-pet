@@ -53,7 +53,7 @@ pub fn class_name(hwnd: HWND) -> String {
     String::from_utf16_lossy(&class[..n.max(0) as usize])
 }
 
-fn frame_bounds(hwnd: HWND) -> Option<RECT> {
+pub fn frame_bounds(hwnd: HWND) -> Option<RECT> {
     let mut r = RECT::default();
     // 用 DWM 的實際外框：GetWindowRect 會多算一圈看不見的調整大小邊框（約 7 像素），桌寵會浮在半空中。
     let ok = unsafe {
@@ -72,7 +72,7 @@ fn frame_bounds(hwnd: HWND) -> Option<RECT> {
     }
 }
 
-fn is_cloaked(hwnd: HWND) -> bool {
+pub fn is_cloaked(hwnd: HWND) -> bool {
     let mut cloaked: u32 = 0;
     unsafe {
         DwmGetWindowAttribute(

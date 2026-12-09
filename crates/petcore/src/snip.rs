@@ -1,0 +1,943 @@
+//! 區域截圖的框選畫面：開的那一刻把整個桌面拍下來凍結，蓋一層全螢幕視窗讓使用者框。
+//!
+//! - 滑鼠移到哪個視窗就框住它，點一下選整個視窗；在桌面上點選整個螢幕；也可以自己拖一塊。
+//! - 選好之後拉八個把手調大小、拖中間移動，方向鍵一次移 1 像素（Shift＋方向鍵改大小）。
+//! - 還沒選好時旁邊有放大鏡，看得到座標與那一點的顏色（C 複製色碼、Shift 換寫法）。
+//! - Enter／雙擊／Ctrl+C 複製，Ctrl+S 存檔；右鍵：選好了是重選，還沒選是取消；Esc 取消。
+//!
+//! 框選的規則（`Selector`）不碰視窗，可以直接測；畫面在 `snip_paint`。
+
+use petkit::config::Area;
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, POINT};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, PCWSTR, Result, w};
+
+use crate::render::Gfx;
+use crate::snip_io::{Image, Shot};
+use crate::snip_paint::{SnipPainter, SnipScene, Tool};
+use crate::theme::Palette;
+
+/// 按下後移動超過這麼多像素才算拖曳（不然算點一下，選滑鼠下的那個視窗）。
+const DRAG_THRESHOLD_PX: i32 = 4;
+/// 把手抓得到的範圍（DIP，從框線往內外各算這麼多）。
+const GRIP_REACH_DIP: f32 = 6.0;
+const BASE_DPI: f32 = 96.0;
+
+const VK_BACK: u16 = 0x08;
+const VK_RETURN: u16 = 0x0D;
+const VK_SHIFT: u16 = 0x10;
+const VK_ESCAPE: u16 = 0x1B;
+const VK_LEFT: u16 = 0x25;
+const VK_UP: u16 = 0x26;
+const VK_RIGHT: u16 = 0x27;
+const VK_DOWN: u16 = 0x28;
+const VK_C: u16 = 0x43;
+const VK_S: u16 = 0x53;
+
+/// 框選畫面收到的滑鼠與鍵盤（滑鼠是視窗內座標）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnipInput {
+    Down(i32, i32),
+    Move(i32, i32),
+    Up(i32, i32),
+    DoubleClick(i32, i32),
+    RightClick,
+    Key {
+        vk: u16,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+        /// 按住不放的自動重複。
+        repeat: bool,
+    },
+    /// 視窗要重畫（被蓋住又露出來）。
+    Paint,
+}
+
+/// 框選結束：要做什麼。
+pub enum Outcome {
+    Copy(Image),
+    Save(Image),
+    /// 複製一段字（色碼）。
+    Text(String),
+    Cancel,
+}
+
+/// 框的哪裡被抓住。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grip {
+    Move,
+    N,
+    S,
+    E,
+    W,
+    NE,
+    NW,
+    SE,
+    SW,
+}
+
+impl Grip {
+    fn cursor(self) -> PCWSTR {
+        match self {
+            Grip::Move => IDC_SIZEALL,
+            Grip::N | Grip::S => IDC_SIZENS,
+            Grip::E | Grip::W => IDC_SIZEWE,
+            Grip::NE | Grip::SW => IDC_SIZENESW,
+            Grip::NW | Grip::SE => IDC_SIZENWSE,
+        }
+    }
+
+    /// 這個把手動到哪幾條邊：(左, 上, 右, 下)。
+    fn edges(self) -> (bool, bool, bool, bool) {
+        match self {
+            Grip::Move => (true, true, true, true),
+            Grip::N => (false, true, false, false),
+            Grip::S => (false, false, false, true),
+            Grip::E => (false, false, true, false),
+            Grip::W => (true, false, false, false),
+            Grip::NE => (false, true, true, false),
+            Grip::NW => (true, true, false, false),
+            Grip::SE => (false, false, true, true),
+            Grip::SW => (true, false, false, true),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// 還沒選：滑鼠下的視窗框起來；`press` = 按下了還沒放開（還不知道是點還是拖）。
+    Choosing {
+        press: Option<(i32, i32)>,
+    },
+    /// 自己拖一塊。
+    Dragging {
+        anchor: (i32, i32),
+    },
+    Selected,
+    /// 抓著把手或框中間在拉。
+    Adjusting {
+        grip: Grip,
+        start: (i32, i32),
+        from: Area,
+    },
+}
+
+/// 框選的規則：座標都是視窗內（拍下來的那張圖）的實體像素。
+pub struct Selector {
+    /// 可以框的範圍：整張圖。
+    bounds: Area,
+    /// 滑鼠移過去會自動框起來的範圍，上層的在前面。
+    targets: Vec<Area>,
+    stage: Stage,
+    selection: Option<Area>,
+    pub cursor: (i32, i32),
+    grip_reach: i32,
+}
+
+/// 規則層要外面做的事。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Copy,
+    Save,
+    CopyColor,
+    Cancel,
+    /// 方向鍵移動游標（還沒選好時，對準用）。
+    NudgeCursor(i32, i32),
+}
+
+impl Selector {
+    pub fn new(bounds: Area, targets: Vec<Area>, cursor: (i32, i32), grip_reach: i32) -> Self {
+        let targets = targets
+            .into_iter()
+            .filter_map(|t| clip(&t, &bounds))
+            .collect();
+        Self {
+            bounds,
+            targets,
+            stage: Stage::Choosing { press: None },
+            selection: None,
+            cursor,
+            grip_reach,
+        }
+    }
+
+    /// 現在亮著的框：選好的、拖到一半的，或滑鼠下自動框起來的。
+    pub fn shown(&self) -> Option<Area> {
+        match self.stage {
+            Stage::Choosing { .. } => self.hovered(),
+            Stage::Dragging { anchor } => Some(span(anchor, self.cursor)),
+            Stage::Selected | Stage::Adjusting { .. } => self.selection,
+        }
+    }
+
+    pub fn is_selected(&self) -> bool {
+        matches!(self.stage, Stage::Selected)
+    }
+
+    /// 選好了（含正在拉）：畫把手、尺寸。
+    pub fn has_selection(&self) -> bool {
+        matches!(self.stage, Stage::Selected | Stage::Adjusting { .. })
+    }
+
+    /// 放大鏡：在對準位置的時候才有（還沒選、拖曳中、拉邊），整塊移動時不用。
+    pub fn wants_magnifier(&self) -> bool {
+        match self.stage {
+            Stage::Choosing { .. } | Stage::Dragging { .. } => true,
+            Stage::Adjusting { grip, .. } => grip != Grip::Move,
+            Stage::Selected => false,
+        }
+    }
+
+    fn hovered(&self) -> Option<Area> {
+        let (x, y) = self.cursor;
+        self.targets.iter().copied().find(|t| contains(t, x, y))
+    }
+
+    /// 滑鼠在框的哪裡（只有選好了才有）。
+    pub fn grip_at(&self, x: i32, y: i32) -> Option<Grip> {
+        let s = self.selection?;
+        let r = self.grip_reach;
+        let near = |a: i32, b: i32| (a - b).abs() <= r;
+        let inside_x = x > s.left - r && x < s.right + r;
+        let inside_y = y > s.top - r && y < s.bottom + r;
+        if !inside_x || !inside_y {
+            return None;
+        }
+        let (l, t, rt, b) = (
+            near(x, s.left),
+            near(y, s.top),
+            near(x, s.right),
+            near(y, s.bottom),
+        );
+        Some(match (l, t, rt, b) {
+            (true, true, _, _) => Grip::NW,
+            (_, true, true, _) => Grip::NE,
+            (true, _, _, true) => Grip::SW,
+            (_, _, true, true) => Grip::SE,
+            (true, ..) => Grip::W,
+            (_, _, true, _) => Grip::E,
+            (_, true, ..) => Grip::N,
+            (.., true) => Grip::S,
+            _ => Grip::Move,
+        })
+    }
+
+    pub fn cursor_shape(&self) -> PCWSTR {
+        match self.stage {
+            Stage::Choosing { .. } | Stage::Dragging { .. } => IDC_CROSS,
+            Stage::Adjusting { grip, .. } => grip.cursor(),
+            Stage::Selected => self
+                .grip_at(self.cursor.0, self.cursor.1)
+                .map_or(IDC_ARROW, Grip::cursor),
+        }
+    }
+
+    pub fn down(&mut self, x: i32, y: i32) {
+        self.cursor = (x, y);
+        match self.stage {
+            Stage::Choosing { .. } => {
+                self.stage = Stage::Choosing {
+                    press: Some((x, y)),
+                }
+            }
+            Stage::Selected => {
+                if let (Some(grip), Some(from)) = (self.grip_at(x, y), self.selection) {
+                    self.stage = Stage::Adjusting {
+                        grip,
+                        start: (x, y),
+                        from,
+                    };
+                }
+            }
+            Stage::Dragging { .. } | Stage::Adjusting { .. } => {}
+        }
+    }
+
+    pub fn moved(&mut self, x: i32, y: i32) {
+        self.cursor = (x, y);
+        match self.stage {
+            Stage::Choosing { press: Some(p) }
+                if (x - p.0).abs() > DRAG_THRESHOLD_PX || (y - p.1).abs() > DRAG_THRESHOLD_PX =>
+            {
+                self.stage = Stage::Dragging { anchor: p };
+            }
+            Stage::Adjusting { grip, start, from } => {
+                self.selection = Some(self.adjusted(grip, from, x - start.0, y - start.1));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn up(&mut self, x: i32, y: i32) {
+        self.moved(x, y);
+        match self.stage {
+            Stage::Choosing { press: Some(_) } => {
+                self.selection = self.hovered();
+                self.stage = match self.selection {
+                    Some(_) => Stage::Selected,
+                    None => Stage::Choosing { press: None },
+                };
+            }
+            Stage::Dragging { anchor } => {
+                self.selection = clip(&span(anchor, (x, y)), &self.bounds);
+                self.stage = Stage::Selected;
+            }
+            Stage::Adjusting { .. } => self.stage = Stage::Selected,
+            _ => {}
+        }
+    }
+
+    /// 雙擊：選好的框裡面 = 複製。雙擊的第二下取代了第二次按下，第一下已經選好了視窗。
+    pub fn double_click(&mut self, x: i32, y: i32) -> Option<Action> {
+        let inside = self.selection.is_some_and(|s| contains(&s, x, y));
+        (self.is_selected() && inside).then_some(Action::Copy)
+    }
+
+    /// 右鍵：選好了回到重選，還沒選就取消。
+    pub fn right_click(&mut self) -> Option<Action> {
+        match self.stage {
+            Stage::Selected | Stage::Adjusting { .. } => {
+                self.selection = None;
+                self.stage = Stage::Choosing { press: None };
+                None
+            }
+            Stage::Choosing { .. } | Stage::Dragging { .. } => Some(Action::Cancel),
+        }
+    }
+
+    pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool) -> Option<Action> {
+        let arrow = match vk {
+            VK_LEFT => Some((-1, 0)),
+            VK_RIGHT => Some((1, 0)),
+            VK_UP => Some((0, -1)),
+            VK_DOWN => Some((0, 1)),
+            _ => None,
+        };
+        match (vk, ctrl) {
+            (VK_ESCAPE, _) => return Some(Action::Cancel),
+            (VK_RETURN, _) | (VK_C, true) if self.is_selected() => return Some(Action::Copy),
+            (VK_S, true) if self.is_selected() => return Some(Action::Save),
+            (VK_C, false) if self.wants_magnifier() => return Some(Action::CopyColor),
+            (VK_BACK, _) => return self.right_click(),
+            _ => {}
+        }
+        let (dx, dy) = arrow?;
+        match (self.stage, self.selection) {
+            (Stage::Selected, Some(s)) => {
+                self.selection = Some(if shift {
+                    self.resized_by(s, dx, dy)
+                } else {
+                    self.shifted(s, dx, dy)
+                });
+                None
+            }
+            _ => Some(Action::NudgeCursor(dx, dy)),
+        }
+    }
+
+    /// 從 `from` 拉 (dx, dy)：動到的邊跟著走；拉過對邊就翻過去。整塊移動不出畫面。
+    fn adjusted(&self, grip: Grip, from: Area, dx: i32, dy: i32) -> Area {
+        if grip == Grip::Move {
+            return self.shifted(from, dx, dy);
+        }
+        let (l, t, r, b) = grip.edges();
+        let mut a = from;
+        if l {
+            a.left += dx;
+        }
+        if r {
+            a.right += dx;
+        }
+        if t {
+            a.top += dy;
+        }
+        if b {
+            a.bottom += dy;
+        }
+        let a = Area::from_corners((a.left, a.top), (a.right, a.bottom));
+        let a = clip(&a, &self.bounds).unwrap_or(from);
+        Area {
+            right: a.right.max(a.left + 1),
+            bottom: a.bottom.max(a.top + 1),
+            ..a
+        }
+    }
+
+    fn shifted(&self, s: Area, dx: i32, dy: i32) -> Area {
+        let b = &self.bounds;
+        let dx = dx.clamp(b.left - s.left, b.right - s.right);
+        let dy = dy.clamp(b.top - s.top, b.bottom - s.bottom);
+        Area {
+            left: s.left + dx,
+            top: s.top + dy,
+            right: s.right + dx,
+            bottom: s.bottom + dy,
+        }
+    }
+
+    /// Shift＋方向鍵：右、下兩條邊往外推或往內收（至少留 1 像素）。
+    fn resized_by(&self, s: Area, dx: i32, dy: i32) -> Area {
+        Area {
+            right: (s.right + dx).clamp(s.left + 1, self.bounds.right),
+            bottom: (s.bottom + dy).clamp(s.top + 1, self.bounds.bottom),
+            ..s
+        }
+    }
+}
+
+fn contains(a: &Area, x: i32, y: i32) -> bool {
+    x >= a.left && x < a.right && y >= a.top && y < a.bottom
+}
+
+/// 從起點拖到終點：兩個端點的像素都算在內。
+fn span(a: (i32, i32), b: (i32, i32)) -> Area {
+    let r = Area::from_corners(a, b);
+    Area {
+        right: r.right + 1,
+        bottom: r.bottom + 1,
+        ..r
+    }
+}
+
+fn clip(a: &Area, bounds: &Area) -> Option<Area> {
+    let r = Area {
+        left: a.left.max(bounds.left),
+        top: a.top.max(bounds.top),
+        right: a.right.min(bounds.right),
+        bottom: a.bottom.min(bounds.bottom),
+    };
+    (r.right > r.left && r.bottom > r.top).then_some(r)
+}
+
+/// 框選畫面本身：全螢幕的視窗，畫的時候用顯示卡（每動一下滑鼠都要重畫整個桌面那麼大的圖）。
+pub struct Snip {
+    hwnd: HWND,
+    shot: Shot,
+    selector: Selector,
+    /// 畫的時候先拿出來（畫面內容要借用其他欄位），畫完放回去。
+    painter: Option<SnipPainter>,
+    target: Option<ID2D1HwndRenderTarget>,
+    palette: Palette,
+    /// 螢幕們（視窗內座標）：工具列、放大鏡不跨出滑鼠所在的那個螢幕。
+    monitors: Vec<Area>,
+    /// 色碼寫成 #RRGGBB（`true`）或 RGB(r, g, b)。
+    hex: bool,
+    hover_tool: Option<Tool>,
+    pressed_tool: Option<Tool>,
+    /// 框選畫面自己的繪圖工廠，不用全程式共用那個：工廠會把顯示卡的資源（整個桌面那麼大）一直留著重用，
+    /// 共用的話關掉框選畫面之後還佔著上百 MB；自己一個的話關掉時跟著整個丟掉（實測）。
+    /// 放在最後一個欄位：其他東西先放掉。
+    factory: ID2D1Factory,
+}
+
+thread_local! {
+    /// 框選畫面現在該用的游標（WM_SETCURSOR 讀）。
+    static CURSOR: std::cell::Cell<PCWSTR> = const { std::cell::Cell::new(IDC_CROSS) };
+}
+
+pub fn cursor() -> PCWSTR {
+    CURSOR.get()
+}
+
+impl Snip {
+    /// `targets` 與 `monitors` 是虛擬桌面座標，這裡換成視窗內座標。
+    pub fn open(
+        gfx: &Gfx,
+        class: PCWSTR,
+        shot: Shot,
+        targets: Vec<Area>,
+        monitors: Vec<Area>,
+        palette: Palette,
+    ) -> Result<Self> {
+        let (ox, oy) = (shot.origin.x, shot.origin.y);
+        let local = |a: &Area| Area {
+            left: a.left - ox,
+            top: a.top - oy,
+            right: a.right - ox,
+            bottom: a.bottom - oy,
+        };
+        let (w, h) = (shot.image.width, shot.image.height);
+        let mut cursor = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut cursor);
+        }
+        let scale = dpi_scale(cursor);
+        let selector = Selector::new(
+            Area {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            },
+            targets.iter().map(local).collect(),
+            (cursor.x - ox, cursor.y - oy),
+            (GRIP_REACH_DIP * scale).round() as i32,
+        );
+        let instance = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None)? };
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                class,
+                w!("柚伴截圖"),
+                WS_POPUP,
+                ox,
+                oy,
+                w,
+                h,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )?
+        };
+        let mut snip = Self {
+            hwnd,
+            painter: Some(SnipPainter::new(gfx)?),
+            factory: unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? },
+            shot,
+            selector,
+            target: None,
+            palette,
+            monitors: monitors.iter().map(local).collect(),
+            hex: true,
+            hover_tool: None,
+            pressed_tool: None,
+        };
+        // 先藏著畫好第一張再露出來：不然會先閃一下空白的視窗。
+        let cloak = |on: bool| unsafe {
+            let value = BOOL::from(on);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAK,
+                &value as *const _ as *const _,
+                size_of::<BOOL>() as u32,
+            );
+        };
+        cloak(true);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+        take_foreground(hwnd);
+        snip.update_cursor();
+        let drawn = snip.draw();
+        cloak(false);
+        drawn?;
+        Ok(snip)
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    pub fn input(&mut self, input: SnipInput) -> Result<Option<Outcome>> {
+        let action = match input {
+            SnipInput::Paint => None,
+            SnipInput::Move(x, y) => {
+                self.selector.moved(x, y);
+                self.hover_tool = self.tool_at(x, y);
+                None
+            }
+            SnipInput::Down(x, y) => {
+                self.pressed_tool = self.tool_at(x, y);
+                if self.pressed_tool.is_none() {
+                    self.selector.down(x, y);
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                }
+                None
+            }
+            SnipInput::Up(x, y) => {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                match self.pressed_tool.take() {
+                    Some(tool) if self.tool_at(x, y) == Some(tool) => Some(tool.action()),
+                    Some(_) => None,
+                    None => {
+                        self.selector.up(x, y);
+                        None
+                    }
+                }
+            }
+            SnipInput::DoubleClick(x, y) => match self.tool_at(x, y) {
+                Some(_) => None,
+                None => self.selector.double_click(x, y),
+            },
+            SnipInput::RightClick => self.selector.right_click(),
+            SnipInput::Key {
+                vk: VK_SHIFT,
+                repeat: false,
+                ..
+            } if self.selector.wants_magnifier() => {
+                self.hex = !self.hex;
+                None
+            }
+            SnipInput::Key {
+                vk, ctrl, shift, ..
+            } => self.selector.key(vk, ctrl, shift),
+        };
+        let outcome = match action {
+            None => None,
+            Some(Action::NudgeCursor(dx, dy)) => {
+                let (x, y) = self.selector.cursor;
+                unsafe {
+                    let _ = SetCursorPos(x + dx + self.shot.origin.x, y + dy + self.shot.origin.y);
+                }
+                None
+            }
+            Some(Action::Cancel) => Some(Outcome::Cancel),
+            Some(Action::Copy) => self.cropped().map(Outcome::Copy),
+            Some(Action::Save) => self.cropped().map(Outcome::Save),
+            Some(Action::CopyColor) => {
+                let (x, y) = self.selector.cursor;
+                self.shot
+                    .image
+                    .rgb(x, y)
+                    .map(|c| Outcome::Text(color_text(c, self.hex)))
+            }
+        };
+        if outcome.is_none() {
+            self.update_cursor();
+            self.draw()?;
+        }
+        Ok(outcome)
+    }
+
+    fn cropped(&self) -> Option<Image> {
+        self.selector.shown().map(|a| self.shot.image.crop(&a))
+    }
+
+    fn update_cursor(&self) {
+        let shape = if self.hover_tool.is_some() {
+            IDC_HAND
+        } else {
+            self.selector.cursor_shape()
+        };
+        CURSOR.set(shape);
+        unsafe {
+            if let Ok(c) = LoadCursorW(None, shape) {
+                SetCursor(Some(c));
+            }
+        }
+    }
+
+    fn monitor_of(&self, x: i32, y: i32) -> Area {
+        self.monitors
+            .iter()
+            .copied()
+            .find(|m| contains(m, x, y))
+            .unwrap_or(self.selector.bounds)
+    }
+
+    fn scale_at(&self, x: i32, y: i32) -> f32 {
+        dpi_scale(POINT {
+            x: x + self.shot.origin.x,
+            y: y + self.shot.origin.y,
+        })
+    }
+
+    /// 工具列擺在哪裡（選好了才有）。
+    fn toolbar(&self) -> Vec<(Tool, D2D_RECT_F)> {
+        if !self.selector.has_selection() {
+            return Vec::new();
+        }
+        let Some(sel) = self.selector.shown() else {
+            return Vec::new();
+        };
+        let monitor = self.monitor_of(sel.right - 1, sel.bottom - 1);
+        let scale = self.scale_at(sel.right - 1, sel.bottom - 1);
+        crate::snip_paint::toolbar_layout(&sel, &monitor, scale)
+    }
+
+    fn tool_at(&self, x: i32, y: i32) -> Option<Tool> {
+        let (x, y) = (x as f32, y as f32);
+        self.toolbar()
+            .into_iter()
+            .find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+            .map(|(t, _)| t)
+    }
+
+    fn scene(&self) -> SnipScene<'_> {
+        let (x, y) = self.selector.cursor;
+        SnipScene {
+            image: &self.shot.image,
+            shown: self.selector.shown(),
+            handles: self.selector.has_selection(),
+            cursor: (x, y),
+            origin: (self.shot.origin.x, self.shot.origin.y),
+            magnifier: self.selector.wants_magnifier(),
+            hex: self.hex,
+            toolbar: self.toolbar(),
+            hover_tool: self.hover_tool,
+            monitor: self.monitor_of(x, y),
+            scale: self.scale_at(x, y),
+            palette: &self.palette,
+        }
+    }
+
+    fn draw(&mut self) -> Result<()> {
+        if self.target.is_none() {
+            let target = create_target(&self.factory, self.hwnd, &self.shot.image)?;
+            if let Some(p) = self.painter.as_mut() {
+                p.reset();
+            }
+            self.target = Some(target);
+        }
+        let target = self.target.clone().expect("just made");
+        let rt: ID2D1RenderTarget = windows::core::Interface::cast(&target)?;
+        let mut painter = self
+            .painter
+            .take()
+            .expect("painter is put back after each draw");
+        let result = painter.paint(&rt, &self.scene());
+        self.painter = Some(painter);
+        // 顯示卡被重設（換驅動、從睡眠醒來）：下一次重做畫布。
+        if let Err(e) = &result
+            && e.code() == D2DERR_RECREATE_TARGET
+        {
+            self.target = None;
+            return Ok(());
+        }
+        result
+    }
+}
+
+impl Drop for Snip {
+    fn drop(&mut self) {
+        CURSOR.set(IDC_CROSS);
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+/// 用顯示卡畫；圖比顯示卡能放的最大圖還大（很多螢幕接在一起）就改用處理器畫。
+fn create_target(
+    factory: &ID2D1Factory,
+    hwnd: HWND,
+    image: &Image,
+) -> Result<ID2D1HwndRenderTarget> {
+    let make = |kind: D2D1_RENDER_TARGET_TYPE| unsafe {
+        factory.CreateHwndRenderTarget(
+            &D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: kind,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                // 一個單位 = 一個實體像素：座標直接用拍下來的那張圖的。
+                dpiX: BASE_DPI,
+                dpiY: BASE_DPI,
+                ..Default::default()
+            },
+            &D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                hwnd,
+                pixelSize: D2D_SIZE_U {
+                    width: image.width as u32,
+                    height: image.height as u32,
+                },
+                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+            },
+        )
+    };
+    let target = make(D2D1_RENDER_TARGET_TYPE_DEFAULT)?;
+    let max = unsafe { target.GetMaximumBitmapSize() };
+    if image.width as u32 > max || image.height as u32 > max {
+        return make(D2D1_RENDER_TARGET_TYPE_SOFTWARE);
+    }
+    Ok(target)
+}
+
+/// 搶到前景與鍵盤：從快捷鍵、選單打開時系統不一定讓（前景鎖），沒搶到的話按鍵會打進別的視窗，
+/// 畫面也可能被別的最上層視窗蓋住。暫時跟現在的前景視窗共用輸入狀態，系統就會讓。
+fn take_foreground(hwnd: HWND) {
+    unsafe {
+        let me = GetCurrentThreadId();
+        let fg = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let attached = fg != 0 && fg != me && AttachThreadInput(me, fg, true).as_bool();
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE,
+        );
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        if attached {
+            let _ = AttachThreadInput(me, fg, false);
+        }
+        if GetForegroundWindow() != hwnd {
+            crate::log!("snip did not get the foreground");
+        }
+    }
+}
+
+fn dpi_scale(p: POINT) -> f32 {
+    let (mut x, mut y) = (0, 0);
+    unsafe {
+        let m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+        if GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y).is_err() {
+            return 1.0;
+        }
+    }
+    x as f32 / BASE_DPI
+}
+
+pub fn color_text((r, g, b): (u8, u8, u8), hex: bool) -> String {
+    if hex {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    } else {
+        format!("RGB({r}, {g}, {b})")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: Area = Area {
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 800,
+    };
+    const WINDOW: Area = Area {
+        left: 100,
+        top: 100,
+        right: 500,
+        bottom: 400,
+    };
+
+    fn selector() -> Selector {
+        Selector::new(SCREEN, vec![WINDOW, SCREEN], (0, 0), 6)
+    }
+
+    fn click(s: &mut Selector, x: i32, y: i32) {
+        s.moved(x, y);
+        s.down(x, y);
+        s.up(x, y);
+    }
+
+    fn drag(s: &mut Selector, from: (i32, i32), to: (i32, i32)) {
+        s.moved(from.0, from.1);
+        s.down(from.0, from.1);
+        s.moved(to.0, to.1);
+        s.up(to.0, to.1);
+    }
+
+    #[test]
+    fn clicking_selects_the_window_under_the_mouse_or_the_whole_screen() {
+        let mut s = selector();
+        click(&mut s, 200, 200);
+        assert_eq!(s.shown(), Some(WINDOW));
+        let mut s = selector();
+        click(&mut s, 700, 700);
+        assert_eq!(s.shown(), Some(SCREEN));
+    }
+
+    #[test]
+    fn dragging_selects_both_end_pixels_in_any_direction() {
+        let mut s = selector();
+        drag(&mut s, (300, 250), (200, 150));
+        assert_eq!(
+            s.shown(),
+            Some(Area {
+                left: 200,
+                top: 150,
+                right: 301,
+                bottom: 251
+            })
+        );
+    }
+
+    #[test]
+    fn a_tiny_wobble_while_clicking_still_counts_as_a_click() {
+        let mut s = selector();
+        drag(&mut s, (200, 200), (202, 201));
+        assert_eq!(s.shown(), Some(WINDOW));
+    }
+
+    #[test]
+    fn corner_and_edge_grips_resize_and_the_middle_moves() {
+        let mut s = selector();
+        click(&mut s, 200, 200);
+        drag(&mut s, (500, 400), (550, 450));
+        assert_eq!(s.shown().map(|a| (a.right, a.bottom)), Some((550, 450)));
+        drag(&mut s, (300, 100), (300, 50));
+        assert_eq!(s.shown().map(|a| a.top), Some(50));
+        drag(&mut s, (300, 300), (310, 320));
+        assert_eq!(
+            s.shown(),
+            Some(Area {
+                left: 110,
+                top: 70,
+                right: 560,
+                bottom: 470
+            })
+        );
+    }
+
+    #[test]
+    fn moving_stops_at_the_screen_edge_without_shrinking() {
+        let mut s = selector();
+        click(&mut s, 200, 200);
+        drag(&mut s, (300, 300), (-500, -500));
+        assert_eq!(
+            s.shown(),
+            Some(Area {
+                left: 0,
+                top: 0,
+                right: 400,
+                bottom: 300
+            })
+        );
+    }
+
+    #[test]
+    fn arrow_keys_move_by_one_pixel_and_shift_resizes() {
+        let mut s = selector();
+        click(&mut s, 200, 200);
+        s.key(VK_RIGHT, false, false);
+        s.key(VK_DOWN, false, true);
+        assert_eq!(
+            s.shown(),
+            Some(Area {
+                left: 101,
+                top: 100,
+                right: 501,
+                bottom: 401
+            })
+        );
+    }
+
+    #[test]
+    fn right_click_first_goes_back_to_choosing_then_cancels() {
+        let mut s = selector();
+        click(&mut s, 200, 200);
+        assert_eq!(s.right_click(), None);
+        assert!(!s.has_selection());
+        assert_eq!(s.right_click(), Some(Action::Cancel));
+    }
+
+    #[test]
+    fn enter_and_double_click_copy_only_once_something_is_selected() {
+        let mut s = selector();
+        assert_eq!(s.key(VK_RETURN, false, false), None);
+        click(&mut s, 200, 200);
+        assert_eq!(s.double_click(200, 200), Some(Action::Copy));
+        assert_eq!(s.key(VK_RETURN, false, false), Some(Action::Copy));
+        assert_eq!(s.key(VK_S, true, false), Some(Action::Save));
+    }
+}

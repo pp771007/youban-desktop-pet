@@ -6,6 +6,7 @@ use std::path::Path;
 
 use petkit::pack::{PetPack, StateAnim};
 use petkit::states;
+use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget};
 use windows::Win32::Graphics::Gdi::{
@@ -13,9 +14,12 @@ use windows::Win32::Graphics::Gdi::{
     DeleteObject,
 };
 use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Com::{IStream, STREAM_SEEK_CUR};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
-use windows::core::{HSTRING, Result};
+use windows::core::{HSTRING, Interface, Result};
 
 /// 透明度低於這個（約 5%）的像素歸零：AI 圖外圍常有一大片 1～3% 的霧，看不到卻會撐大點擊範圍。
 const ALPHA_NOISE: u8 = 12;
@@ -320,8 +324,42 @@ impl Wic {
         }
     }
 
-    /// 把預乘 BGRA 的像素存成 PNG（截圖工具用）。
+    /// 把預乘 BGRA 的像素存成 PNG（截圖工具、區域截圖存檔用）。
     pub fn save_png(&self, path: &Path, width: u32, height: u32, pixels: &[u8]) -> Result<()> {
+        unsafe {
+            let stream = self.factory.CreateStream()?;
+            stream.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
+            self.encode_png(&stream.cast()?, width, height, pixels)
+        }
+    }
+
+    /// 同 `save_png`，但編成記憶體裡的 PNG（放進剪貼簿用）。
+    pub fn png_bytes(&self, width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>> {
+        unsafe {
+            let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
+            self.encode_png(&stream, width, height, pixels)?;
+            let mem = GetHGlobalFromStream(&stream)?;
+            let size = GlobalSize(mem);
+            let p = GlobalLock(mem) as *const u8;
+            if p.is_null() {
+                return Err(windows::core::Error::from_thread());
+            }
+            // 串流配的記憶體可能比寫進去的大：照目前的位置（寫到哪）截。
+            let mut pos = 0u64;
+            stream.Seek(0, STREAM_SEEK_CUR, Some(&mut pos))?;
+            let bytes = std::slice::from_raw_parts(p, (pos as usize).min(size)).to_vec();
+            let _ = GlobalUnlock(mem);
+            Ok(bytes)
+        }
+    }
+
+    unsafe fn encode_png(
+        &self,
+        stream: &IStream,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<()> {
         unsafe {
             let bitmap = self.factory.CreateBitmapFromMemory(
                 width,
@@ -330,12 +368,10 @@ impl Wic {
                 width * BYTES_PER_PIXEL,
                 pixels,
             )?;
-            let stream = self.factory.CreateStream()?;
-            stream.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
             let encoder = self
                 .factory
                 .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
-            encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            encoder.Initialize(stream, WICBitmapEncoderNoCache)?;
             let mut frame = None;
             let mut props = None;
             encoder.CreateNewFrame(&mut frame, &mut props)?;

@@ -1,0 +1,228 @@
+//! 區域截圖接進核心：全域快捷鍵、框選畫面的視窗程序、框完之後複製或存檔。
+
+use petkit::hotkey::Hotkey;
+use windows::Win32::Graphics::Gdi::ValidateRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
+
+use super::*;
+use crate::snip::{Outcome, Snip, SnipInput};
+use crate::snip_io;
+
+const SNIP_CLASS: PCWSTR = w!("YoubanDesktopPet.Snip");
+/// 全域快捷鍵的編號（`WM_HOTKEY` 帶回來的）。
+const HOTKEY_SNIP: i32 = 1;
+/// 按鍵訊息 lParam 的第 30 位元：按下前就已經是按著的（自動重複）。
+const KEY_WAS_DOWN: isize = 1 << 30;
+
+pub(super) fn register() -> Result<()> {
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let class = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            // 收雙擊：雙擊框裡面 = 複製。
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(snip_proc),
+            hInstance: instance,
+            lpszClassName: SNIP_CLASS,
+            ..Default::default()
+        };
+        if RegisterClassExW(&class) == 0 {
+            return Err(Error::from_thread());
+        }
+    }
+    Ok(())
+}
+
+fn key_down(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(i32::from(vk.0)) < 0 }
+}
+
+extern "system" fn snip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let (x, y) = client_xy(lparam);
+    let (x, y) = (x as i32, y as i32);
+    let input = match msg {
+        WM_LBUTTONDOWN => Some(SnipInput::Down(x, y)),
+        WM_MOUSEMOVE => Some(SnipInput::Move(x, y)),
+        WM_LBUTTONUP => Some(SnipInput::Up(x, y)),
+        WM_LBUTTONDBLCLK => Some(SnipInput::DoubleClick(x, y)),
+        WM_RBUTTONUP => Some(SnipInput::RightClick),
+        WM_KEYDOWN | WM_SYSKEYDOWN => Some(SnipInput::Key {
+            vk: wparam.0 as u16,
+            ctrl: key_down(VK_CONTROL),
+            shift: key_down(VK_SHIFT),
+            alt: key_down(VK_MENU),
+            repeat: lparam.0 & KEY_WAS_DOWN != 0,
+        }),
+        WM_PAINT => {
+            unsafe {
+                let _ = ValidateRect(Some(hwnd), None);
+            }
+            Some(SnipInput::Paint)
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_SETCURSOR => {
+            unsafe {
+                if let Ok(c) = LoadCursorW(None, crate::snip::cursor()) {
+                    SetCursor(Some(c));
+                }
+            }
+            return LRESULT(1);
+        }
+        _ => None,
+    };
+    match input {
+        Some(i) => {
+            push(Event::Snip(i));
+            LRESULT(0)
+        }
+        None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+impl App {
+    /// 照設定註冊截圖的全域快捷鍵（設定改了就重來）。註冊不到（被別的程式佔走）記進 log。
+    pub(super) fn sync_hotkeys(&mut self) {
+        let wanted = (self.config.snip_key, self.config.pin_key);
+        if self.hotkeys == Some(wanted) {
+            return;
+        }
+        self.hotkeys = Some(wanted);
+        for (id, key) in [(HOTKEY_SNIP, wanted.0)] {
+            unsafe {
+                let _ = UnregisterHotKey(Some(self.hwnd), id);
+            }
+            if let Some(key) = key {
+                self.register_hotkey(id, key);
+            }
+        }
+    }
+
+    fn register_hotkey(&self, id: i32, key: Hotkey) {
+        let result = unsafe { RegisterHotKey(Some(self.hwnd), id, key.modifiers(), key.key) };
+        match result {
+            Ok(()) => log!("hotkey {key} registered"),
+            Err(e) => log!("hotkey {key} unavailable: {e}"),
+        }
+    }
+
+    pub(super) fn hotkey(&mut self, id: i32) {
+        match id {
+            HOTKEY_SNIP => self.open_snip(),
+            _ => log!("unknown hotkey {id}"),
+        }
+    }
+
+    /// 開框選畫面：先拍下整個桌面（設定不拍桌寵就先把牠藏起來，拍完放回來）。
+    pub(super) fn open_snip(&mut self) {
+        if self.snip.is_some() {
+            log!("snip already open");
+            return;
+        }
+        self.menu = None;
+        let hidden = if self.config.snip_pet {
+            Vec::new()
+        } else {
+            snip_io::own_visible_windows()
+        };
+        for &h in &hidden {
+            unsafe {
+                let _ = ShowWindow(h, SW_HIDE);
+            }
+        }
+        snip_io::wait_for_compose();
+        let opened = snip_io::capture(self.config.snip_cursor).and_then(|shot| {
+            Snip::open(
+                &self.gfx,
+                SNIP_CLASS,
+                shot,
+                snip_io::targets(),
+                snip_io::monitors(),
+                self.palette,
+            )
+        });
+        for &h in &hidden {
+            unsafe {
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            }
+        }
+        match opened {
+            Ok(snip) => {
+                log!("snip opened");
+                self.snip = Some(snip);
+                // 自己也是蓋滿螢幕的最上層視窗：馬上排一次，牠的視窗都在它底下。
+                self.last_topmost = f64::NEG_INFINITY;
+            }
+            Err(e) => {
+                log!("snip failed: {e}");
+                self.snip_error("截圖打不開耶～", e);
+            }
+        }
+    }
+
+    pub(super) fn snip_input(&mut self, input: SnipInput) -> Result<()> {
+        let Some(snip) = self.snip.as_mut() else {
+            return Ok(());
+        };
+        let outcome = match snip.input(input) {
+            Ok(Some(outcome)) => outcome,
+            Ok(None) => return Ok(()),
+            Err(e) => {
+                log!("snip draw failed: {e}");
+                self.snip = None;
+                return Ok(());
+            }
+        };
+        self.snip = None;
+        match outcome {
+            Outcome::Cancel => log!("snip cancelled"),
+            Outcome::Copy(image) => {
+                let copied = self
+                    .wic
+                    .png_bytes(image.width as u32, image.height as u32, &image.pixels)
+                    .and_then(|png| snip_io::copy_image(self.hwnd, &image, png));
+                match copied {
+                    Ok(()) => log!("snip copied {}x{}", image.width, image.height),
+                    Err(e) => self.snip_error("剪貼簿被別的程式拿著，我放不進去耶～", e),
+                }
+            }
+            Outcome::Text(text) => match snip_io::copy_text(self.hwnd, &text) {
+                Ok(()) => log!("color copied {text}"),
+                Err(e) => self.snip_error("剪貼簿被別的程式拿著，我放不進去耶～", e),
+            },
+            Outcome::Save(image) => {
+                let name = format!("截圖_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+                match snip_io::ask_save_path(None, &name) {
+                    Ok(Some(path)) => {
+                        match self.wic.save_png(
+                            &path,
+                            image.width as u32,
+                            image.height as u32,
+                            &image.pixels,
+                        ) {
+                            Ok(()) => log!("snip saved {}", path.display()),
+                            Err(e) => self.snip_error("存不進去耶～換個資料夾試試看", e),
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => self.snip_error("存檔的視窗打不開耶～", e),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn snip_hwnd(&self) -> Option<HWND> {
+        self.snip.as_ref().map(Snip::hwnd)
+    }
+
+    fn snip_error(&mut self, title: &str, e: Error) {
+        log!("snip: {title} {e}");
+        self.enqueue_reply(
+            "core",
+            "info".into(),
+            Card::warning(title, Some(e.message())),
+        );
+    }
+}

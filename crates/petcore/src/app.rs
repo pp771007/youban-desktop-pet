@@ -77,6 +77,8 @@ use crate::window_restore::{self, WindowRestore};
 use crate::workspace_module::{self, WorkspaceModule};
 
 mod decide_glue;
+mod snip_glue;
+use crate::snip::{Snip, SnipInput};
 use decide_glue::{DecideSlot, NoteInput, PaperInput};
 use petkit::relay_log::RelayLog;
 
@@ -207,6 +209,7 @@ const MENU_PET_SETTINGS: u32 = 19;
 /// 打開點心、球那一層（本身不會被選到）。
 const MENU_PLAY: u32 = 20;
 const MENU_DECIDE: u32 = 21;
+const MENU_SNIP: u32 = 22;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 /// 提醒頁，並打開新增提醒的編輯框（`ui/app.js` 的 `ADD_REMINDER_PAGE`）。
@@ -256,6 +259,10 @@ enum Event {
     /// 幫我決定的便條紙、打開的紙條上的輸入。
     Note(NoteInput),
     Paper(PaperInput),
+    /// 截圖框選畫面上的滑鼠與鍵盤。
+    Snip(SnipInput),
+    /// 按了柚伴註冊的全域快捷鍵（編號）。
+    Hotkey(i32),
 }
 
 /// 頭上那塊給誰（`App::overhead`），排前面的先。輸了的：框留在佇列裡等（計時也停）、
@@ -308,6 +315,7 @@ fn push(event: Event) {
                     | Event::Hover
                     | Event::Card(Pointer::Move, ..)
                     | Event::Area(AreaInput::Move(..))
+                    | Event::Snip(SnipInput::Move(..))
                     | Event::MenuInput(_, MenuInput::Move(..))
             )
         };
@@ -543,6 +551,12 @@ struct App {
     gfx: Gfx,
     /// 正在畫範圍（設定程式按了「畫範圍」）。
     area_editor: Option<AreaEditor>,
+    snip: Option<Snip>,
+    /// 已經向系統註冊的（截圖, 釘圖）快捷鍵；設定改了才重新註冊。
+    hotkeys: Option<(
+        Option<petkit::hotkey::Hotkey>,
+        Option<petkit::hotkey::Hotkey>,
+    )>,
     /// 打開中的右鍵選單，與打開時列出的桌寵（選了第幾隻要對回 id）。
     menu: Option<PopupMenu>,
     menu_pets: Vec<PetChoice>,
@@ -708,6 +722,8 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         countdown: Countdown::new(&gfx, countdown_hwnd)?,
         gfx: gfx.clone(),
         area_editor: None,
+        snip: None,
+        hotkeys: None,
         menu: None,
         menu_pets: Vec::new(),
         focus_written: None,
@@ -717,6 +733,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
     };
     app.resize_window()?;
     app.restore_cards(saved_cards);
+    app.sync_hotkeys();
     if after_update {
         app.enqueue(
             "core",
@@ -1004,6 +1021,7 @@ fn create_windows() -> Result<Windows> {
     register_class(AREA_CLASS, Some(area_proc), IDC_CROSS)?;
     register_class(MENU_CLASS, Some(menu_proc), IDC_ARROW)?;
     decide_glue::register()?;
+    snip_glue::register()?;
     unsafe {
         TASKBAR_CREATED.store(
             RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -1187,6 +1205,10 @@ extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             }
             WM_RBUTTONUP => {
                 push(Event::Menu);
+                LRESULT(0)
+            }
+            WM_HOTKEY => {
+                push(Event::Hotkey(wparam.0 as i32));
                 LRESULT(0)
             }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -1486,6 +1508,8 @@ impl App {
                     result?
                 }
                 Event::Area(input) => self.area_input(input)?,
+                Event::Snip(input) => self.snip_input(input)?,
+                Event::Hotkey(id) => self.hotkey(id),
                 Event::ToyDown => self.toy_press = Some(cursor()),
                 Event::ToyUp => {
                     let pressed = self.toy_press.take().is_some();
@@ -1811,6 +1835,7 @@ impl App {
                     )?);
                 }
             }
+            ipc::CMD_SNIP => self.open_snip(),
             ipc::CMD_DRAW_AREA => {
                 let kind = if v["kind"].as_str() == Some(ipc::AREA_ALLOWED) {
                     AreaKind::Allowed
@@ -1987,6 +2012,7 @@ impl App {
                 Item::entry(MENU_HIDE_PET, "隱藏桌寵", Icon::EyeOff)
             },
         );
+        entries.insert(2, Item::entry(MENU_SNIP, "截圖", Icon::Screenshot));
         if !self.user_hidden {
             entries.push(Entry::Item(Item {
                 id: MENU_PLAY,
@@ -2121,6 +2147,7 @@ impl App {
             MENU_FEED => self.spawn_toy(false),
             MENU_BALL => self.spawn_toy(true),
             MENU_DECIDE => self.open_decide(),
+            MENU_SNIP => self.open_snip(),
             MENU_HIDE_PET => self.set_user_hidden(true),
             MENU_SHOW_PET => self.set_user_hidden(false),
             id if (MENU_PET_BASE..crate::modules::MENU_BASE).contains(&id) => {
@@ -2232,9 +2259,10 @@ impl App {
     fn update_hidden(&mut self, now: f64) -> bool {
         if now - self.last_busy_check >= BUSY_CHECK_SECS {
             self.last_busy_check = now;
-            // 自己的畫範圍畫面也是蓋滿螢幕的最上層視窗，會被系統當成全螢幕程式：畫的時候不躲。
+            // 自己的畫範圍、截圖畫面也是蓋滿螢幕的最上層視窗，會被系統當成全螢幕程式：開著的時候不躲。
             self.fullscreen = self.config.hide_in_fullscreen
                 && self.area_editor.is_none()
+                && self.snip.is_none()
                 && platforms::user_is_busy();
             let hide = self.fullscreen || self.user_hidden;
             if hide != self.hidden {
@@ -2306,6 +2334,8 @@ impl App {
             .chain([self.critter_hwnd, self.countdown.hwnd(), self.card_hwnd])
             .chain(note)
             .chain(menu)
+            // 截圖的框選畫面蓋在所有東西上面（桌寵要不要截進去，在拍的那一刻已經決定了）。
+            .chain(self.snip_hwnd())
         {
             unsafe {
                 let _ = SetWindowPos(
@@ -3423,6 +3453,7 @@ impl App {
         if old.color_scheme != self.config.color_scheme {
             self.refresh_palette();
         }
+        self.sync_hotkeys();
         if old.pet != self.config.pet {
             // 動作圖還沒下載的話，等背景下載好（`Event::PetDownloaded`）再換。
             if !pet_download::must_download_first(&self.pets_dir.join(&self.config.pet)) {

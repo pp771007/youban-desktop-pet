@@ -10,6 +10,7 @@ use std::path::Path;
 use chrono::NaiveTime;
 use serde::{Deserialize, Serialize};
 
+use crate::hotkey::Hotkey;
 use crate::relay_log;
 use crate::reminders::Style;
 use crate::weather::Source;
@@ -21,6 +22,10 @@ const DEFAULT_WEATHER_TOMORROW_AT: (u32, u32) = (20, 0);
 /// 休息提醒預設連續用多久提醒一次（分鐘）：研究上每坐 30 分鐘起來走幾分鐘，降血糖、血壓的效果最好，
 /// 拉到一小時就差很多。
 pub const DEFAULT_REST_EVERY_MINUTES: u32 = 30;
+
+/// 截圖、釘圖的預設快捷鍵：單按一個鍵最快，F1、F3 平常很少用到。
+pub const DEFAULT_SNIP_KEY: Hotkey = Hotkey::plain(0x70);
+pub const DEFAULT_PIN_KEY: Hotkey = Hotkey::plain(0x72);
 
 pub const DEFAULT_PET: &str = "capybara";
 /// 中尺寸：桌寵身高 128 DIP（100% 縮放時 128 像素）。
@@ -123,6 +128,12 @@ pub struct Config {
     pub relay_keep_days: u32,
     pub relay_max_entries: u32,
     pub features: Features,
+    /// 區域截圖、把圖釘在螢幕上的快捷鍵；`None` = 不用快捷鍵（右鍵選單照樣有）。
+    pub snip_key: Option<Hotkey>,
+    pub pin_key: Option<Hotkey>,
+    /// 截圖時桌寵（連同牠的泡泡、點心）、滑鼠游標要不要一起截進去。
+    pub snip_pet: bool,
+    pub snip_cursor: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +296,10 @@ impl Default for Config {
             relay_keep_days: relay_log::DEFAULT_KEEP_DAYS,
             relay_max_entries: relay_log::DEFAULT_MAX_ENTRIES,
             features: Features::default(),
+            snip_key: Some(DEFAULT_SNIP_KEY),
+            pin_key: Some(DEFAULT_PIN_KEY),
+            snip_pet: true,
+            snip_cursor: false,
         }
     }
 }

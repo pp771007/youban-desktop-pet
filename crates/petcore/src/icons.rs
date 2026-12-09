@@ -60,6 +60,8 @@ pub enum Icon {
     WindowPin,
     WindowReturn,
     Droplet,
+    Save,
+    Screenshot,
 }
 
 impl Icon {
@@ -103,6 +105,8 @@ impl Icon {
             Icon::WindowPin => include_str!("../../petsettings/ui/icons/window-pin.svg"),
             Icon::WindowReturn => include_str!("../../petsettings/ui/icons/window-return.svg"),
             Icon::Droplet => include_str!("../../petsettings/ui/icons/droplet.svg"),
+            Icon::Save => include_str!("../../petsettings/ui/icons/save.svg"),
+            Icon::Screenshot => include_str!("../../petsettings/ui/icons/screenshot.svg"),
         }
     }
 }
