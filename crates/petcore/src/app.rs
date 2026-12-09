@@ -561,6 +561,8 @@ struct App {
     /// 正在畫範圍（設定程式按了「畫範圍」）。
     area_editor: Option<AreaEditor>,
     snip: Option<Snip>,
+    /// 標註上次用的顏色粗細：這次打開柚伴期間沿用（不存檔）。
+    snip_style: crate::snip_mark::Style,
     /// 釘在螢幕上的圖（`pin_glue`）。
     pins: Vec<crate::pin::Pin>,
     /// 打開中的右鍵選單是對著哪一張釘圖開的（視窗代號）；桌寵的選單是 `None`。
@@ -739,6 +741,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         gfx: gfx.clone(),
         area_editor: None,
         snip: None,
+        snip_style: Default::default(),
         pins: Vec::new(),
         menu_pin: None,
         hotkeys: None,

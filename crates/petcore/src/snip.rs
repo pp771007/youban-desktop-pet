@@ -5,6 +5,7 @@
 //! - 還沒選好時旁邊有放大鏡，看得到座標與那一點的顏色（C 複製色碼、Shift 換寫法）。
 //! - Enter／雙擊／Ctrl+C 複製，Ctrl+S 存檔，釘圖快捷鍵把選好的那塊原地釘在螢幕上（`pin`）；
 //!   右鍵：選好了是重選，還沒選是取消；Esc 取消。
+//! - 選好之後可以在上面標註（`snip_mark`）：Ctrl+Z 復原、Ctrl+Y 重做；複製、存檔、釘起來的都是標註過的圖。
 //!
 //! 框選的規則（`Selector`）不碰視窗，可以直接測；畫面在 `snip_paint`。
 
@@ -22,7 +23,8 @@ use windows::core::{BOOL, PCWSTR, Result, w};
 
 use crate::render::Gfx;
 use crate::snip_io::{Image, Shot};
-use crate::snip_paint::{SnipPainter, SnipScene, Tool};
+use crate::snip_mark::{Annotator, Kind, MosaicCache, Style};
+use crate::snip_paint::{Row, SnipPainter, SnipScene, Tool};
 use crate::theme::Palette;
 
 /// 按下後移動超過這麼多像素才算拖曳（不然算點一下，選滑鼠下的那個視窗）。
@@ -41,9 +43,11 @@ const VK_RIGHT: u16 = 0x27;
 const VK_DOWN: u16 = 0x28;
 const VK_C: u16 = 0x43;
 const VK_S: u16 = 0x53;
+const VK_Y: u16 = 0x59;
+const VK_Z: u16 = 0x5A;
 
 /// 框選畫面收到的滑鼠與鍵盤（滑鼠是視窗內座標）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnipInput {
     Down(i32, i32),
     Move(i32, i32),
@@ -60,6 +64,10 @@ pub enum SnipInput {
     },
     /// 視窗要重畫（被蓋住又露出來）。
     Paint,
+    /// 文字標註打進來的字、輸入法還在組的字、輸入法選定的字。
+    Text(String),
+    Composing(String),
+    Composed(String),
 }
 
 /// 框選結束：要做什麼。
@@ -436,6 +444,10 @@ pub struct Snip {
     hex: bool,
     hover_tool: Option<Tool>,
     pressed_tool: Option<Tool>,
+    annotator: Annotator,
+    mosaic: MosaicCache,
+    /// 輸出標註過的圖時用（在記憶體裡畫一張）。
+    gfx: Gfx,
     /// 框選畫面自己的繪圖工廠，不用全程式共用那個：工廠會把顯示卡的資源（整個桌面那麼大）一直留著重用，
     /// 共用的話關掉框選畫面之後還佔著上百 MB；自己一個的話關掉時跟著整個丟掉（實測）。
     /// 放在最後一個欄位：其他東西先放掉。
@@ -445,14 +457,20 @@ pub struct Snip {
 thread_local! {
     /// 框選畫面現在該用的游標（WM_SETCURSOR 讀）。
     static CURSOR: std::cell::Cell<PCWSTR> = const { std::cell::Cell::new(IDC_CROSS) };
+    /// 文字標註的游標（視窗座標的左、上、下），視窗程序拿來放輸入法的選字窗。
+    static CARET: std::cell::Cell<(i32, i32, i32)> = const { std::cell::Cell::new((0, 0, 0)) };
 }
 
 pub fn cursor() -> PCWSTR {
     CURSOR.get()
 }
 
+pub fn caret() -> (i32, i32, i32) {
+    CARET.get()
+}
+
 impl Snip {
-    /// `targets` 與 `monitors` 是虛擬桌面座標，這裡換成視窗內座標。
+    /// `targets` 與 `monitors` 是虛擬桌面座標，這裡換成視窗內座標。`style` 是上次標註用的顏色粗細。
     pub fn open(
         gfx: &Gfx,
         class: PCWSTR,
@@ -460,6 +478,7 @@ impl Snip {
         targets: Vec<Area>,
         monitors: Vec<Area>,
         palette: Palette,
+        style: Style,
     ) -> Result<Self> {
         let (ox, oy) = (shot.origin.x, shot.origin.y);
         let local = |a: &Area| Area {
@@ -514,6 +533,9 @@ impl Snip {
             hex: true,
             hover_tool: None,
             pressed_tool: None,
+            annotator: Annotator::new(style),
+            mosaic: MosaicCache::default(),
+            gfx: gfx.clone(),
         };
         // 先藏著畫好第一張再露出來：不然會先閃一下空白的視窗。
         let cloak = |on: bool| unsafe {
@@ -541,12 +563,54 @@ impl Snip {
         self.hwnd
     }
 
+    /// 標註用的顏色粗細（下次打開時沿用）。
+    pub fn style(&self) -> Style {
+        self.annotator.style
+    }
+
+    /// 拿著標註工具、框也選好了：在框上拖曳是畫，不是拉框。
+    fn marking(&self) -> bool {
+        self.annotator.tool.is_some() && self.selector.is_selected()
+    }
+
     pub fn input(&mut self, input: SnipInput) -> Result<Option<Outcome>> {
+        let marking = self.marking();
         let action = match input {
             SnipInput::Paint => None,
+            SnipInput::Text(s) => {
+                self.annotator.insert(&s);
+                None
+            }
+            SnipInput::Composing(s) => {
+                self.annotator.set_comp(&s);
+                None
+            }
+            SnipInput::Composed(s) => {
+                self.annotator.set_comp("");
+                self.annotator.insert(&s);
+                None
+            }
             SnipInput::Move(x, y) => {
-                self.selector.moved(x, y);
                 self.hover_tool = self.tool_at(x, y);
+                if self.annotator.drawing() {
+                    self.selector.cursor = (x, y);
+                    self.annotator.moved((x as f32, y as f32));
+                    self.annotator
+                        .refresh_mosaic(&self.shot.image, &mut self.mosaic);
+                } else {
+                    self.selector.moved(x, y);
+                }
+                None
+            }
+            // 雙擊的第二下取代了按下：畫畫時連點兩下也要算兩筆。
+            SnipInput::Down(x, y) | SnipInput::DoubleClick(x, y)
+                if marking && self.tool_at(x, y).is_none() =>
+            {
+                self.annotator
+                    .down((x as f32, y as f32), self.scale_at(x, y));
+                unsafe {
+                    SetCapture(self.hwnd);
+                }
                 None
             }
             SnipInput::Down(x, y) => {
@@ -564,8 +628,16 @@ impl Snip {
                     let _ = ReleaseCapture();
                 }
                 match self.pressed_tool.take() {
-                    Some(tool) if self.tool_at(x, y) == Some(tool) => Some(tool.action()),
+                    Some(tool) if self.tool_at(x, y) == Some(tool) => self.press(tool),
                     Some(_) => None,
+                    None if self.annotator.drawing() => {
+                        let p = (x as f32, y as f32);
+                        self.annotator.moved(p);
+                        self.annotator
+                            .refresh_mosaic(&self.shot.image, &mut self.mosaic);
+                        self.annotator.up(p);
+                        None
+                    }
                     None => {
                         self.selector.up(x, y);
                         None
@@ -576,7 +648,41 @@ impl Snip {
                 Some(_) => None,
                 None => self.selector.double_click(x, y),
             },
-            SnipInput::RightClick => self.selector.right_click(),
+            SnipInput::RightClick => {
+                if self.annotator.back() {
+                    None
+                } else {
+                    self.selector.right_click()
+                }
+            }
+            // 打字中：按鍵都是給字的（Enter、Esc 是打完，不是複製、取消）。
+            SnipInput::Key { vk, .. } if self.annotator.typing().is_some() => {
+                self.annotator.text_key(vk);
+                None
+            }
+            SnipInput::Key {
+                vk: VK_Z,
+                ctrl: true,
+                shift: false,
+                ..
+            } => {
+                self.annotator.undo();
+                None
+            }
+            SnipInput::Key {
+                vk: VK_Y,
+                ctrl: true,
+                ..
+            }
+            | SnipInput::Key {
+                vk: VK_Z,
+                ctrl: true,
+                shift: true,
+                ..
+            } => {
+                self.annotator.redo();
+                None
+            }
             SnipInput::Key {
                 vk: VK_SHIFT,
                 repeat: false,
@@ -599,9 +705,9 @@ impl Snip {
                 None
             }
             Some(Action::Cancel) => Some(Outcome::Cancel),
-            Some(Action::Copy) => self.cropped().map(Outcome::Copy),
-            Some(Action::Save) => self.cropped().map(Outcome::Save),
-            Some(Action::Pin) => self.pinned(),
+            Some(Action::Copy) => self.output()?.map(Outcome::Copy),
+            Some(Action::Save) => self.output()?.map(Outcome::Save),
+            Some(Action::Pin) => self.pinned()?,
             Some(Action::CopyColor) => {
                 let (x, y) = self.selector.cursor;
                 self.shot
@@ -617,31 +723,61 @@ impl Snip {
         Ok(outcome)
     }
 
-    fn cropped(&self) -> Option<Image> {
-        self.selector.shown().map(|a| self.shot.image.crop(&a))
+    /// 工具列的標註按鈕在這裡處理；收尾的交給外面。
+    fn press(&mut self, tool: Tool) -> Option<Action> {
+        let ann = &mut self.annotator;
+        match tool {
+            Tool::Mark(kind) => ann.pick(kind),
+            Tool::Undo => ann.undo(),
+            Tool::Redo => ann.redo(),
+            Tool::Size(i) => ann.style.size = i,
+            Tool::Color(i) => ann.style.color = i,
+            Tool::Pin | Tool::Save | Tool::Cancel | Tool::Copy => return tool.action(),
+        }
+        None
+    }
+
+    /// 選好的那塊；有標註就畫上去（打到一半的字也算）。
+    fn output(&mut self) -> Result<Option<Image>> {
+        self.annotator.finish();
+        let Some(area) = self.selector.shown() else {
+            return Ok(None);
+        };
+        if self.annotator.is_empty() {
+            return Ok(Some(self.shot.image.crop(&area)));
+        }
+        crate::snip_paint::compose(&self.gfx, &self.shot.image, &area, &self.annotator).map(Some)
     }
 
     /// 釘圖快捷鍵：選好了就釘，還沒選好不理。
-    pub fn pin(&mut self) -> Option<Outcome> {
+    pub fn pin(&mut self) -> Result<Option<Outcome>> {
         if self.selector.is_selected() {
             self.pinned()
         } else {
-            None
+            Ok(None)
         }
     }
 
-    fn pinned(&self) -> Option<Outcome> {
-        let area = self.selector.shown()?;
+    fn pinned(&mut self) -> Result<Option<Outcome>> {
+        let Some(area) = self.selector.shown() else {
+            return Ok(None);
+        };
         let at = POINT {
             x: self.shot.origin.x + area.left,
             y: self.shot.origin.y + area.top,
         };
-        Some(Outcome::Pin(self.shot.image.crop(&area), at))
+        Ok(self.output()?.map(|image| Outcome::Pin(image, at)))
     }
 
     fn update_cursor(&self) {
         let shape = if self.hover_tool.is_some() {
             IDC_HAND
+        } else if self.marking() {
+            if self.annotator.tool == Some(Kind::Text) {
+                IDC_IBEAM
+            } else {
+                IDC_CROSS
+            }
         } else {
             self.selector.cursor_shape()
         };
@@ -669,7 +805,7 @@ impl Snip {
     }
 
     /// 工具列擺在哪裡（選好了才有）。
-    fn toolbar(&self) -> Vec<(Tool, D2D_RECT_F)> {
+    fn toolbar(&self) -> Vec<Row> {
         if !self.selector.has_selection() {
             return Vec::new();
         }
@@ -678,13 +814,14 @@ impl Snip {
         };
         let monitor = self.monitor_of(sel.right - 1, sel.bottom - 1);
         let scale = self.scale_at(sel.right - 1, sel.bottom - 1);
-        crate::snip_paint::toolbar_layout(&sel, &monitor, scale)
+        crate::snip_paint::toolbar_layout(&sel, &monitor, scale, self.annotator.tool)
     }
 
     fn tool_at(&self, x: i32, y: i32) -> Option<Tool> {
         let (x, y) = (x as f32, y as f32);
         self.toolbar()
             .into_iter()
+            .flat_map(|row| row.buttons)
             .find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
             .map(|(t, _)| t)
     }
@@ -701,6 +838,7 @@ impl Snip {
             hex: self.hex,
             toolbar: self.toolbar(),
             hover_tool: self.hover_tool,
+            annotator: &self.annotator,
             monitor: self.monitor_of(x, y),
             scale: self.scale_at(x, y),
             palette: &self.palette,
@@ -722,6 +860,9 @@ impl Snip {
             .take()
             .expect("painter is put back after each draw");
         let result = painter.paint(&rt, &self.scene());
+        if let Some(c) = painter.caret {
+            CARET.set((c.left as i32, c.top as i32, c.bottom as i32));
+        }
         self.painter = Some(painter);
         // 顯示卡被重設（換驅動、從睡眠醒來）：下一次重做畫布。
         if let Err(e) = &result

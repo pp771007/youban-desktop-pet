@@ -37,6 +37,7 @@ mod slicer;
 mod snapshot;
 mod snip;
 mod snip_io;
+mod snip_mark;
 mod snip_paint;
 mod soak;
 mod sprites;

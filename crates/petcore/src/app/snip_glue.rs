@@ -6,6 +6,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 
+use super::ime::{self, Typed};
 use super::*;
 use crate::snip::{Outcome, Snip, SnipInput};
 use crate::snip_io::{self, Image};
@@ -42,7 +43,22 @@ fn key_down(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> boo
     unsafe { GetKeyState(i32::from(vk.0)) < 0 }
 }
 
+impl From<Typed> for SnipInput {
+    fn from(t: Typed) -> Self {
+        match t {
+            Typed::Text(s) => SnipInput::Text(s),
+            Typed::Composing(s) => SnipInput::Composing(s),
+            Typed::Composed(s) => SnipInput::Composed(s),
+        }
+    }
+}
+
 extern "system" fn snip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if let Some(r) = ime::message(hwnd, msg, wparam, lparam, crate::snip::caret(), |t| {
+        push(Event::Snip(t.into()))
+    }) {
+        return r;
+    }
     let (x, y) = client_xy(lparam);
     let (x, y) = (x as i32, y as i32);
     let input = match msg {
@@ -184,6 +200,7 @@ impl App {
                 snip_io::targets(),
                 snip_io::monitors(),
                 self.palette,
+                self.snip_style,
             )
         });
         for &h in &hidden {
@@ -209,16 +226,19 @@ impl App {
         let Some(snip) = self.snip.as_mut() else {
             return Ok(());
         };
-        let outcome = match snip.input(input) {
+        let result = snip.input(input);
+        if !matches!(result, Ok(None)) {
+            self.snip_style = snip.style();
+            self.snip = None;
+        }
+        let outcome = match result {
             Ok(Some(outcome)) => outcome,
             Ok(None) => return Ok(()),
             Err(e) => {
-                log!("snip draw failed: {e}");
-                self.snip = None;
+                self.snip_error("截圖畫面出錯了耶～再截一次看看", e);
                 return Ok(());
             }
         };
-        self.snip = None;
         self.snip_outcome(outcome);
         Ok(())
     }

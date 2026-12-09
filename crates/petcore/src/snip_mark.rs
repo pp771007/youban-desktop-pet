@@ -1,0 +1,646 @@
+//! 截圖的標註：矩形、橢圓、箭頭、畫筆、螢光筆、馬賽克、文字；顏色與粗細；復原、重做。
+//! 座標都是拍下來那張圖的實體像素（跟框選一樣），畫的時候只露出框選的那塊。
+//!
+//! 選了工具之後在框裡拖曳就是畫（框不能再拉）；再點一次同一個工具或按右鍵放下工具，回到調整框。
+//! 文字：點一下開始打（輸入法組字中的字畫在原地），Enter、Esc 或點別的地方打完；只有一行。
+//!
+//! 規則不碰視窗，可以直接測；怎麼畫在 `snip_paint`。
+
+use std::collections::HashMap;
+
+use petkit::config::Area;
+
+use crate::snip_io::Image;
+use crate::text_line::TextLine;
+use crate::theme::Rgba;
+
+/// 工具列上的標註工具（由左到右）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Rect,
+    Ellipse,
+    Arrow,
+    Pen,
+    Marker,
+    Mosaic,
+    Text,
+}
+
+pub const KINDS: [Kind; 7] = [
+    Kind::Rect,
+    Kind::Ellipse,
+    Kind::Arrow,
+    Kind::Pen,
+    Kind::Marker,
+    Kind::Mosaic,
+    Kind::Text,
+];
+
+impl Kind {
+    /// 有顏色可以選（馬賽克的顏色來自底下的畫面）。
+    pub fn has_color(self) -> bool {
+        self != Kind::Mosaic
+    }
+}
+
+const fn rgb(hex: u32) -> Rgba {
+    Rgba {
+        r: ((hex >> 16) & 0xFF) as f32 / 255.0,
+        g: ((hex >> 8) & 0xFF) as f32 / 255.0,
+        b: (hex & 0xFF) as f32 / 255.0,
+        a: 1.0,
+    }
+}
+
+/// 標註的顏色：截圖上什麼底色都要有一個跳得出來的，不跟深淺色主題走。
+pub const COLORS: [Rgba; 6] = [
+    rgb(0xE53935),
+    rgb(0xFDD835),
+    rgb(0x43A047),
+    rgb(0x1E88E5),
+    rgb(0x212121),
+    rgb(0xFFFFFF),
+];
+/// 粗細三段（小、中、大），各工具的實際大小（DIP，乘上螢幕縮放比例）。
+pub const SIZES: usize = 3;
+const STROKE_DIP: [f32; SIZES] = [2.0, 4.0, 7.0];
+const MARKER_DIP: [f32; SIZES] = [10.0, 18.0, 28.0];
+const TEXT_DIP: [f32; SIZES] = [16.0, 22.0, 32.0];
+const MOSAIC_DIP: [f32; SIZES] = [8.0, 14.0, 22.0];
+/// 螢光筆蓋上去的透明度：底下的字還看得到。
+pub const MARKER_ALPHA: f32 = 0.4;
+/// 拖不到這麼大的矩形、橢圓、箭頭、馬賽克當成手滑，不留。
+const MIN_SHAPE_PX: f32 = 3.0;
+/// 一段文字最多幾個字。
+const TEXT_MAX_CHARS: usize = 100;
+/// 箭頭的頭：長度是線寬的幾倍再加多少、寬度是長度的幾倍。
+const ARROW_HEAD_PER_WIDTH: f32 = 3.0;
+const ARROW_HEAD_MIN_PX: f32 = 8.0;
+const ARROW_HEAD_SPREAD: f32 = 0.6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Style {
+    /// `COLORS` 的第幾個。
+    pub color: usize,
+    /// 小、中、大的第幾段。
+    pub size: usize,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self { color: 0, size: 1 }
+    }
+}
+
+pub type Point = (f32, f32);
+
+/// 馬賽克的一格：範圍（已經切到馬賽克的框裡）與那一格的平均顏色。
+pub type Cell = (Area, (u8, u8, u8));
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    Rect {
+        a: Point,
+        b: Point,
+    },
+    Ellipse {
+        a: Point,
+        b: Point,
+    },
+    Arrow {
+        from: Point,
+        to: Point,
+    },
+    /// 畫筆、螢光筆走過的點。
+    Stroke {
+        points: Vec<Point>,
+        marker: bool,
+    },
+    Mosaic {
+        a: (i32, i32),
+        b: (i32, i32),
+        block: i32,
+        cells: Vec<Cell>,
+    },
+    Text {
+        at: Point,
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub shape: Shape,
+    pub color: Rgba,
+    /// 線寬；文字是字的大小。
+    pub width: f32,
+}
+
+/// 正在打的字：點下去的位置（字的左上角）與那一行。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Typing {
+    pub at: Point,
+    pub line: TextLine,
+    scale: f32,
+}
+
+pub struct Annotator {
+    pub tool: Option<Kind>,
+    pub style: Style,
+    marks: Vec<Mark>,
+    undone: Vec<Mark>,
+    drawing: Option<Mark>,
+    typing: Option<Typing>,
+}
+
+impl Annotator {
+    pub fn new(style: Style) -> Self {
+        Self {
+            tool: None,
+            style,
+            marks: Vec::new(),
+            undone: Vec::new(),
+            drawing: None,
+            typing: None,
+        }
+    }
+
+    /// 要畫的標註：畫好的加上正在畫的。
+    pub fn marks(&self) -> impl Iterator<Item = &Mark> {
+        self.marks.iter().chain(&self.drawing)
+    }
+
+    pub fn typing(&self) -> Option<&Typing> {
+        self.typing.as_ref()
+    }
+
+    /// 正在打字的話，字的顏色與大小（跟著現在選的走：打到一半換顏色也算數）。
+    pub fn typing_style(&self) -> Option<(Rgba, f32)> {
+        self.typing.as_ref().map(|t| {
+            (
+                COLORS[self.style.color],
+                TEXT_DIP[self.style.size] * t.scale,
+            )
+        })
+    }
+
+    pub fn drawing(&self) -> bool {
+        self.drawing.is_some()
+    }
+
+    /// 什麼都沒畫：輸出時直接切原圖。
+    pub fn is_empty(&self) -> bool {
+        self.marks.is_empty()
+            && self.drawing.is_none()
+            && self.typing.as_ref().is_none_or(|t| t.line.is_empty())
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.marks.is_empty() || self.typing.is_some()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.undone.is_empty()
+    }
+
+    /// 點工具列上的標註工具：同一個再點一次是放下。
+    pub fn pick(&mut self, kind: Kind) {
+        self.finish_text();
+        self.tool = if self.tool == Some(kind) {
+            None
+        } else {
+            Some(kind)
+        };
+    }
+
+    /// 右鍵：打字中是打完，拿著工具是放下；都不是回傳 `false`（交給框選）。
+    pub fn back(&mut self) -> bool {
+        if self.typing.is_some() {
+            self.finish_text();
+        } else if self.tool.is_some() {
+            self.tool = None;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub fn down(&mut self, (x, y): Point, scale: f32) {
+        self.finish_text();
+        let Some(kind) = self.tool else {
+            return;
+        };
+        let size = self.style.size;
+        let color = COLORS[self.style.color];
+        let p = (x, y);
+        let (shape, width) = match kind {
+            Kind::Rect => (Shape::Rect { a: p, b: p }, STROKE_DIP[size] * scale),
+            Kind::Ellipse => (Shape::Ellipse { a: p, b: p }, STROKE_DIP[size] * scale),
+            Kind::Arrow => (Shape::Arrow { from: p, to: p }, STROKE_DIP[size] * scale),
+            Kind::Pen | Kind::Marker => {
+                let marker = kind == Kind::Marker;
+                let dip = if marker { MARKER_DIP } else { STROKE_DIP };
+                (
+                    Shape::Stroke {
+                        points: vec![p],
+                        marker,
+                    },
+                    dip[size] * scale,
+                )
+            }
+            Kind::Mosaic => {
+                let at = (x as i32, y as i32);
+                (
+                    Shape::Mosaic {
+                        a: at,
+                        b: at,
+                        block: ((MOSAIC_DIP[size] * scale).round() as i32).max(2),
+                        cells: Vec::new(),
+                    },
+                    0.0,
+                )
+            }
+            Kind::Text => {
+                self.typing = Some(Typing {
+                    at: p,
+                    line: TextLine::new(TEXT_MAX_CHARS),
+                    scale,
+                });
+                return;
+            }
+        };
+        self.drawing = Some(Mark {
+            shape,
+            color,
+            width,
+        });
+    }
+
+    pub fn moved(&mut self, p: Point) {
+        let Some(m) = self.drawing.as_mut() else {
+            return;
+        };
+        match &mut m.shape {
+            Shape::Rect { b, .. } | Shape::Ellipse { b, .. } => *b = p,
+            Shape::Arrow { to, .. } => *to = p,
+            Shape::Stroke { points, .. } => {
+                let last = *points.last().expect("starts with one point");
+                if (p.0 - last.0).abs() >= 1.0 || (p.1 - last.1).abs() >= 1.0 {
+                    points.push(p);
+                }
+            }
+            Shape::Mosaic { b, .. } => *b = (p.0 as i32, p.1 as i32),
+            Shape::Text { .. } => {}
+        }
+    }
+
+    /// 放開：夠大的留下來（畫筆點一下也算，是一個點）。
+    pub fn up(&mut self, p: Point) {
+        self.moved(p);
+        let Some(m) = self.drawing.take() else {
+            return;
+        };
+        let big = |a: Point, b: Point| {
+            (a.0 - b.0).abs() >= MIN_SHAPE_PX && (a.1 - b.1).abs() >= MIN_SHAPE_PX
+        };
+        let keep = match &m.shape {
+            Shape::Rect { a, b } | Shape::Ellipse { a, b } => big(*a, *b),
+            Shape::Arrow { from, to } => length(*from, *to) >= MIN_SHAPE_PX,
+            Shape::Mosaic { a, b, .. } => big((a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32)),
+            Shape::Stroke { .. } | Shape::Text { .. } => true,
+        };
+        if keep {
+            self.add(m);
+        }
+    }
+
+    /// 正在拉的馬賽克重算格子（框變了才會呼叫）。
+    pub fn refresh_mosaic(&mut self, image: &Image, cache: &mut MosaicCache) {
+        if let Some(Mark {
+            shape: Shape::Mosaic { a, b, block, cells },
+            ..
+        }) = self.drawing.as_mut()
+        {
+            *cells = cache.cells(image, &Area::from_corners(*a, *b), *block);
+        }
+    }
+
+    pub fn insert(&mut self, s: &str) {
+        if let Some(t) = self.typing.as_mut() {
+            t.line.insert(s);
+        }
+    }
+
+    pub fn set_comp(&mut self, s: &str) {
+        if let Some(t) = self.typing.as_mut() {
+            t.line.set_comp(s);
+        }
+    }
+
+    /// 打字中的按鍵（字本身從 WM_CHAR 進來）：Enter、Esc 打完。
+    pub fn text_key(&mut self, vk: u16) {
+        let Some(t) = self.typing.as_mut() else {
+            return;
+        };
+        match vk {
+            VK_BACK => {
+                t.line.backspace();
+            }
+            VK_DELETE => t.line.delete(),
+            VK_LEFT => t.line.left(),
+            VK_RIGHT => t.line.right(),
+            VK_HOME => t.line.home(),
+            VK_END => t.line.end(),
+            VK_RETURN | VK_ESCAPE => self.finish_text(),
+            _ => {}
+        }
+    }
+
+    /// 打完：有字就變成一個標註。
+    pub fn finish_text(&mut self) {
+        let Some(mut t) = self.typing.take() else {
+            return;
+        };
+        t.line.set_comp("");
+        let text = t.line.take();
+        if text.is_empty() {
+            return;
+        }
+        let mark = Mark {
+            shape: Shape::Text { at: t.at, text },
+            color: COLORS[self.style.color],
+            width: TEXT_DIP[self.style.size] * t.scale,
+        };
+        self.add(mark);
+    }
+
+    /// 復原：打到一半的字整段不要；不然拿掉最後一個標註。
+    pub fn undo(&mut self) {
+        if self.typing.take().is_some() {
+            return;
+        }
+        if let Some(m) = self.marks.pop() {
+            self.undone.push(m);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        self.finish_text();
+        if let Some(m) = self.undone.pop() {
+            self.marks.push(m);
+        }
+    }
+
+    /// 要輸出了：打到一半的字算數，拖到一半的不算。
+    pub fn finish(&mut self) {
+        self.finish_text();
+        self.drawing = None;
+    }
+
+    fn add(&mut self, m: Mark) {
+        self.marks.push(m);
+        self.undone.clear();
+    }
+}
+
+const VK_BACK: u16 = 0x08;
+const VK_RETURN: u16 = 0x0D;
+const VK_ESCAPE: u16 = 0x1B;
+const VK_END: u16 = 0x23;
+const VK_HOME: u16 = 0x24;
+const VK_LEFT: u16 = 0x25;
+const VK_RIGHT: u16 = 0x27;
+const VK_DELETE: u16 = 0x2E;
+
+fn length(a: Point, b: Point) -> f32 {
+    ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
+}
+
+/// 箭頭的頭：尖端、左右兩個角。線寬越粗頭越大，但不會比整支箭頭長。
+pub fn arrow_head(from: Point, to: Point, width: f32) -> Option<[Point; 3]> {
+    let len = length(from, to);
+    if len < f32::EPSILON {
+        return None;
+    }
+    let head = (width * ARROW_HEAD_PER_WIDTH + ARROW_HEAD_MIN_PX).min(len);
+    let (dx, dy) = ((to.0 - from.0) / len, (to.1 - from.1) / len);
+    let base = (to.0 - dx * head, to.1 - dy * head);
+    let half = head * ARROW_HEAD_SPREAD;
+    Some([
+        to,
+        (base.0 - dy * half, base.1 + dx * half),
+        (base.0 + dy * half, base.1 - dx * half),
+    ])
+}
+
+/// 馬賽克每一格的平均顏色：格子對齊整張圖（拉大拉小時已經算過的格子不用重算，看起來也不會跳）。
+#[derive(Default)]
+pub struct MosaicCache {
+    averages: HashMap<(i32, i32, i32), (u8, u8, u8)>,
+}
+
+impl MosaicCache {
+    pub fn cells(&mut self, image: &Image, area: &Area, block: i32) -> Vec<Cell> {
+        let area = Area {
+            left: area.left.max(0),
+            top: area.top.max(0),
+            right: area.right.min(image.width),
+            bottom: area.bottom.min(image.height),
+        };
+        let mut cells = Vec::new();
+        if area.right <= area.left || area.bottom <= area.top {
+            return cells;
+        }
+        for by in area.top.div_euclid(block)..=(area.bottom - 1).div_euclid(block) {
+            for bx in area.left.div_euclid(block)..=(area.right - 1).div_euclid(block) {
+                let color = *self
+                    .averages
+                    .entry((block, bx, by))
+                    .or_insert_with(|| average(image, bx * block, by * block, block));
+                let cell = Area {
+                    left: (bx * block).max(area.left),
+                    top: (by * block).max(area.top),
+                    right: ((bx + 1) * block).min(area.right),
+                    bottom: ((by + 1) * block).min(area.bottom),
+                };
+                cells.push((cell, color));
+            }
+        }
+        cells
+    }
+}
+
+/// 一整格（切到圖的範圍）的平均顏色。
+fn average(image: &Image, left: i32, top: i32, block: i32) -> (u8, u8, u8) {
+    let (right, bottom) = (
+        (left + block).min(image.width),
+        (top + block).min(image.height),
+    );
+    let mut sum = [0u64; 3];
+    let mut n = 0u64;
+    for y in top.max(0)..bottom {
+        let row = y as usize * image.width as usize;
+        for x in left.max(0)..right {
+            let i = (row + x as usize) * 4;
+            sum[0] += u64::from(image.pixels[i + 2]);
+            sum[1] += u64::from(image.pixels[i + 1]);
+            sum[2] += u64::from(image.pixels[i]);
+            n += 1;
+        }
+    }
+    let n = n.max(1);
+    ((sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drag(a: &mut Annotator, from: Point, to: Point) {
+        a.down(from, 1.0);
+        a.moved(((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0));
+        a.up(to);
+    }
+
+    fn picked(kind: Kind) -> Annotator {
+        let mut a = Annotator::new(Style::default());
+        a.pick(kind);
+        a
+    }
+
+    #[test]
+    fn drawing_undo_and_redo_and_a_new_mark_forgets_the_redo() {
+        let mut a = picked(Kind::Rect);
+        drag(&mut a, (10.0, 10.0), (50.0, 40.0));
+        drag(&mut a, (60.0, 60.0), (90.0, 90.0));
+        assert_eq!(a.marks().count(), 2);
+        a.undo();
+        assert_eq!(a.marks().count(), 1);
+        assert!(a.can_redo());
+        a.redo();
+        assert_eq!(a.marks().count(), 2);
+        a.undo();
+        drag(&mut a, (5.0, 5.0), (30.0, 30.0));
+        assert!(!a.can_redo(), "a new mark replaces what was undone");
+        assert_eq!(a.marks().count(), 2);
+    }
+
+    #[test]
+    fn a_click_with_a_shape_tool_leaves_nothing_but_the_pen_leaves_a_dot() {
+        let mut a = picked(Kind::Arrow);
+        drag(&mut a, (10.0, 10.0), (11.0, 10.0));
+        assert!(a.is_empty());
+        a.pick(Kind::Pen);
+        a.down((10.0, 10.0), 1.0);
+        a.up((10.0, 10.0));
+        assert_eq!(a.marks().count(), 1);
+    }
+
+    #[test]
+    fn the_same_tool_twice_puts_it_down_and_right_click_does_too() {
+        let mut a = picked(Kind::Ellipse);
+        a.pick(Kind::Ellipse);
+        assert_eq!(a.tool, None);
+        a.pick(Kind::Pen);
+        assert!(a.back());
+        assert_eq!(a.tool, None);
+        assert!(
+            !a.back(),
+            "nothing left to put down: the selection handles it"
+        );
+    }
+
+    #[test]
+    fn typing_becomes_a_mark_when_finished_and_empty_text_is_dropped() {
+        let mut a = picked(Kind::Text);
+        a.down((20.0, 30.0), 1.5);
+        a.insert("重點");
+        a.set_comp("ㄓ");
+        // 點別的地方：打完，在新的位置開始打。
+        a.down((100.0, 100.0), 1.5);
+        let texts: Vec<_> = a.marks().map(|m| (m.shape.clone(), m.width)).collect();
+        assert_eq!(
+            texts,
+            [(
+                Shape::Text {
+                    at: (20.0, 30.0),
+                    text: "重點".into()
+                },
+                TEXT_DIP[1] * 1.5
+            )]
+        );
+        a.text_key(VK_ESCAPE);
+        assert_eq!(a.marks().count(), 1, "nothing typed at the second spot");
+        assert!(a.typing().is_none());
+    }
+
+    #[test]
+    fn undo_while_typing_throws_away_only_the_text_in_progress() {
+        let mut a = picked(Kind::Rect);
+        drag(&mut a, (10.0, 10.0), (50.0, 40.0));
+        a.pick(Kind::Text);
+        a.down((5.0, 5.0), 1.0);
+        a.insert("abc");
+        a.undo();
+        assert!(a.typing().is_none());
+        assert_eq!(a.marks().count(), 1);
+    }
+
+    #[test]
+    fn the_arrow_head_points_at_the_end_and_never_outgrows_the_arrow() {
+        let [tip, l, r] = arrow_head((0.0, 0.0), (100.0, 0.0), 4.0).expect("long enough");
+        assert_eq!(tip, (100.0, 0.0));
+        let head = 4.0 * ARROW_HEAD_PER_WIDTH + ARROW_HEAD_MIN_PX;
+        assert_eq!(l, (100.0 - head, head * ARROW_HEAD_SPREAD));
+        assert_eq!(r, (100.0 - head, -head * ARROW_HEAD_SPREAD));
+        let [_, l, _] = arrow_head((0.0, 0.0), (5.0, 0.0), 4.0).expect("short");
+        assert_eq!(l.0, 0.0);
+        assert!(arrow_head((3.0, 3.0), (3.0, 3.0), 4.0).is_none());
+    }
+
+    #[test]
+    fn mosaic_cells_are_block_averages_clipped_to_the_box() {
+        // 4×2 的圖：左邊兩格黑、右邊兩格白。
+        let px = |v: u8| [v, v, v, 255];
+        let row = [px(0), px(0), px(255), px(255)].concat();
+        let image = Image {
+            width: 4,
+            height: 2,
+            pixels: [row.clone(), row].concat(),
+        };
+        let mut cache = MosaicCache::default();
+        let area = Area {
+            left: 1,
+            top: 0,
+            right: 4,
+            bottom: 2,
+        };
+        let cells = cache.cells(&image, &area, 2);
+        assert_eq!(
+            cells,
+            [
+                (
+                    Area {
+                        left: 1,
+                        top: 0,
+                        right: 2,
+                        bottom: 2
+                    },
+                    (0, 0, 0)
+                ),
+                (
+                    Area {
+                        left: 2,
+                        top: 0,
+                        right: 4,
+                        bottom: 2
+                    },
+                    (255, 255, 255)
+                ),
+            ]
+        );
+        // 一格跨黑白：平均成灰。
+        let mixed = cache.cells(&image, &area, 4);
+        assert_eq!(mixed[0].1, (127, 127, 127));
+    }
+}

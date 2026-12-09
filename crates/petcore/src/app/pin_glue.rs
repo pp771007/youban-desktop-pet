@@ -163,9 +163,14 @@ impl App {
     /// 釘圖快捷鍵：框選畫面開著就釘選好的那塊，不然釘剪貼簿裡的圖。
     pub(super) fn pin_hotkey(&mut self) {
         if let Some(snip) = self.snip.as_mut() {
-            if let Some(outcome) = snip.pin() {
-                self.snip = None;
-                self.snip_outcome(outcome);
+            match snip.pin() {
+                Ok(Some(outcome)) => {
+                    self.snip_style = snip.style();
+                    self.snip = None;
+                    self.snip_outcome(outcome);
+                }
+                Ok(None) => {}
+                Err(e) => self.snip_error("釘不上去耶～", e),
             }
             return;
         }

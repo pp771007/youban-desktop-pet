@@ -64,6 +64,15 @@ pub enum Icon {
     Screenshot,
     Pin,
     Copy,
+    Square,
+    Ellipse,
+    Arrow,
+    Pencil,
+    Highlighter,
+    Mosaic,
+    Type,
+    Undo,
+    Redo,
 }
 
 impl Icon {
@@ -111,6 +120,15 @@ impl Icon {
             Icon::Screenshot => include_str!("../../petsettings/ui/icons/screenshot.svg"),
             Icon::Pin => include_str!("../../petsettings/ui/icons/pin.svg"),
             Icon::Copy => include_str!("../../petsettings/ui/icons/copy.svg"),
+            Icon::Square => include_str!("../../petsettings/ui/icons/square.svg"),
+            Icon::Ellipse => include_str!("../../petsettings/ui/icons/ellipse.svg"),
+            Icon::Arrow => include_str!("../../petsettings/ui/icons/arrow-up-right.svg"),
+            Icon::Pencil => include_str!("../../petsettings/ui/icons/pencil.svg"),
+            Icon::Highlighter => include_str!("../../petsettings/ui/icons/highlighter.svg"),
+            Icon::Mosaic => include_str!("../../petsettings/ui/icons/mosaic.svg"),
+            Icon::Type => include_str!("../../petsettings/ui/icons/type.svg"),
+            Icon::Undo => include_str!("../../petsettings/ui/icons/undo.svg"),
+            Icon::Redo => include_str!("../../petsettings/ui/icons/redo.svg"),
         }
     }
 }
