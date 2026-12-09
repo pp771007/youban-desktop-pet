@@ -1056,7 +1056,7 @@ for (const scheme of ['light', 'dark']) {
   // 截圖：點快捷鍵那格錄新的組合（按鍵由設定程式那邊接，這裡用事件代替按鍵）
   await page.locator('.nav-item[data-page="snip"]').click();
   await page.waitForFunction(() => state.page === 'snip');
-  const hotkeyButton = page.getByRole('button', { name: '快捷鍵' });
+  const hotkeyButton = page.getByRole('button', { name: '截圖快捷鍵' });
   if (scheme === 'light') {
     const press = async (payload) => {
       await hotkeyButton.click();
@@ -1074,6 +1074,8 @@ for (const scheme of ['light', 'dark']) {
     check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await page.getByRole('alert').innerText()).includes('被別的程式用走了'), 'a key taken by another program is not saved and says why');
     await press({ kind: 'key', text: 'Q' });
     check((await page.getByRole('alert').innerText()).includes('跟打字撞到'), 'a plain letter is refused because it clashes with typing');
+    await press({ kind: 'key', text: 'F3' });
+    check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await page.getByRole('alert').innerText()).includes('跟另一個快捷鍵一樣'), 'the pin hotkey cannot be reused for the snip hotkey');
     // Esc = 不錄了，原本的留著；點別的地方也是
     await press({ kind: 'cancel' });
     check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await hotkeyButton.innerText()).replace(/\s/g, '') === 'CtrlShiftA', 'Esc stops recording and keeps the old key');
@@ -1084,7 +1086,7 @@ for (const scheme of ['light', 'dark']) {
     await page.evaluate(() => { window.__mock.hotkeyStatus = ['Ctrl+Shift+A']; window.__mock.emit('data-changed', 'hotkeys'); });
     await page.getByRole('alert').waitFor();
     check((await page.getByRole('alert').innerText()).includes('被別的程式用走了'), 'a hotkey the pet could not register is flagged');
-    await page.getByRole('button', { name: '清除' }).click();
+    await page.locator('.setting', { has: hotkeyButton }).getByRole('button', { name: '清除' }).click();
     check(await page.evaluate(() => window.__mock.config.snipKey) === null && (await hotkeyButton.innerText()).includes('不用快捷鍵') && !(await page.getByRole('alert').count()), 'clearing the hotkey turns it off');
     await page.evaluate(() => { window.__mock.hotkeyStatus = []; state.config.snipKey = 'F2'; state.hotkeyError = { snipKey: 'taken' }; state.moreOpen.snip = true; render(); });
   }

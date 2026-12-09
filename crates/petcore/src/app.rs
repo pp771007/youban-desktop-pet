@@ -77,6 +77,7 @@ use crate::window_restore::{self, WindowRestore};
 use crate::workspace_module::{self, WorkspaceModule};
 
 mod decide_glue;
+mod pin_glue;
 mod snip_glue;
 use crate::snip::{Snip, SnipInput};
 use decide_glue::{DecideSlot, NoteInput, PaperInput};
@@ -210,6 +211,11 @@ const MENU_PET_SETTINGS: u32 = 19;
 const MENU_PLAY: u32 = 20;
 const MENU_DECIDE: u32 = 21;
 const MENU_SNIP: u32 = 22;
+/// 釘圖的右鍵選單（對著哪一張記在 `App::menu_pin`）。
+const MENU_PIN_COPY: u32 = 23;
+const MENU_PIN_SAVE: u32 = 24;
+const MENU_PIN_CLOSE: u32 = 25;
+const MENU_PIN_CLOSE_ALL: u32 = 26;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 /// 提醒頁，並打開新增提醒的編輯框（`ui/app.js` 的 `ADD_REMINDER_PAGE`）。
@@ -263,6 +269,8 @@ enum Event {
     Snip(SnipInput),
     /// 按了柚伴註冊的全域快捷鍵（編號）。
     Hotkey(i32),
+    /// 釘圖視窗（視窗代號）上的輸入。
+    Pin(isize, crate::pin::PinInput),
 }
 
 /// 頭上那塊給誰（`App::overhead`），排前面的先。輸了的：框留在佇列裡等（計時也停）、
@@ -552,6 +560,10 @@ struct App {
     /// 正在畫範圍（設定程式按了「畫範圍」）。
     area_editor: Option<AreaEditor>,
     snip: Option<Snip>,
+    /// 釘在螢幕上的圖（`pin_glue`）。
+    pins: Vec<crate::pin::Pin>,
+    /// 打開中的右鍵選單是對著哪一張釘圖開的（視窗代號）；桌寵的選單是 `None`。
+    menu_pin: Option<isize>,
     /// 已經向系統註冊的（截圖, 釘圖）快捷鍵；設定改了才重新註冊。
     hotkeys: Option<(
         Option<petkit::hotkey::Hotkey>,
@@ -726,6 +738,8 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         gfx: gfx.clone(),
         area_editor: None,
         snip: None,
+        pins: Vec::new(),
+        menu_pin: None,
         hotkeys: None,
         hotkeys_missing: Vec::new(),
         hotkeys_retried: 0.0,
@@ -1027,6 +1041,7 @@ fn create_windows() -> Result<Windows> {
     register_class(MENU_CLASS, Some(menu_proc), IDC_ARROW)?;
     decide_glue::register()?;
     snip_glue::register()?;
+    pin_glue::register()?;
     unsafe {
         TASKBAR_CREATED.store(
             RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -1515,6 +1530,7 @@ impl App {
                 Event::Area(input) => self.area_input(input)?,
                 Event::Snip(input) => self.snip_input(input)?,
                 Event::Hotkey(id) => self.hotkey(id),
+                Event::Pin(hwnd, input) => self.pin_input(hwnd, input)?,
                 Event::ToyDown => self.toy_press = Some(cursor()),
                 Event::ToyUp => {
                     let pressed = self.toy_press.take().is_some();
@@ -2098,6 +2114,7 @@ impl App {
 
     fn open_menu(&mut self) -> Result<()> {
         self.menu = None;
+        self.menu_pin = None;
         let pets = list_pets(&self.pets_dir, &self.config);
         let entries = self.menu_entries(&pets);
         self.menu_pets = pets;
@@ -2134,7 +2151,10 @@ impl App {
                 self.menu = None;
                 self.menu_pick(id);
             }
-            Some(MenuOutcome::Close) => self.menu = None,
+            Some(MenuOutcome::Close) => {
+                self.menu = None;
+                self.menu_pin = None;
+            }
             None => {}
         }
         Ok(())
@@ -2143,6 +2163,9 @@ impl App {
     fn menu_pick(&mut self, id: u32) {
         let pets = std::mem::take(&mut self.menu_pets);
         log!("menu pick {id}");
+        if self.pin_menu_pick(id) {
+            return;
+        }
         match id {
             MENU_EXIT => self.exit(),
             MENU_ADD_REMINDER => self.open_settings(Some(SETTINGS_PAGE_ADD_REMINDER)),
@@ -2338,6 +2361,8 @@ impl App {
             .chain(paper)
             .chain([self.critter_hwnd, self.countdown.hwnd(), self.card_hwnd])
             .chain(note)
+            // 釘圖浮在桌寵上面；從釘圖打開的右鍵選單要蓋在它上面。
+            .chain(self.pin_hwnds())
             .chain(menu)
             // 截圖的框選畫面蓋在所有東西上面（桌寵要不要截進去，在拍的那一刻已經決定了）。
             .chain(self.snip_hwnd())
@@ -3308,6 +3333,9 @@ impl App {
             && self.cards.is_empty()
             && self.transition.is_none()
             && self.decide.is_none()
+            // 釘圖、截圖不跨重開：換版會把它們收掉。
+            && self.pins.is_empty()
+            && self.snip.is_none()
     }
 
     /// 設定裡按了「檢查更新」：不等每天的定時檢查，也不管自動更新有沒有開。

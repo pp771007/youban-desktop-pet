@@ -62,6 +62,8 @@ pub enum Icon {
     Droplet,
     Save,
     Screenshot,
+    Pin,
+    Copy,
 }
 
 impl Icon {
@@ -107,6 +109,8 @@ impl Icon {
             Icon::Droplet => include_str!("../../petsettings/ui/icons/droplet.svg"),
             Icon::Save => include_str!("../../petsettings/ui/icons/save.svg"),
             Icon::Screenshot => include_str!("../../petsettings/ui/icons/screenshot.svg"),
+            Icon::Pin => include_str!("../../petsettings/ui/icons/pin.svg"),
+            Icon::Copy => include_str!("../../petsettings/ui/icons/copy.svg"),
         }
     }
 }

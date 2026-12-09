@@ -61,16 +61,18 @@ const WHITE: D2D1_COLOR_F = D2D1_COLOR_F {
 /// 工具列上的按鈕（由左到右）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tool {
+    Pin,
     Save,
     Cancel,
     Copy,
 }
 
-const TOOLS: [Tool; 3] = [Tool::Save, Tool::Cancel, Tool::Copy];
+const TOOLS: [Tool; 4] = [Tool::Pin, Tool::Save, Tool::Cancel, Tool::Copy];
 
 impl Tool {
     pub fn action(self) -> Action {
         match self {
+            Tool::Pin => Action::Pin,
             Tool::Save => Action::Save,
             Tool::Cancel => Action::Cancel,
             Tool::Copy => Action::Copy,
@@ -79,6 +81,7 @@ impl Tool {
 
     fn icon(self) -> Icon {
         match self {
+            Tool::Pin => Icon::Pin,
             Tool::Save => Icon::Save,
             Tool::Cancel => Icon::Close,
             Tool::Copy => Icon::Check,

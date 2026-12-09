@@ -1,4 +1,4 @@
-//! 區域截圖接進核心：全域快捷鍵、框選畫面的視窗程序、框完之後複製或存檔。
+//! 區域截圖接進核心：全域快捷鍵、框選畫面的視窗程序、框完之後複製、存檔或釘到螢幕上。
 
 use petkit::hotkey::Hotkey;
 use windows::Win32::Graphics::Gdi::ValidateRect;
@@ -8,11 +8,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 use super::*;
 use crate::snip::{Outcome, Snip, SnipInput};
-use crate::snip_io;
+use crate::snip_io::{self, Image};
 
 const SNIP_CLASS: PCWSTR = w!("YoubanDesktopPet.Snip");
 /// 全域快捷鍵的編號（`WM_HOTKEY` 帶回來的）。
 const HOTKEY_SNIP: i32 = 1;
+const HOTKEY_PIN: i32 = 2;
 /// 被別的程式佔走的快捷鍵多久再試一次：那個程式關掉之後柚伴自己接手，設定程式上的紅字跟著消失。
 const HOTKEY_RETRY_SECS: f64 = 10.0;
 /// 按鍵訊息 lParam 的第 30 位元：按下前就已經是按著的（自動重複）。
@@ -92,7 +93,7 @@ impl App {
         }
         self.hotkeys = Some(wanted);
         let mut missing = Vec::new();
-        for (id, key) in [(HOTKEY_SNIP, wanted.0)] {
+        for (id, key) in [(HOTKEY_SNIP, wanted.0), (HOTKEY_PIN, wanted.1)] {
             unsafe {
                 let _ = UnregisterHotKey(Some(self.hwnd), id);
             }
@@ -152,6 +153,7 @@ impl App {
     pub(super) fn hotkey(&mut self, id: i32) {
         match id {
             HOTKEY_SNIP => self.open_snip(),
+            HOTKEY_PIN => self.pin_hotkey(),
             _ => log!("unknown hotkey {id}"),
         }
     }
@@ -217,49 +219,60 @@ impl App {
             }
         };
         self.snip = None;
+        self.snip_outcome(outcome);
+        Ok(())
+    }
+
+    /// 框選畫面收掉之後：複製、存檔、釘起來。
+    pub(super) fn snip_outcome(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Cancel => log!("snip cancelled"),
-            Outcome::Copy(image) => {
-                let copied = self
-                    .wic
-                    .png_bytes(image.width as u32, image.height as u32, &image.pixels)
-                    .and_then(|png| snip_io::copy_image(self.hwnd, &image, png));
-                match copied {
-                    Ok(()) => log!("snip copied {}x{}", image.width, image.height),
-                    Err(e) => self.snip_error("剪貼簿被別的程式拿著，我放不進去耶～", e),
-                }
-            }
+            Outcome::Copy(image) => self.copy_snip(&image),
             Outcome::Text(text) => match snip_io::copy_text(self.hwnd, &text) {
                 Ok(()) => log!("color copied {text}"),
                 Err(e) => self.snip_error("剪貼簿被別的程式拿著，我放不進去耶～", e),
             },
-            Outcome::Save(image) => {
-                let name = format!("截圖_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S"));
-                match snip_io::ask_save_path(None, &name) {
-                    Ok(Some(path)) => {
-                        match self.wic.save_png(
-                            &path,
-                            image.width as u32,
-                            image.height as u32,
-                            &image.pixels,
-                        ) {
-                            Ok(()) => log!("snip saved {}", path.display()),
-                            Err(e) => self.snip_error("存不進去耶～換個資料夾試試看", e),
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(e) => self.snip_error("存檔的視窗打不開耶～", e),
+            Outcome::Save(image) => self.save_snip(None, &image),
+            Outcome::Pin(image, at) => self.pin_image(image, at),
+        }
+    }
+
+    pub(super) fn copy_snip(&mut self, image: &Image) {
+        let copied = self
+            .wic
+            .png_bytes(image.width as u32, image.height as u32, &image.pixels)
+            .and_then(|png| snip_io::copy_image(self.hwnd, image, png));
+        match copied {
+            Ok(()) => log!("snip copied {}x{}", image.width, image.height),
+            Err(e) => self.snip_error("剪貼簿被別的程式拿著，我放不進去耶～", e),
+        }
+    }
+
+    /// 問要存在哪（`owner` 是存檔視窗擋住的那個視窗：從釘圖存的話是那張釘圖）。
+    pub(super) fn save_snip(&mut self, owner: Option<HWND>, image: &Image) {
+        let name = format!("截圖_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S"));
+        match snip_io::ask_save_path(owner, &name) {
+            Ok(Some(path)) => {
+                match self.wic.save_png(
+                    &path,
+                    image.width as u32,
+                    image.height as u32,
+                    &image.pixels,
+                ) {
+                    Ok(()) => log!("snip saved {}", path.display()),
+                    Err(e) => self.snip_error("存不進去耶～換個資料夾試試看", e),
                 }
             }
+            Ok(None) => {}
+            Err(e) => self.snip_error("存檔的視窗打不開耶～", e),
         }
-        Ok(())
     }
 
     pub(super) fn snip_hwnd(&self) -> Option<HWND> {
         self.snip.as_ref().map(Snip::hwnd)
     }
 
-    fn snip_error(&mut self, title: &str, e: Error) {
+    pub(super) fn snip_error(&mut self, title: &str, e: Error) {
         log!("snip: {title} {e}");
         self.enqueue_reply(
             "core",

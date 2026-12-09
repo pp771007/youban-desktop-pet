@@ -8,10 +8,11 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows::Win32::System::Ole::{CF_DIB, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{CF_BITMAP, CF_DIB, CF_UNICODETEXT};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
@@ -19,7 +20,7 @@ use windows::Win32::UI::Shell::{
     SHCreateItemFromParsingName, SHGetKnownFolderPath, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, HSTRING, Result, w};
+use windows::core::{BOOL, Error, HSTRING, Result, w};
 
 use crate::platforms;
 
@@ -336,6 +337,69 @@ pub fn copy_text(owner: HWND, text: &str) -> Result<()> {
         .flat_map(u16::to_le_bytes)
         .collect();
     set_clipboard(owner, &[(u32::from(CF_UNICODETEXT.0), bytes)])
+}
+
+/// 剪貼簿裡的圖（剛截的、從別的程式複製的）；沒有圖回 `None`。
+/// 跟系統要點陣圖（它會從各種圖片格式轉出來）再讀成由上往下的 32 位元；透明的地方一律當成不透明。
+pub fn paste_image(owner: HWND) -> Result<Option<Image>> {
+    let format = u32::from(CF_BITMAP.0);
+    unsafe {
+        if IsClipboardFormatAvailable(format).is_err() {
+            return Ok(None);
+        }
+        OpenClipboard(Some(owner))?;
+        let result = (|| {
+            let bitmap = HBITMAP(GetClipboardData(format)?.0);
+            let mut info = BITMAP::default();
+            if GetObjectW(
+                bitmap.into(),
+                size_of::<BITMAP>() as i32,
+                Some(&mut info as *mut _ as *mut _),
+            ) == 0
+            {
+                return Err(Error::from_thread());
+            }
+            let (w, h) = (info.bmWidth, info.bmHeight);
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    // 負的 = 由上往下。
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut pixels = vec![0u8; w as usize * h as usize * BYTES_PER_PIXEL];
+            let dc = GetDC(None);
+            let lines = GetDIBits(
+                dc,
+                bitmap,
+                0,
+                h as u32,
+                Some(pixels.as_mut_ptr() as *mut _),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            ReleaseDC(None, dc);
+            if lines == 0 {
+                return Err(Error::from_thread());
+            }
+            for px in pixels.chunks_exact_mut(BYTES_PER_PIXEL) {
+                px[3] = u8::MAX;
+            }
+            Ok(Some(Image {
+                width: w,
+                height: h,
+                pixels,
+            }))
+        })();
+        let _ = CloseClipboard();
+        result
+    }
 }
 
 /// 傳統點陣圖格式：檔頭接著由下往上的像素。

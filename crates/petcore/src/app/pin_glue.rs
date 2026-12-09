@@ -1,0 +1,268 @@
+//! 釘圖跟 App 接起來：視窗類別與視窗程序、從框選畫面或剪貼簿釘一張、右鍵選單。
+
+use std::cell::Cell;
+
+use super::*;
+use crate::pin::{Pin, PinInput};
+use crate::snip_io::{self, Image};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ValidateRect,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL,
+};
+
+pub(super) const PIN_CLASS: PCWSTR = w!("YoubanDesktopPet.Pin");
+const VK_ESCAPE: u16 = 0x1B;
+const VK_C: u16 = 0x43;
+const VK_S: u16 = 0x53;
+
+thread_local! {
+    /// 正在拖的釘圖：按下時游標離視窗左上角多遠。拖曳在視窗程序裡直接搬，不排進佇列（跟手）。
+    static DRAG: Cell<Option<(HWND, POINT)>> = const { Cell::new(None) };
+}
+
+pub(super) fn register() -> Result<()> {
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let class = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            // 雙擊收掉。
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(pin_proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(None, IDC_SIZEALL)?,
+            lpszClassName: PIN_CLASS,
+            ..Default::default()
+        };
+        if RegisterClassExW(&class) == 0 {
+            return Err(Error::from_thread());
+        }
+    }
+    Ok(())
+}
+
+fn screen_cursor() -> POINT {
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+    }
+    p
+}
+
+extern "system" fn pin_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let input = match msg {
+        WM_LBUTTONDOWN => {
+            let p = screen_cursor();
+            let mut r = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(hwnd, &mut r);
+                SetCapture(hwnd);
+            }
+            DRAG.set(Some((
+                hwnd,
+                POINT {
+                    x: p.x - r.left,
+                    y: p.y - r.top,
+                },
+            )));
+            None
+        }
+        WM_MOUSEMOVE => {
+            if let Some((h, offset)) = DRAG.get()
+                && h == hwnd
+            {
+                let p = screen_cursor();
+                unsafe {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        p.x - offset.x,
+                        p.y - offset.y,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            None
+        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            if DRAG.get().is_some_and(|(h, _)| h == hwnd) {
+                DRAG.set(None);
+                if msg == WM_LBUTTONUP {
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                }
+            }
+            None
+        }
+        WM_LBUTTONDBLCLK => Some(PinInput::Close),
+        WM_RBUTTONUP | WM_CONTEXTMENU => Some(PinInput::Menu),
+        WM_MOUSEWHEEL => Some(PinInput::Wheel {
+            delta: i32::from((wparam.0 >> 16) as u16 as i16),
+            ctrl: unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0,
+            x: i32::from(lparam.0 as u16 as i16),
+            y: i32::from((lparam.0 >> 16) as u16 as i16),
+        }),
+        WM_KEYDOWN => Some(PinInput::Key {
+            vk: wparam.0 as u16,
+            ctrl: unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0,
+        }),
+        WM_PAINT => {
+            unsafe {
+                let _ = ValidateRect(Some(hwnd), None);
+            }
+            Some(PinInput::Paint)
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        _ => None,
+    };
+    match input {
+        Some(i) => {
+            push(Event::Pin(hwnd.0 as isize, i));
+            LRESULT(0)
+        }
+        None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// 圖放到游標附近、整張在那個螢幕的工作區裡（太大的就從左上角開始）。
+fn place_near_cursor(image: &Image) -> POINT {
+    let p = screen_cursor();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut info);
+    }
+    let work = info.rcWork;
+    let fit = |center: i32, size: i32, lo: i32, hi: i32| (center - size / 2).min(hi - size).max(lo);
+    POINT {
+        x: fit(p.x, image.width, work.left, work.right),
+        y: fit(p.y, image.height, work.top, work.bottom),
+    }
+}
+
+impl App {
+    pub(super) fn pin_image(&mut self, image: Image, at: POINT) {
+        let (w, h) = (image.width, image.height);
+        match Pin::open(PIN_CLASS, image, at, self.palette.accent) {
+            Ok(pin) => {
+                log!("pinned {w}x{h}");
+                self.pins.push(pin);
+            }
+            Err(e) => self.snip_error("釘不上去耶～", e),
+        }
+    }
+
+    /// 釘圖快捷鍵：框選畫面開著就釘選好的那塊，不然釘剪貼簿裡的圖。
+    pub(super) fn pin_hotkey(&mut self) {
+        if let Some(snip) = self.snip.as_mut() {
+            if let Some(outcome) = snip.pin() {
+                self.snip = None;
+                self.snip_outcome(outcome);
+            }
+            return;
+        }
+        match snip_io::paste_image(self.hwnd) {
+            Ok(Some(image)) => {
+                let at = place_near_cursor(&image);
+                self.pin_image(image, at);
+            }
+            Ok(None) => self.enqueue_reply(
+                "core",
+                "info".into(),
+                Card::warning("剪貼簿裡沒有圖耶～先截一張再釘", None),
+            ),
+            Err(e) => self.snip_error("剪貼簿被別的程式拿著，我拿不到圖耶～", e),
+        }
+    }
+
+    pub(super) fn pin_input(&mut self, hwnd: isize, input: PinInput) -> Result<()> {
+        let Some(i) = self.pins.iter().position(|p| p.hwnd().0 as isize == hwnd) else {
+            return Ok(());
+        };
+        match input {
+            PinInput::Paint => self.pins[i].draw()?,
+            PinInput::Wheel { delta, ctrl, x, y } => self.pins[i].wheel(delta, ctrl, x, y)?,
+            PinInput::Close | PinInput::Key { vk: VK_ESCAPE, .. } => {
+                self.pins.remove(i);
+            }
+            PinInput::Key {
+                vk: VK_C,
+                ctrl: true,
+            } => self.copy_pin(i),
+            PinInput::Key {
+                vk: VK_S,
+                ctrl: true,
+            } => self.save_pin(i),
+            PinInput::Key { .. } => {}
+            PinInput::Menu => self.open_pin_menu(i)?,
+        }
+        Ok(())
+    }
+
+    pub(super) fn pin_hwnds(&self) -> impl Iterator<Item = HWND> + '_ {
+        self.pins.iter().map(Pin::hwnd)
+    }
+
+    fn open_pin_menu(&mut self, i: usize) -> Result<()> {
+        self.menu = None;
+        let mut entries = vec![
+            Item::entry(MENU_PIN_COPY, "複製", Icon::Copy),
+            Item::entry(MENU_PIN_SAVE, "存檔", Icon::Save),
+            Item::entry(MENU_PIN_CLOSE, "收掉", Icon::Close),
+        ];
+        if self.pins.len() > 1 {
+            entries.push(Item::entry(
+                MENU_PIN_CLOSE_ALL,
+                format!("全部收掉（{} 張）", self.pins.len()),
+                Icon::Close,
+            ));
+        }
+        self.menu_pin = Some(self.pins[i].hwnd().0 as isize);
+        let (x, y) = cursor();
+        let s = monitor_dpi(monitor_at(x, y + 1.0)) as f32 / BASE_DPI as f32;
+        self.menu = Some(PopupMenu::open(
+            &self.gfx,
+            &self.wic,
+            MENU_CLASS,
+            entries,
+            self.palette,
+            s,
+        )?);
+        Ok(())
+    }
+
+    /// 釘圖右鍵選單選了哪一項；不是釘圖的項目回 `false`。
+    pub(super) fn pin_menu_pick(&mut self, id: u32) -> bool {
+        let target = self.menu_pin.take();
+        let index = target.and_then(|h| self.pins.iter().position(|p| p.hwnd().0 as isize == h));
+        match (id, index) {
+            (MENU_PIN_COPY, Some(i)) => self.copy_pin(i),
+            (MENU_PIN_SAVE, Some(i)) => self.save_pin(i),
+            (MENU_PIN_CLOSE, Some(i)) => {
+                self.pins.remove(i);
+            }
+            (MENU_PIN_CLOSE_ALL, _) => self.pins.clear(),
+            (MENU_PIN_COPY | MENU_PIN_SAVE | MENU_PIN_CLOSE, None) => {}
+            _ => return false,
+        }
+        true
+    }
+
+    fn copy_pin(&mut self, i: usize) {
+        let image = self.pins[i].image().clone();
+        self.copy_snip(&image);
+    }
+
+    fn save_pin(&mut self, i: usize) {
+        let image = self.pins[i].image().clone();
+        self.save_snip(Some(self.pins[i].hwnd()), &image);
+    }
+}

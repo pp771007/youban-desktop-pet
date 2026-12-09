@@ -3,7 +3,8 @@
 //! - 滑鼠移到哪個視窗就框住它，點一下選整個視窗；在桌面上點選整個螢幕；也可以自己拖一塊。
 //! - 選好之後拉八個把手調大小、拖中間移動，方向鍵一次移 1 像素（Shift＋方向鍵改大小）。
 //! - 還沒選好時旁邊有放大鏡，看得到座標與那一點的顏色（C 複製色碼、Shift 換寫法）。
-//! - Enter／雙擊／Ctrl+C 複製，Ctrl+S 存檔；右鍵：選好了是重選，還沒選是取消；Esc 取消。
+//! - Enter／雙擊／Ctrl+C 複製，Ctrl+S 存檔，釘圖快捷鍵把選好的那塊原地釘在螢幕上（`pin`）；
+//!   右鍵：選好了是重選，還沒選是取消；Esc 取消。
 //!
 //! 框選的規則（`Selector`）不碰視窗，可以直接測；畫面在 `snip_paint`。
 
@@ -65,6 +66,8 @@ pub enum SnipInput {
 pub enum Outcome {
     Copy(Image),
     Save(Image),
+    /// 釘到螢幕上：`POINT` 是那塊在螢幕上的左上角（原地浮起來）。
+    Pin(Image, POINT),
     /// 複製一段字（色碼）。
     Text(String),
     Cancel,
@@ -147,6 +150,7 @@ pub struct Selector {
 pub enum Action {
     Copy,
     Save,
+    Pin,
     CopyColor,
     Cancel,
     /// 方向鍵移動游標（還沒選好時，對準用）。
@@ -597,6 +601,7 @@ impl Snip {
             Some(Action::Cancel) => Some(Outcome::Cancel),
             Some(Action::Copy) => self.cropped().map(Outcome::Copy),
             Some(Action::Save) => self.cropped().map(Outcome::Save),
+            Some(Action::Pin) => self.pinned(),
             Some(Action::CopyColor) => {
                 let (x, y) = self.selector.cursor;
                 self.shot
@@ -614,6 +619,24 @@ impl Snip {
 
     fn cropped(&self) -> Option<Image> {
         self.selector.shown().map(|a| self.shot.image.crop(&a))
+    }
+
+    /// 釘圖快捷鍵：選好了就釘，還沒選好不理。
+    pub fn pin(&mut self) -> Option<Outcome> {
+        if self.selector.is_selected() {
+            self.pinned()
+        } else {
+            None
+        }
+    }
+
+    fn pinned(&self) -> Option<Outcome> {
+        let area = self.selector.shown()?;
+        let at = POINT {
+            x: self.shot.origin.x + area.left,
+            y: self.shot.origin.y + area.top,
+        };
+        Some(Outcome::Pin(self.shot.image.crop(&area), at))
     }
 
     fn update_cursor(&self) {

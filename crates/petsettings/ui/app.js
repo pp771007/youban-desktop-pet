@@ -2413,9 +2413,12 @@ async function checkUpdate() {
 
 const HOTKEY_ERRORS = {
   taken: '被別的程式用走了，換一組試試',
+  own: '跟另一個快捷鍵一樣了，換一組試試',
   typing: '單按字母、數字會跟打字撞到，加上 Ctrl、Alt 或 Win',
   bad: '這個鍵不能當快捷鍵，換一個試試',
 };
+/** 柚伴的快捷鍵（設定檔欄位名）：彼此不能一樣。 */
+const HOTKEY_KEYS = ['snipKey', 'pinKey'];
 async function refreshHotkeyStatus() {
   state.hotkeyStatus = await invoke('hotkey_status');
 }
@@ -2459,7 +2462,9 @@ async function onHotkeyRecorded({ kind, text }) {
   const key = state.recording;
   if (!key) return;
   if (kind === 'bad') state.hotkeyError[key] = 'bad';
-  if (kind === 'key' && text !== state.config[key]) {
+  const taken = HOTKEY_KEYS.some((k) => k !== key && state.config[k] === text);
+  if (kind === 'key' && taken) state.hotkeyError[key] = 'own';
+  if (kind === 'key' && !taken && text !== state.config[key]) {
     try {
       state.config[key] = await invoke('check_hotkey', { text });
       await saveConfig();
@@ -2470,8 +2475,8 @@ async function onHotkeyRecorded({ kind, text }) {
   endRecording();
 }
 
-/** 快捷鍵那一列：點那格開始錄，旁邊「清除」= 不用快捷鍵；不能用的原因直接寫在標題底下。 */
-function hotkeyRow(key, title) {
+/** 快捷鍵那一列：點那格開始錄，旁邊「清除」= 不用快捷鍵；不能用的原因直接寫在標題底下（取代說明）。 */
+function hotkeyRow(key, title, desc) {
   const value = state.config[key];
   const recording = state.recording === key;
   const error = state.hotkeyError[key] ?? (value && state.hotkeyStatus.includes(value) ? 'taken' : null);
@@ -2479,14 +2484,16 @@ function hotkeyRow(key, title) {
   const control = h('div', { class: 'row' },
     h('button', { class: `btn btn-secondary hotkey${recording ? ' recording' : ''}${error ? ' invalid' : ''}`, 'aria-label': title, onclick: () => (recording ? cancelRecording() : startRecording(key)) }, caps),
     value && !recording ? h('button', { class: 'btn btn-ghost btn-small', onclick: () => setHotkey(key, null) }, icon('x'), '清除') : null);
-  return settingRow(title, control, error ? h('span', { class: 'setting-error', role: 'alert' }, HOTKEY_ERRORS[error]) : null);
+  return settingRow(title, control, error ? h('span', { class: 'setting-error', role: 'alert' }, HOTKEY_ERRORS[error]) : desc);
 }
 
 function renderSnip(page) {
   page.append(h('div', { class: 'page-head' },
     h('h1', {}, '截圖'),
     h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => invoke('send_core', { command: { cmd: 'snip' } }) }, icon('screenshot'), '截圖')));
-  page.append(h('div', { class: 'card' }, hotkeyRow('snipKey', '快捷鍵')));
+  page.append(h('div', { class: 'card' },
+    hotkeyRow('snipKey', '截圖快捷鍵'),
+    hotkeyRow('pinKey', '釘圖快捷鍵', '剪貼簿的圖浮在最上層，拿來對照')));
   page.append(moreSettings('snip', '桌寵、滑鼠要不要截進去', [
     settingRow('桌寵也截進去', configSwitch('snipPet', '桌寵也截進去')),
     settingRow('滑鼠游標也截進去', configSwitch('snipCursor', '滑鼠游標也截進去')),

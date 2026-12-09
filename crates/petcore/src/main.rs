@@ -25,6 +25,7 @@ mod modules;
 mod music;
 mod paths;
 mod pet_fetch;
+mod pin;
 mod platforms;
 mod popup_menu;
 mod preview;
