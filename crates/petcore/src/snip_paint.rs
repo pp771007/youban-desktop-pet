@@ -23,7 +23,7 @@ use crate::snip::{Action, color_text};
 use crate::snip_io::Image;
 use crate::snip_mark::{
     self, Annotator, COLOR_NAMES, COLORS, CUSTOM_COLOR, KINDS, Kind, Mark, Patch, SIZES, Shape,
-    TEXT_LOOKS, TextLook,
+    Shown, TEXT_LOOKS, TextLook,
 };
 use crate::theme::{self, Palette, Rgba};
 
@@ -370,6 +370,10 @@ pub struct SnipScene<'a> {
     pub pin_key: Option<&'a str>,
     pub toolbar: Vec<Row>,
     pub hover_tool: Option<Tool>,
+    /// 按下去還沒放開的按鈕（滑鼠還在它上面才畫成按下去的樣子）。
+    pub pressed_tool: Option<Tool>,
+    /// 工具列第二排亮哪幾格（選著標註時照它本身）。
+    pub style_shown: Shown,
     pub annotator: &'a Annotator,
     pub monitor: Area,
     pub scale: f32,
@@ -655,7 +659,7 @@ impl SnipPainter {
         let p = scene.palette;
         let ann = scene.annotator;
         let pad = TOOLBAR_PAD_DIP * s;
-        let kind = ann.tool.unwrap_or(Kind::Pen);
+        let kind = ann.style_kind().unwrap_or(Kind::Pen);
         let largest = kind.width_dip(SIZES - 1);
         // 文字工具的粗細畫成三個大小不同的「A」，放大鏡寫倍數。
         let previews = if matches!(kind, Kind::Text | Kind::Magnify) {
@@ -723,19 +727,30 @@ impl SnipPainter {
                     Tool::Redo => !ann.can_redo(),
                     _ => false,
                 };
+                let shown = &scene.style_shown;
                 let active = match tool {
                     Tool::Mark(k) => ann.tool == Some(k),
-                    Tool::Size(i) => ann.style.size == i,
-                    Tool::Look(l) => ann.style.look == l,
-                    Tool::Color(i) => ann.style.color == i,
-                    Tool::Custom => ann.style.color == CUSTOM_COLOR,
+                    Tool::Size(i) => shown.size == i,
+                    Tool::Look(l) => shown.look == l,
+                    Tool::Color(i) => shown.color == Some(i),
+                    Tool::Custom => shown.color == Some(CUSTOM_COLOR),
                     _ => false,
                 };
                 let hovered = scene.hover_tool == Some(tool) && !disabled;
+                let pressed = hovered && scene.pressed_tool == Some(tool);
                 // 拿著的工具、選中的粗細是實心強調色（跟滑過去的淡底分得開）；顏色的選中是外面那一圈。
+                // 按下去比滑過更深一階（強調色的跟著用強調色的那一組）。
                 let fill = match tool {
-                    Tool::Color(_) | Tool::Custom => hovered.then_some(p.hover),
-                    _ if active => Some(p.accent),
+                    _ if active && !matches!(tool, Tool::Color(_) | Tool::Custom) => {
+                        Some(if pressed {
+                            p.accent_pressed
+                        } else if hovered {
+                            p.accent_hover
+                        } else {
+                            p.accent
+                        })
+                    }
+                    _ if pressed => Some(p.border_strong),
                     _ => hovered.then_some(p.hover),
                 };
                 let ink = if active { p.on_accent } else { p.text };
@@ -861,6 +876,7 @@ impl SnipPainter {
                             let swatch = match tool {
                                 Tool::Color(i) => Some(COLORS[i]),
                                 _ => ann.style.custom.map(|_| {
+                                    // 自訂色塊永遠畫使用者挑的那個顏色（不是選著的標註的）。
                                     snip_mark::Style {
                                         color: CUSTOM_COLOR,
                                         ..ann.style
@@ -951,7 +967,7 @@ impl SnipPainter {
             return Ok(());
         };
         let s = scene.scale;
-        let (name, key) = tool.tip(scene.pin_key, scene.annotator.tool);
+        let (name, key) = tool.tip(scene.pin_key, scene.annotator.style_kind());
         let (name_layout, nw, nh) = self.text(name, s)?;
         let key_layout = key.map(|k| self.key_text(&k, s)).transpose()?;
         let (px, py) = (LABEL_PAD_X_DIP * s, LABEL_PAD_Y_DIP * s);

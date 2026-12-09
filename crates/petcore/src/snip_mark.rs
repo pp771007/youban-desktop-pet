@@ -147,6 +147,8 @@ pub const MARKER_ALPHA: f32 = 0.4;
 const MIN_SHAPE_PX: f32 = 3.0;
 /// 一段文字最多幾個字。
 const TEXT_MAX_CHARS: usize = 100;
+/// 馬賽克、模糊的格子至少幾個像素（再小就跟原圖一樣）。
+const MIN_BLOCK: i32 = 2;
 /// 文字標註的大概範圍（選取用，不量字型）：一個字多寬、一行多高，都是字級的幾倍。
 const TEXT_WIDE_CHAR: f32 = 1.0;
 const TEXT_NARROW_CHAR: f32 = 0.55;
@@ -344,7 +346,7 @@ impl Annotator {
         self.typing.as_ref().map(|t| {
             (
                 self.style.rgba(),
-                TEXT_DIP[self.style.size] * t.scale,
+                Kind::Text.width_dip(self.style.size) * t.scale,
                 self.style.look,
             )
         })
@@ -400,84 +402,51 @@ impl Annotator {
         let Some(kind) = self.tool else {
             return;
         };
-        let size = self.style.size;
         let color = if kind == Kind::Spotlight {
-            Rgba {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: SPOTLIGHT_DIM[size],
-            }
+            BLACK
         } else {
             self.style.rgba()
         };
         let p = (x, y);
-        let (shape, width) = match kind {
-            Kind::Rect => (Shape::Rect { a: p, b: p }, STROKE_DIP[size] * scale),
-            Kind::Ellipse => (Shape::Ellipse { a: p, b: p }, STROKE_DIP[size] * scale),
-            Kind::Line => (Shape::Line { from: p, to: p }, STROKE_DIP[size] * scale),
-            Kind::Arrow => (Shape::Arrow { from: p, to: p }, STROKE_DIP[size] * scale),
-            Kind::Pen | Kind::Marker => {
-                let marker = kind == Kind::Marker;
-                let dip = if marker { MARKER_DIP } else { STROKE_DIP };
-                (
-                    Shape::Stroke {
-                        points: vec![p],
-                        marker,
-                    },
-                    dip[size] * scale,
-                )
-            }
-            Kind::Mosaic => {
-                let at = (x as i32, y as i32);
-                (
-                    Shape::Mosaic {
-                        a: at,
-                        b: at,
-                        block: ((MOSAIC_DIP[size] * scale).round() as i32).max(2),
-                        cells: Vec::new(),
-                    },
-                    0.0,
-                )
-            }
-            Kind::Blur => {
-                let at = (x as i32, y as i32);
-                (
-                    Shape::Blur {
-                        a: at,
-                        b: at,
-                        block: ((BLUR_DIP[size] * scale).round() as i32).max(2),
-                        grid: Patch::default(),
-                    },
-                    0.0,
-                )
-            }
-            Kind::Spotlight => (Shape::Spotlight { a: p, b: p }, 0.0),
-            Kind::Magnify => {
-                let at = (x as i32, y as i32);
-                (
-                    Shape::Magnify {
-                        a: at,
-                        b: at,
-                        zoom: MAGNIFY_ZOOM[size],
-                        patch: Patch::default(),
-                    },
-                    MAGNIFY_RIM_DIP * scale,
-                )
-            }
+        let at = (x as i32, y as i32);
+        let shape = match kind {
+            Kind::Rect => Shape::Rect { a: p, b: p },
+            Kind::Ellipse => Shape::Ellipse { a: p, b: p },
+            Kind::Line => Shape::Line { from: p, to: p },
+            Kind::Arrow => Shape::Arrow { from: p, to: p },
+            Kind::Pen | Kind::Marker => Shape::Stroke {
+                points: vec![p],
+                marker: kind == Kind::Marker,
+            },
+            Kind::Mosaic => Shape::Mosaic {
+                a: at,
+                b: at,
+                block: 0,
+                cells: Vec::new(),
+            },
+            Kind::Blur => Shape::Blur {
+                a: at,
+                b: at,
+                block: 0,
+                grid: Patch::default(),
+            },
+            Kind::Spotlight => Shape::Spotlight { a: p, b: p },
+            Kind::Magnify => Shape::Magnify {
+                a: at,
+                b: at,
+                zoom: 0.0,
+                patch: Patch::default(),
+            },
             Kind::Step => {
                 let placed = self
                     .marks
                     .iter()
                     .filter(|m| matches!(m.shape, Shape::Step { .. }))
                     .count();
-                (
-                    Shape::Step {
-                        at: p,
-                        n: placed as u32 + 1,
-                    },
-                    STEP_DIP[size] * scale,
-                )
+                Shape::Step {
+                    at: p,
+                    n: placed as u32 + 1,
+                }
             }
             Kind::Text => {
                 self.typing = Some(Typing {
@@ -488,11 +457,18 @@ impl Annotator {
                 return;
             }
         };
-        self.drawing = Some(Mark {
+        let width = if kind == Kind::Magnify {
+            MAGNIFY_RIM_DIP * scale
+        } else {
+            0.0
+        };
+        let mut m = Mark {
             shape,
             color,
             width,
-        });
+        };
+        m.set_size(self.style.size, scale);
+        self.drawing = Some(m);
     }
 
     /// 拖到 `p`；`shift` = 按著 Shift（見檔頭）。
@@ -636,19 +612,79 @@ impl Annotator {
         }
     }
 
-    /// 點了顏色、文字的樣子：選著的標註跟著換（沒有顏色的、不是文字的不動）。
-    pub fn restyle_selected(&mut self) {
+    /// 工具列第二排給哪種標註的選項：拿著的工具；沒拿就是選起來的標註。
+    pub fn style_kind(&self) -> Option<Kind> {
+        self.tool.or_else(|| self.selected_mark().map(Mark::kind))
+    }
+
+    fn selected_mark(&self) -> Option<&Mark> {
+        self.selected.and_then(|i| self.marks.get(i))
+    }
+
+    /// 工具列第二排亮哪幾格：選著標註時照它本身（粗細用 `scale` 換算回第幾段），不然照現在的樣式。
+    pub fn shown_style(&self, scale: f32) -> Shown {
+        let Some(m) = self.selected_mark() else {
+            return Shown {
+                size: self.style.size,
+                color: Some(self.style.color),
+                look: self.style.look,
+            };
+        };
+        let custom = Style {
+            color: CUSTOM_COLOR,
+            ..self.style
+        };
+        let color = COLORS
+            .iter()
+            .position(|&c| c == m.color)
+            .or((self.style.custom.is_some() && custom.rgba() == m.color).then_some(CUSTOM_COLOR));
+        let look = match &m.shape {
+            Shape::Text { look, .. } => *look,
+            _ => self.style.look,
+        };
+        Shown {
+            size: m.size_index(scale),
+            color,
+            look,
+        }
+    }
+
+    /// 點了顏色：選著的標註跟著換（馬賽克、模糊、聚光燈沒有顏色，不動）。
+    pub fn recolor_selected(&mut self) {
+        let color = self.style.rgba();
+        self.edit_selected(|m| {
+            if m.kind().has_color() {
+                m.color = color;
+            }
+        });
+    }
+
+    /// 點了文字的樣子：選著的是文字就跟著換。
+    pub fn relook_selected(&mut self) {
+        let look = self.style.look;
+        self.edit_selected(|m| {
+            if let Shape::Text { look: l, .. } = &mut m.shape {
+                *l = look;
+            }
+        });
+    }
+
+    /// 點了粗細：選著的標註換成那一段（`scale` 是它所在螢幕的縮放比例），馬賽克、模糊、放大鏡重算內容。
+    pub fn resize_selected(&mut self, scale: f32, image: &Image, cache: &mut MosaicCache) {
+        let size = self.style.size;
+        self.edit_selected(|m| {
+            m.set_size(size, scale);
+            refresh(&mut m.shape, image, cache);
+        });
+    }
+
+    /// 改選著的標註；真的變了才記一次改動。
+    fn edit_selected(&mut self, f: impl FnOnce(&mut Mark)) {
         let Some(i) = self.selected else {
             return;
         };
-        let (color, look) = (self.style.rgba(), self.style.look);
         let mut m = self.marks[i].clone();
-        if m.kind().has_color() {
-            m.color = color;
-        }
-        if let Shape::Text { look: l, .. } = &mut m.shape {
-            *l = look;
-        }
+        f(&mut m);
         if m != self.marks[i] {
             self.change(|marks| marks[i] = m);
         }
@@ -702,15 +738,16 @@ impl Annotator {
         if text.is_empty() {
             return;
         }
-        let mark = Mark {
+        let mut mark = Mark {
             shape: Shape::Text {
                 at: t.at,
                 text,
                 look: self.style.look,
             },
             color: self.style.rgba(),
-            width: TEXT_DIP[self.style.size] * t.scale,
+            width: 0.0,
         };
+        mark.set_size(self.style.size, t.scale);
         self.add(mark);
     }
 
@@ -744,7 +781,55 @@ impl Annotator {
     }
 }
 
+/// 工具列第二排亮哪幾格（`Annotator::shown_style`）。標註的顏色不在色塊裡是 `None`，一格都不亮。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shown {
+    pub size: usize,
+    pub color: Option<usize>,
+    pub look: TextLook,
+}
+
+/// 聚光燈的顏色：黑色，暗的程度在透明度（`Mark::set_size`）。
+const BLACK: Rgba = Rgba {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0.0,
+};
+
 impl Mark {
+    /// 粗細那一格對應的量，跟 `Kind::width_dip` 同單位。
+    fn size_value(&self, scale: f32) -> f32 {
+        match &self.shape {
+            Shape::Mosaic { block, .. } | Shape::Blur { block, .. } => *block as f32 / scale,
+            Shape::Spotlight { .. } => self.color.a,
+            Shape::Magnify { zoom, .. } => *zoom,
+            _ => self.width / scale,
+        }
+    }
+
+    /// 換成第 `size` 段（`scale` 是螢幕縮放比例）。馬賽克、模糊、放大鏡換完要重算內容。
+    fn set_size(&mut self, size: usize, scale: f32) {
+        let v = self.kind().width_dip(size);
+        match &mut self.shape {
+            Shape::Mosaic { block, .. } | Shape::Blur { block, .. } => {
+                *block = ((v * scale).round() as i32).max(MIN_BLOCK);
+            }
+            Shape::Spotlight { .. } => self.color.a = v,
+            Shape::Magnify { zoom, .. } => *zoom = v,
+            _ => self.width = v * scale,
+        }
+    }
+
+    /// 是第幾段粗細（最接近的那段）。
+    fn size_index(&self, scale: f32) -> usize {
+        let have = self.size_value(scale);
+        let off = |i: usize| (self.kind().width_dip(i) - have).abs();
+        (0..SIZES)
+            .min_by(|&a, &b| off(a).total_cmp(&off(b)))
+            .unwrap_or(0)
+    }
+
     /// 是哪個工具畫的（顏色能不能換）。
     fn kind(&self) -> Kind {
         match &self.shape {
@@ -1147,6 +1232,34 @@ mod tests {
     }
 
     #[test]
+    fn the_style_row_shows_the_picked_mark_and_resizes_it() {
+        let mut a = picked(Kind::Rect);
+        a.style.size = 0;
+        a.style.color = 3;
+        drag(&mut a, (10.0, 10.0), (110.0, 110.0));
+        a.pick(Kind::Rect);
+        a.style.size = 2;
+        a.style.color = 0;
+        assert_eq!(a.style_kind(), None);
+        assert!(a.grab_at((10.0, 50.0), 2.0));
+        a.release();
+        assert_eq!(a.style_kind(), Some(Kind::Rect));
+        // `drag` 畫在縮放 1 的螢幕上。
+        let shown = a.shown_style(1.0);
+        assert_eq!((shown.size, shown.color), (0, Some(3)));
+        let image = Image {
+            width: 4,
+            height: 4,
+            pixels: vec![0; 4 * 4 * 4],
+        };
+        a.style.size = 1;
+        a.resize_selected(1.0, &image, &mut MosaicCache::default());
+        assert_eq!(a.shown_style(1.0).size, 1);
+        a.undo();
+        assert_eq!(a.marks().next().map(|m| m.width), Some(STROKE_DIP[0]));
+    }
+
+    #[test]
     fn grabbing_without_moving_is_not_a_change() {
         let mut a = picked(Kind::Rect);
         drag(&mut a, (10.0, 10.0), (110.0, 110.0));
@@ -1171,11 +1284,11 @@ mod tests {
         a.style.color = 3;
         assert!(a.grab_at((5.0, 5.0), 2.0));
         a.release();
-        a.restyle_selected();
+        a.recolor_selected();
         assert!(!a.can_redo() && a.marks().next().map(|m| m.color) != Some(COLORS[3]));
         assert!(a.grab_at((101.0, 99.0), 2.0));
         a.release();
-        a.restyle_selected();
+        a.recolor_selected();
         assert_eq!(a.marks().nth(1).map(|m| m.color), Some(COLORS[3]));
         a.delete_selected();
         assert_eq!(a.marks().count(), 1);

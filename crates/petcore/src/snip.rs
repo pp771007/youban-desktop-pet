@@ -1086,24 +1086,28 @@ impl Snip {
 
     /// 工具列的標註按鈕在這裡處理；收尾的交給外面。
     fn press(&mut self, tool: Tool) -> Option<Action> {
+        let mark_scale = self.selected_scale();
         let ann = &mut self.annotator;
         match tool {
             Tool::Mark(kind) => ann.pick(kind),
             Tool::Undo => ann.undo(),
             Tool::Redo => ann.redo(),
-            Tool::Size(i) => ann.style.size = i,
+            Tool::Size(i) => {
+                ann.style.size = i;
+                ann.resize_selected(mark_scale, &self.shot.image, &mut self.mosaic);
+            }
             Tool::Color(i) => {
                 ann.style.color = i;
-                ann.restyle_selected();
+                ann.recolor_selected();
             }
             Tool::Look(look) => {
                 ann.style.look = look;
-                ann.restyle_selected();
+                ann.relook_selected();
             }
             // 還沒挑過、或已經選著它再點一次：跳出挑顏色的視窗；挑過了就只是選它。
             Tool::Custom if ann.style.custom.is_some() && ann.style.color != CUSTOM_COLOR => {
                 ann.style.color = CUSTOM_COLOR;
-                ann.restyle_selected();
+                ann.recolor_selected();
             }
             Tool::Custom => {
                 let now = ann.style.rgba();
@@ -1115,7 +1119,7 @@ impl Snip {
                 if let Some(c) = crate::snip_io::pick_color(self.hwnd, start) {
                     ann.style.custom = Some(c);
                     ann.style.color = CUSTOM_COLOR;
-                    ann.restyle_selected();
+                    ann.recolor_selected();
                 }
             }
             Tool::Pin | Tool::Save | Tool::Cancel | Tool::Copy => return tool.action(),
@@ -1212,7 +1216,17 @@ impl Snip {
         };
         let monitor = self.monitor_of(sel.right - 1, sel.bottom - 1);
         let scale = self.scale_at(sel.right - 1, sel.bottom - 1);
-        crate::snip_paint::toolbar_layout(&sel, &monitor, scale, self.annotator.tool)
+        crate::snip_paint::toolbar_layout(&sel, &monitor, scale, self.annotator.style_kind())
+    }
+
+    /// 選起來的標註所在螢幕的縮放比例（換粗細、工具列亮哪一段用）；沒選就照游標。
+    fn selected_scale(&self) -> f32 {
+        let (x, y) = self
+            .annotator
+            .selected_bounds()
+            .map(|(a, b)| (((a.0 + b.0) / 2.0) as i32, ((a.1 + b.1) / 2.0) as i32))
+            .unwrap_or(self.selector.cursor);
+        self.scale_at(x, y)
     }
 
     fn tool_at(&self, x: i32, y: i32) -> Option<Tool> {
@@ -1239,6 +1253,8 @@ impl Snip {
             pin_key: self.pin_key.as_deref(),
             toolbar: self.toolbar(),
             hover_tool: self.hover_tool,
+            pressed_tool: self.pressed_tool,
+            style_shown: self.annotator.shown_style(self.selected_scale()),
             annotator: &self.annotator,
             monitor: self.monitor_of(x, y),
             scale: self.scale_at(x, y),

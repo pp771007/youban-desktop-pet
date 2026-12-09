@@ -380,6 +380,8 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
         text.finish_text();
     }
     text.style.look = TextLook::Boxed;
+    /// 第幾格的滑過按鈕畫成按下去的樣子（畫好標註那格）。
+    const PRESSED_STATE: usize = 2;
     let states: [(
         Area,
         bool,
@@ -429,7 +431,9 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     ];
     let mut tiles = Vec::new();
     for palette in [&theme::LIGHT, &theme::DARK] {
-        for &(shown, handles, cursor, magnifier, toolbar, hover, annotator) in &states {
+        for (i, &(shown, handles, cursor, magnifier, toolbar, hover, annotator)) in
+            states.iter().enumerate()
+        {
             let mut painter = SnipPainter::new(&gfx)?;
             let scene = SnipScene {
                 image: &image,
@@ -446,6 +450,9 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
                     .map(|k| toolbar_layout(&shown, &monitor, s, k))
                     .unwrap_or_default(),
                 hover_tool: hover,
+                // 畫好標註那格的按鈕畫成按下去的樣子。
+                pressed_tool: hover.filter(|_| i == PRESSED_STATE),
+                style_shown: annotator.shown_style(s),
                 annotator,
                 monitor,
                 scale: s,
