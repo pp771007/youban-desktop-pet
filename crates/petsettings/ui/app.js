@@ -2493,7 +2493,7 @@ function renderSnip(page) {
     h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => invoke('send_core', { command: { cmd: 'snip' } }) }, icon('screenshot'), '截圖')));
   page.append(h('div', { class: 'card' },
     hotkeyRow('snipKey', '截圖快捷鍵'),
-    hotkeyRow('pinKey', '釘圖快捷鍵', '剪貼簿的圖浮在最上層，拿來對照')));
+    hotkeyRow('pinKey', '釘圖快捷鍵', '截好的或剪貼簿的圖釘在最上層')));
   page.append(moreSettings('snip', '桌寵、滑鼠要不要截進去', [
     settingRow('桌寵也截進去', configSwitch('snipPet', '桌寵也截進去')),
     settingRow('滑鼠游標也截進去', configSwitch('snipCursor', '滑鼠游標也截進去')),

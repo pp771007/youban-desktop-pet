@@ -325,6 +325,7 @@ fn push(event: Event) {
                     | Event::Card(Pointer::Move, ..)
                     | Event::Area(AreaInput::Move(..))
                     | Event::Snip(SnipInput::Move(..))
+                    | Event::Pin(_, crate::pin::PinInput::Hover(..))
                     | Event::MenuInput(_, MenuInput::Move(..))
             )
         };

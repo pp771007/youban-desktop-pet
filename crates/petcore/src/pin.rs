@@ -1,22 +1,33 @@
 //! 釘在螢幕上的圖：一張圖一個最上層的小視窗，照原來的位置、一比一的大小擺著，拿來對照或照著打字。
-//! 拖曳移動、滾輪縮放、Ctrl＋滾輪調透明度；雙擊或 Esc 收掉，右鍵選單有複製、存檔、收掉。
+//! 拖曳移動、滾輪縮放、Ctrl＋滾輪調透明度（正中間浮出比例）；雙擊或 Esc 收掉。
+//! 滑鼠移上去，圖下緣出現一排按鈕（比例／回原尺寸、複製、存檔、收掉）；右鍵選單也有。
+//! 外圍一圈陰影，作用中的那張是強調色（畫法在 `pin_paint`）。
 //!
 //! 不跨重開保留：釘圖是看完就丟的參考。有釘圖時自動更新不會挑這時候換版（`quiet_for_update`），
 //! 不會用著用著被收掉。
 //!
 //! 縮放、透明度的規則（`Frame::zoomed`、`opacity`）不碰視窗，可以直接測。
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::RangeInclusive;
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{COLORREF, D2DERR_RECREATE_TARGET, HWND, POINT, RECT};
+use windows::Win32::Foundation::{COLORREF, D2DERR_RECREATE_TARGET, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::Graphics::Gdi::{
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC,
+    HGDIOBJ, SelectObject,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, Result, w};
+use windows::core::{Interface, PCWSTR, Result, w};
 
+use crate::pin_paint::{Bar, PinButton, PinPainter, PinScene, SHADOW_DIP, bar_layout};
 use crate::snip_io::Image;
 use crate::theme::Rgba;
 
@@ -30,13 +41,23 @@ const OPACITY_STEPS: RangeInclusive<i32> = 0..=8;
 /// 一格滾輪的量（`WHEEL_DELTA`）：觸控板一次送的量比較小，累積滿一格才算。
 const WHEEL_NOTCH: i32 = 120;
 const BASE_DPI: f32 = 96.0;
-/// 外框的透明度：跟底下長得很像的畫面（釘的就是從那裡截的）分得出來，又不搶圖的戲。
-const BORDER_ALPHA: f32 = 0.85;
+/// 正中間浮出的比例：停多久、淡多久、多久重畫一次。
+const CHIP_SHOW: Duration = Duration::from_millis(900);
+const CHIP_FADE: Duration = Duration::from_millis(300);
+const CHIP_TICK_MS: u32 = 30;
+const CHIP_TIMER: usize = 1;
 
-/// 釘圖視窗收到的輸入（拖曳在視窗程序裡自己處理，不排進佇列：跟手才順）。
+/// 釘圖視窗收到的輸入（拖曳在視窗程序裡自己處理，不排進佇列：跟手才順）。座標是視窗內的。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PinInput {
     Paint,
+    Hover(i32, i32),
+    Leave,
+    /// 在按鈕列上按下又放開。
+    Click(i32, i32),
+    Focus(bool),
+    /// 浮出的比例要更新（淡出）。
+    Tick,
     /// 滾輪：一格 120；`x`、`y` 是螢幕座標。
     Wheel {
         delta: i32,
@@ -95,10 +116,38 @@ fn notches(rest: &mut i32, delta: i32) -> i32 {
     n
 }
 
-struct Bound {
-    target: ID2D1HwndRenderTarget,
-    bitmap: ID2D1Bitmap,
-    border: ID2D1SolidColorBrush,
+/// 畫好的一整張（含陰影）放在記憶體裡，交給 `UpdateLayeredWindow` 貼上去：視窗外圍才能是半透明的陰影。
+struct Surface {
+    rt: ID2D1DCRenderTarget,
+    dc: HDC,
+    dib: HBITMAP,
+    old: HGDIOBJ,
+    w: i32,
+    h: i32,
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteObject(self.dib.into());
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+thread_local! {
+    /// 每張釘圖按鈕列的範圍（視窗內座標）：視窗程序拿來分辨「按按鈕」還是「拖圖」。
+    static BARS: RefCell<HashMap<isize, D2D_RECT_F>> = RefCell::new(HashMap::new());
+}
+
+/// `(x, y)`（視窗內座標）在這張釘圖的按鈕列上。
+pub fn in_bar(hwnd: HWND, x: i32, y: i32) -> bool {
+    let (x, y) = (x as f32, y as f32);
+    BARS.with_borrow(|bars| {
+        bars.get(&(hwnd.0 as isize))
+            .is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+    })
 }
 
 pub struct Pin {
@@ -108,13 +157,25 @@ pub struct Pin {
     fade: i32,
     wheel_rest: i32,
     accent: Rgba,
-    bound: Option<Bound>,
+    scale: f32,
+    /// 圖外面畫陰影的寬度（像素）：視窗比圖大這麼多一圈。
+    margin: i32,
+    painter: PinPainter,
+    surface: Option<Surface>,
     /// 每張自己一個：收掉時連顯示卡上的記憶體一起放掉（同截圖畫面）。
     factory: ID2D1Factory,
+    focused: bool,
+    /// 滑鼠在圖上（按鈕列才出現）、滑過哪顆按鈕。
+    hovered: bool,
+    hover: Option<PinButton>,
+    bar: Option<Bar>,
+    /// 正中間浮出的比例，什麼時候開始浮的。
+    chip: Option<(String, Instant)>,
 }
 
 impl Drop for Pin {
     fn drop(&mut self) {
+        BARS.with_borrow_mut(|bars| bars.remove(&(self.hwnd.0 as isize)));
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
@@ -123,19 +184,28 @@ impl Drop for Pin {
 
 impl Pin {
     /// 在 `at`（螢幕座標，圖的左上角）開一張釘圖，拿到焦點（Esc、Ctrl+C 馬上能用）。
-    pub fn open(class: PCWSTR, image: Image, at: POINT, accent: Rgba) -> Result<Self> {
+    /// `scale` 是那個螢幕的縮放比例（陰影、按鈕的大小）。
+    pub fn open(
+        class: PCWSTR,
+        image: Image,
+        at: POINT,
+        accent: Rgba,
+        dwrite: &IDWriteFactory,
+        scale: f32,
+    ) -> Result<Self> {
         let factory: ID2D1Factory =
             unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        let margin = (SHADOW_DIP * scale).ceil() as i32;
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
                 class,
                 w!("釘圖"),
                 WS_POPUP,
-                at.x,
-                at.y,
-                image.width,
-                image.height,
+                at.x - margin,
+                at.y - margin,
+                image.width + 2 * margin,
+                image.height + 2 * margin,
                 None,
                 None,
                 Some(GetModuleHandleW(None)?.into()),
@@ -149,10 +219,17 @@ impl Pin {
             fade: 0,
             wheel_rest: 0,
             accent,
-            bound: None,
+            scale,
+            margin,
+            painter: PinPainter::new(dwrite),
+            surface: None,
             factory,
+            focused: true,
+            hovered: false,
+            hover: None,
+            bar: None,
+            chip: None,
         };
-        pin.apply_opacity()?;
         pin.draw()?;
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOW);
@@ -169,7 +246,7 @@ impl Pin {
         &self.image
     }
 
-    /// 滾輪：縮放（游標指著的那一點不動），按著 Ctrl 是調透明度。
+    /// 滾輪：縮放（游標指著的那一點不動），按著 Ctrl 是調透明度。正中間浮出現在的比例。
     pub fn wheel(&mut self, delta: i32, ctrl: bool, x: i32, y: i32) -> Result<()> {
         let n = notches(&mut self.wheel_rest, delta);
         if n == 0 {
@@ -178,140 +255,273 @@ impl Pin {
         if ctrl {
             // 往上滾 = 更清楚。
             self.fade = (self.fade - n).clamp(*OPACITY_STEPS.start(), *OPACITY_STEPS.end());
-            return self.apply_opacity();
+            let percent = (opacity(self.fade) * 100.0).round() as i32;
+            self.show_chip(format!("不透明 {percent}%"));
+            return self.draw();
         }
         let zoom = (self.zoom + n).clamp(*ZOOM_STEPS.start(), *ZOOM_STEPS.end());
+        self.show_chip(format!("{}%", zoom_percent(zoom)));
         if zoom == self.zoom {
-            return Ok(());
+            return self.draw();
         }
+        self.zoom_to(zoom, x, y)
+    }
+
+    /// 換到第 `zoom` 格：螢幕上 `(x, y)` 那一點不動。
+    fn zoom_to(&mut self, zoom: i32, x: i32, y: i32) -> Result<()> {
         self.zoom = zoom;
         let s = scale(zoom);
         let w = ((self.image.width as f32 * s).round() as i32).max(1);
         let h = ((self.image.height as f32 * s).round() as i32).max(1);
         let f = self.frame().zoomed(w, h, x, y);
+        self.present(f)
+    }
+
+    fn show_chip(&mut self, text: String) {
+        self.chip = Some((text, Instant::now()));
         unsafe {
-            SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                f.x,
-                f.y,
-                f.w,
-                f.h,
-                SWP_NOACTIVATE,
-            )?;
+            SetTimer(Some(self.hwnd), CHIP_TIMER, CHIP_TICK_MS, None);
+        }
+    }
+
+    /// 浮出的比例：先停一下再淡掉，淡完就收。
+    pub fn tick(&mut self) -> Result<()> {
+        if let Some((_, since)) = &self.chip
+            && since.elapsed() >= CHIP_SHOW + CHIP_FADE
+        {
+            self.chip = None;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), CHIP_TIMER);
+            }
         }
         self.draw()
     }
 
+    /// 滑鼠在圖上移動（視窗內座標）：按鈕列出現，滑過的按鈕亮起來。
+    pub fn hover(&mut self, x: i32, y: i32) -> Result<()> {
+        let was = (self.hovered, self.hover);
+        self.hovered = true;
+        // 第一次移進來還沒有按鈕列：先排好才知道滑在哪顆上。
+        if self.bar.is_none() {
+            self.bar = self.layout(self.frame());
+        }
+        self.hover = self
+            .bar
+            .as_ref()
+            .and_then(|b| b.button_at(x as f32, y as f32));
+        if was == (self.hovered, self.hover) {
+            return Ok(());
+        }
+        self.draw()
+    }
+
+    pub fn leave(&mut self) -> Result<()> {
+        self.hovered = false;
+        self.hover = None;
+        self.draw()
+    }
+
+    pub fn focus(&mut self, focused: bool) -> Result<()> {
+        self.focused = focused;
+        self.draw()
+    }
+
+    /// 在按鈕列上點了（視窗內座標）：比例那顆在這裡就回原尺寸，其他的交給外面。
+    pub fn click(&mut self, x: i32, y: i32) -> Result<Option<PinButton>> {
+        let Some(button) = self
+            .bar
+            .as_ref()
+            .and_then(|b| b.button_at(x as f32, y as f32))
+        else {
+            return Ok(None);
+        };
+        if button != PinButton::Zoom {
+            return Ok(Some(button));
+        }
+        let f = self.frame();
+        self.show_chip(format!("{}%", zoom_percent(0)));
+        self.zoom_to(0, f.x + f.w / 2, f.y + f.h / 2)?;
+        Ok(None)
+    }
+
+    /// 圖在螢幕上的位置與大小（視窗扣掉外面那圈陰影）。
     fn frame(&self) -> Frame {
         let mut r = RECT::default();
         unsafe {
             let _ = GetWindowRect(self.hwnd, &mut r);
         }
+        let m = self.margin;
         Frame {
-            x: r.left,
-            y: r.top,
-            w: r.right - r.left,
-            h: r.bottom - r.top,
+            x: r.left + m,
+            y: r.top + m,
+            w: r.right - r.left - 2 * m,
+            h: r.bottom - r.top - 2 * m,
         }
     }
 
-    fn apply_opacity(&self) -> Result<()> {
-        let alpha = (opacity(self.fade) * 255.0).round() as u8;
-        unsafe { SetLayeredWindowAttributes(self.hwnd, COLORREF(0), alpha, LWA_ALPHA) }
+    /// 圖在視窗裡的範圍。
+    fn image_rect(&self, f: Frame) -> D2D_RECT_F {
+        let m = self.margin as f32;
+        D2D_RECT_F {
+            left: m,
+            top: m,
+            right: m + f.w as f32,
+            bottom: m + f.h as f32,
+        }
+    }
+
+    fn layout(&self, f: Frame) -> Option<Bar> {
+        if !self.hovered {
+            return None;
+        }
+        bar_layout(&self.image_rect(f), self.scale)
     }
 
     pub fn draw(&mut self) -> Result<()> {
         let f = self.frame();
-        let size = D2D_SIZE_U {
-            width: f.w.max(1) as u32,
-            height: f.h.max(1) as u32,
-        };
-        if self.bound.is_none() {
-            self.bound = Some(self.bind(size)?);
-        }
-        let b = self.bound.as_ref().expect("bound above");
-        let rect = D2D_RECT_F {
-            left: 0.0,
-            top: 0.0,
-            right: size.width as f32,
-            bottom: size.height as f32,
-        };
-        // 一比一照原樣；縮放過才平滑（放大看清楚字、縮小不鋸齒）。
-        let mode = if self.zoom == 0 {
-            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
-        } else {
-            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
-        };
-        let result = unsafe {
-            b.target.Resize(&size)?;
-            b.target.BeginDraw();
-            b.target.DrawBitmap(&b.bitmap, Some(&rect), 1.0, mode, None);
-            let inset = D2D_RECT_F {
-                left: 0.5,
-                top: 0.5,
-                right: rect.right - 0.5,
-                bottom: rect.bottom - 0.5,
-            };
-            b.target.DrawRectangle(&inset, &b.border, 1.0, None);
-            b.target.EndDraw(None, None)
-        };
-        // 顯示卡被重設（換驅動、從睡眠醒來）：重做畫布再畫一次。
-        if let Err(e) = &result
-            && e.code() == D2DERR_RECREATE_TARGET
-        {
-            self.bound = None;
-            unsafe {
-                let _ = InvalidateRect(Some(self.hwnd), None, false);
-            }
-            return Ok(());
-        }
-        result
+        self.present(f)
     }
 
-    fn bind(&self, size: D2D_SIZE_U) -> Result<Bound> {
-        let format = D2D1_PIXEL_FORMAT {
-            format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+    /// 照 `f`（圖在螢幕上的位置與大小）畫好整張，一次貼上去（位置、大小、透明度一起換，不會閃）。
+    fn present(&mut self, f: Frame) -> Result<()> {
+        let m = self.margin;
+        let (w, h) = ((f.w + 2 * m).max(1), (f.h + 2 * m).max(1));
+        self.bar = self.layout(f);
+        BARS.with_borrow_mut(|bars| match &self.bar {
+            Some(bar) => {
+                bars.insert(self.hwnd.0 as isize, bar.panel);
+            }
+            None => {
+                bars.remove(&(self.hwnd.0 as isize));
+            }
+        });
+        if self.hover.is_some() && self.bar.is_none() {
+            self.hover = None;
+        }
+        if self.surface.as_ref().is_none_or(|s| (s.w, s.h) != (w, h)) {
+            self.surface = Some(self.surface(w, h)?);
+        }
+        let chip_alpha = self.chip.as_ref().map(|(_, since)| {
+            let e = since.elapsed();
+            if e <= CHIP_SHOW {
+                1.0
+            } else {
+                1.0 - ((e - CHIP_SHOW).as_secs_f32() / CHIP_FADE.as_secs_f32()).min(1.0)
+            }
+        });
+        let scene = PinScene {
+            image: &self.image,
+            frame: self.image_rect(f),
+            smooth: self.zoom != 0,
+            focused: self.focused,
+            bar: self.bar.as_ref(),
+            hover: self.hover,
+            zoom_percent: zoom_percent(self.zoom),
+            chip: self
+                .chip
+                .as_ref()
+                .zip(chip_alpha)
+                .map(|((t, _), a)| (t.as_str(), a)),
+            accent: self.accent,
+            scale: self.scale,
+        };
+        let surface = self.surface.as_ref().expect("made above");
+        let drawn = unsafe {
+            surface.rt.BindDC(
+                surface.dc,
+                &RECT {
+                    left: 0,
+                    top: 0,
+                    right: w,
+                    bottom: h,
+                },
+            )?;
+            surface.rt.BeginDraw();
+            surface.rt.Clear(Some(&D2D1_COLOR_F::default()));
+            let painted = self.painter.paint(&surface.rt.cast()?, &scene);
+            painted.and(surface.rt.EndDraw(None, None))
+        };
+        // 顯示卡被重設（換驅動、從睡眠醒來）：重做畫布，下一次再畫。
+        if let Err(e) = &drawn
+            && e.code() == D2DERR_RECREATE_TARGET
+        {
+            self.surface = None;
+            self.painter.reset();
+            return Ok(());
+        }
+        drawn?;
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: (opacity(self.fade) * 255.0).round() as u8,
+            AlphaFormat: AC_SRC_ALPHA as u8,
         };
         unsafe {
-            let target = self.factory.CreateHwndRenderTarget(
-                &D2D1_RENDER_TARGET_PROPERTIES {
-                    pixelFormat: format,
+            UpdateLayeredWindow(
+                self.hwnd,
+                None,
+                Some(&POINT {
+                    x: f.x - m,
+                    y: f.y - m,
+                }),
+                Some(&SIZE { cx: w, cy: h }),
+                Some(surface.dc),
+                Some(&POINT::default()),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            )
+        }
+    }
+
+    fn surface(&mut self, w: i32, h: i32) -> Result<Surface> {
+        // 換了大小就整組重做（畫布、記憶體裡的圖都綁著大小）。
+        self.surface = None;
+        self.painter.reset();
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    // 負的 = 由上往下排。
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let dib = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let old = SelectObject(dc, dib.into());
+            let rt = self
+                .factory
+                .CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
                     // 一個單位 = 一個實體像素。
                     dpiX: BASE_DPI,
                     dpiY: BASE_DPI,
                     ..Default::default()
-                },
-                &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                    hwnd: self.hwnd,
-                    pixelSize: size,
-                    presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-                },
-            )?;
-            let img = &self.image;
-            let bitmap = target.CreateBitmap(
-                D2D_SIZE_U {
-                    width: img.width as u32,
-                    height: img.height as u32,
-                },
-                Some(img.pixels.as_ptr() as *const _),
-                img.width as u32 * 4,
-                &D2D1_BITMAP_PROPERTIES {
-                    pixelFormat: format,
-                    dpiX: BASE_DPI,
-                    dpiY: BASE_DPI,
-                },
-            )?;
-            let border =
-                target.CreateSolidColorBrush(&self.accent.with_alpha(BORDER_ALPHA), None)?;
-            Ok(Bound {
-                target,
-                bitmap,
-                border,
+                })?;
+            Ok(Surface {
+                rt,
+                dc,
+                dib,
+                old,
+                w,
+                h,
             })
         }
     }
+}
+
+fn zoom_percent(zoom: i32) -> i32 {
+    (scale(zoom) * 100.0).round() as i32
 }
 
 #[cfg(test)]

@@ -3,7 +3,8 @@
 use std::cell::Cell;
 
 use super::*;
-use crate::pin::{Pin, PinInput};
+use crate::pin::{self, Pin, PinInput};
+use crate::pin_paint::PinButton;
 use crate::snip_io::{self, Image};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -11,7 +12,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL,
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_CONTROL,
 };
 
 pub(super) const PIN_CLASS: PCWSTR = w!("YoubanDesktopPet.Pin");
@@ -22,6 +24,8 @@ const VK_S: u16 = 0x53;
 thread_local! {
     /// 正在拖的釘圖：按下時游標離視窗左上角多遠。拖曳在視窗程序裡直接搬，不排進佇列（跟手）。
     static DRAG: Cell<Option<(HWND, POINT)>> = const { Cell::new(None) };
+    /// 在按鈕列上按下去的釘圖：放開時才算按了按鈕。
+    static PRESSED: Cell<Option<HWND>> = const { Cell::new(None) };
 }
 
 pub(super) fn register() -> Result<()> {
@@ -53,7 +57,18 @@ fn screen_cursor() -> POINT {
 }
 
 extern "system" fn pin_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let (x, y) = client_xy(lparam);
+    let (x, y) = (x as i32, y as i32);
     let input = match msg {
+        // 按鈕列上：按下記著，放開才算（雙擊的第二下也是按下，不收掉）。
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if pin::in_bar(hwnd, x, y) => {
+            PRESSED.set(Some(hwnd));
+            None
+        }
+        WM_LBUTTONUP if PRESSED.get() == Some(hwnd) => {
+            PRESSED.set(None);
+            Some(PinInput::Click(x, y))
+        }
         WM_LBUTTONDOWN => {
             let p = screen_cursor();
             let mut r = RECT::default();
@@ -86,8 +101,39 @@ extern "system" fn pin_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
+                None
+            } else {
+                // 移出去時要收到 WM_MOUSELEAVE（按鈕列才收得掉）。
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                unsafe {
+                    let _ = TrackMouseEvent(&mut track);
+                }
+                Some(PinInput::Hover(x, y))
             }
-            None
+        }
+        WM_MOUSELEAVE => Some(PinInput::Leave),
+        WM_ACTIVATE => Some(PinInput::Focus((wparam.0 & 0xFFFF) as u32 != WA_INACTIVE)),
+        WM_TIMER => Some(PinInput::Tick),
+        WM_SETCURSOR => {
+            let mut p = screen_cursor();
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut p);
+                // 按鈕上是一般箭頭，其他地方是「可以拖」。
+                let shape = if pin::in_bar(hwnd, p.x, p.y) {
+                    IDC_ARROW
+                } else {
+                    IDC_SIZEALL
+                };
+                if let Ok(c) = LoadCursorW(None, shape) {
+                    SetCursor(Some(c));
+                }
+            }
+            return LRESULT(1);
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED => {
             if DRAG.get().is_some_and(|(h, _)| h == hwnd) {
@@ -97,6 +143,9 @@ extern "system" fn pin_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         let _ = ReleaseCapture();
                     }
                 }
+            }
+            if msg == WM_CAPTURECHANGED && PRESSED.get() == Some(hwnd) {
+                PRESSED.set(None);
             }
             None
         }
@@ -151,7 +200,15 @@ fn place_near_cursor(image: &Image) -> POINT {
 impl App {
     pub(super) fn pin_image(&mut self, image: Image, at: POINT) {
         let (w, h) = (image.width, image.height);
-        match Pin::open(PIN_CLASS, image, at, self.palette.accent) {
+        let s = monitor_dpi(monitor_at(at.x as f32, at.y as f32)) as f32 / BASE_DPI as f32;
+        match Pin::open(
+            PIN_CLASS,
+            image,
+            at,
+            self.palette.accent,
+            &self.gfx.dwrite,
+            s,
+        ) {
             Ok(pin) => {
                 log!("pinned {w}x{h}");
                 self.pins.push(pin);
@@ -194,6 +251,18 @@ impl App {
         };
         match input {
             PinInput::Paint => self.pins[i].draw()?,
+            PinInput::Hover(x, y) => self.pins[i].hover(x, y)?,
+            PinInput::Leave => self.pins[i].leave()?,
+            PinInput::Focus(on) => self.pins[i].focus(on)?,
+            PinInput::Tick => self.pins[i].tick()?,
+            PinInput::Click(x, y) => match self.pins[i].click(x, y)? {
+                Some(PinButton::Copy) => self.copy_pin(i),
+                Some(PinButton::Save) => self.save_pin(i),
+                Some(PinButton::Close) => {
+                    self.pins.remove(i);
+                }
+                Some(PinButton::Zoom) | None => {}
+            },
             PinInput::Wheel { delta, ctrl, x, y } => self.pins[i].wheel(delta, ctrl, x, y)?,
             PinInput::Close | PinInput::Key { vk: VK_ESCAPE, .. } => {
                 self.pins.remove(i);

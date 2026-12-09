@@ -1,6 +1,8 @@
 //! 不開視窗的截圖工具（檢查畫面用，不需要把東西放到使用者桌面上、也不用擷取螢幕）：
 //! - `Youban.exe --snapshot <out.png> [dpi]`：每個狀態各畫一格桌寵，排成一張
 //! - `Youban.exe --snapshot-cards <out.png> [dpi]`：每種卡片的淺色與深色版本，排成一張（最後附上點心與球）
+//! - `Youban.exe --snapshot-snip <out.png> [dpi]`：區域截圖框選畫面的幾個狀態（底圖是畫出來的假視窗），淺色、深色各一列；
+//!   最後一格是釘圖（作用中滑過按鈕、調透明度中、太小沒有按鈕列）
 
 use std::path::Path;
 
@@ -255,6 +257,329 @@ fn sample_rain(wet: &[(usize, u8)], past: usize) -> HourlyRain {
         chances[h] = Some(c);
     }
     HourlyRain { chances, past }
+}
+
+/// 框選畫面的假底圖：桌面底色上一個淺色視窗（標題列、側欄、按鈕、幾行字的色條）。
+fn snip_backdrop(w: i32, h: i32) -> crate::snip_io::Image {
+    let mut px = vec![0u8; (w * h) as usize * BYTES_PER_PIXEL];
+    let mut fill = |l: i32, t: i32, r: i32, b: i32, (cr, cg, cb): (u8, u8, u8)| {
+        for y in t.max(0)..b.min(h) {
+            for x in l.max(0)..r.min(w) {
+                let i = (y * w + x) as usize * BYTES_PER_PIXEL;
+                px[i..i + 4].copy_from_slice(&[cb, cg, cr, 255]);
+            }
+        }
+    };
+    fill(0, 0, w, h, (58, 92, 128));
+    fill(80, 60, 900, 640, (250, 250, 250));
+    fill(80, 60, 900, 92, (232, 234, 238));
+    fill(80, 92, 260, 640, (240, 242, 245));
+    for i in 0..6 {
+        fill(100, 120 + i * 40, 240, 144 + i * 40, (220, 224, 230));
+    }
+    fill(300, 120, 440, 160, (30, 136, 229));
+    for i in 0..8 {
+        fill(
+            300,
+            200 + i * 30,
+            300 + 420 - (i % 3) * 90,
+            212 + i * 30,
+            (190, 190, 196),
+        );
+    }
+    fill(560, 120, 860, 330, (255, 214, 153));
+    crate::snip_io::Image {
+        width: w,
+        height: h,
+        pixels: px,
+    }
+}
+
+/// 框選畫面的幾個狀態：滑鼠移到按鈕上（放大鏡）、選好了（滑過複製鈕）、拿著框框工具畫了幾筆。
+pub fn snip(out: &Path, dpi: u32) -> Result<()> {
+    use crate::snip_mark::{Annotator, Kind, Style};
+    use crate::snip_paint::{SnipPainter, SnipScene, Tool, toolbar_layout};
+    use petkit::config::Area;
+
+    const W: i32 = 1000;
+    const H: i32 = 720;
+    let gfx = Gfx::new()?;
+    let wic = Wic::new()?;
+    let s = dpi as f32 / BASE_DPI;
+    let image = snip_backdrop(W, H);
+    let monitor = Area {
+        left: 0,
+        top: 0,
+        right: W,
+        bottom: H,
+    };
+    let button = Area {
+        left: 300,
+        top: 120,
+        right: 440,
+        bottom: 160,
+    };
+    let sel = Area {
+        left: 280,
+        top: 100,
+        right: 880,
+        bottom: 420,
+    };
+    let mut marked = Annotator::new(Style::default());
+    marked.pick(Kind::Arrow);
+    marked.down((620.0, 360.0), s);
+    marked.moved((700.0, 260.0));
+    marked.up((700.0, 260.0));
+    marked.pick(Kind::Rect);
+    marked.down((550.0, 110.0), s);
+    marked.moved((870.0, 340.0));
+    marked.up((870.0, 340.0));
+    let plain = Annotator::new(Style::default());
+    // （亮著的框, 把手, 滑鼠, 放大鏡, 工具列, 滑過的按鈕, 標註）
+    let mut text = Annotator::new(Style::default());
+    text.pick(Kind::Text);
+    let states: [(
+        Area,
+        bool,
+        (i32, i32),
+        bool,
+        Option<Option<Kind>>,
+        Option<Tool>,
+        &Annotator,
+    ); 4] = [
+        (button, false, (360, 140), true, None, None, &plain),
+        (
+            sel,
+            true,
+            (600, 300),
+            false,
+            Some(None),
+            Some(Tool::Copy),
+            &plain,
+        ),
+        (
+            sel,
+            true,
+            (600, 300),
+            false,
+            Some(Some(Kind::Rect)),
+            Some(Tool::Mark(Kind::Arrow)),
+            &marked,
+        ),
+        (
+            sel,
+            true,
+            (600, 300),
+            false,
+            Some(Some(Kind::Text)),
+            Some(Tool::Size(2)),
+            &text,
+        ),
+    ];
+    let mut tiles = Vec::new();
+    for palette in [&theme::LIGHT, &theme::DARK] {
+        for &(shown, handles, cursor, magnifier, toolbar, hover, annotator) in &states {
+            let mut painter = SnipPainter::new(&gfx)?;
+            let scene = SnipScene {
+                image: &image,
+                shown: Some(shown),
+                handles,
+                cursor,
+                origin: (0, 0),
+                magnifier,
+                hex: true,
+                recall: true,
+                layers: magnifier,
+                pin_key: Some("F3"),
+                toolbar: toolbar
+                    .map(|k| toolbar_layout(&shown, &monitor, s, k))
+                    .unwrap_or_default(),
+                hover_tool: hover,
+                annotator,
+                monitor,
+                scale: s,
+                palette,
+            };
+            tiles.push(render_snip(&gfx, &mut painter, &scene)?);
+        }
+        tiles.push(render_pins(&gfx, &image, palette.accent, s)?);
+    }
+    let cols = states.len() + 1;
+    let (tw, th) = (W as usize, H as usize);
+    let (ow, oh) = (tw * cols, th * 2);
+    let mut sheet = vec![0u8; ow * oh * BYTES_PER_PIXEL];
+    for (i, tile) in tiles.iter().enumerate() {
+        let (ox, oy) = ((i % cols) * tw, (i / cols) * th);
+        for y in 0..th {
+            let from = y * tw * BYTES_PER_PIXEL;
+            let to = ((oy + y) * ow + ox) * BYTES_PER_PIXEL;
+            sheet[to..to + tw * BYTES_PER_PIXEL]
+                .copy_from_slice(&tile[from..from + tw * BYTES_PER_PIXEL]);
+        }
+    }
+    wic.save_png(out, ow as u32, oh as u32, &sheet)
+}
+
+/// 假桌面上擺三張釘圖：作用中滑過「複製」（放大過）、沒焦點正在調透明度、太小放不下按鈕列。
+fn render_pins(
+    gfx: &Gfx,
+    backdrop: &crate::snip_io::Image,
+    accent: theme::Rgba,
+    s: f32,
+) -> Result<Vec<u8>> {
+    use crate::pin_paint::{PinButton, PinPainter, PinScene, bar_layout, rectf};
+    use petkit::config::Area;
+    use windows::Win32::Graphics::Direct2D::Common::{
+        D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
+    };
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_BITMAP_PROPERTIES,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+
+    let crop = |l, t, r, b| {
+        backdrop.crop(&Area {
+            left: l,
+            top: t,
+            right: r,
+            bottom: b,
+        })
+    };
+    let pins: [(
+        crate::snip_io::Image,
+        (f32, f32),
+        bool,
+        Option<PinButton>,
+        Option<&str>,
+    ); 3] = [
+        (
+            crop(280, 100, 880, 420),
+            (60.0, 330.0),
+            true,
+            Some(PinButton::Copy),
+            None,
+        ),
+        (
+            crop(80, 60, 400, 300),
+            (640.0, 60.0),
+            false,
+            None,
+            Some("不透明 60%"),
+        ),
+        (crop(300, 120, 440, 160), (740.0, 520.0), false, None, None),
+    ];
+    let (w, h) = (backdrop.width as u32, backdrop.height as u32);
+    let (bitmap, rt) = wic_target(gfx, w, h)?;
+    unsafe {
+        let format = D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        };
+        let back = rt.CreateBitmap(
+            D2D_SIZE_U {
+                width: w,
+                height: h,
+            },
+            Some(backdrop.pixels.as_ptr() as *const _),
+            w * BYTES_PER_PIXEL as u32,
+            &D2D1_BITMAP_PROPERTIES {
+                pixelFormat: format,
+                dpiX: BASE_DPI,
+                dpiY: BASE_DPI,
+            },
+        )?;
+        rt.BeginDraw();
+        rt.DrawBitmap(
+            &back,
+            Some(&rectf(0.0, 0.0, w as f32, h as f32)),
+            1.0,
+            D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+            None,
+        );
+        for (image, (x, y), focused, hover, chip) in &pins {
+            let frame: D2D_RECT_F = rectf(*x, *y, x + image.width as f32, y + image.height as f32);
+            let bar = hover.and_then(|_| bar_layout(&frame, s));
+            let mut painter = PinPainter::new(&gfx.dwrite);
+            painter.paint(
+                &rt,
+                &PinScene {
+                    image,
+                    frame,
+                    smooth: false,
+                    focused: *focused,
+                    bar: bar.as_ref(),
+                    hover: *hover,
+                    zoom_percent: 150,
+                    chip: chip.map(|c| (c, 1.0)),
+                    accent,
+                    scale: s,
+                },
+            )?;
+        }
+        rt.EndDraw(None, None)?;
+        let mut pixels = vec![0u8; (w * h) as usize * BYTES_PER_PIXEL];
+        bitmap.CopyPixels(std::ptr::null(), w * BYTES_PER_PIXEL as u32, &mut pixels)?;
+        Ok(pixels)
+    }
+}
+
+/// 畫在記憶體裡的畫布（軟體算圖，一個單位 = 一個像素）。
+fn wic_target(
+    gfx: &Gfx,
+    w: u32,
+    h: u32,
+) -> Result<(
+    windows::Win32::Graphics::Imaging::IWICBitmap,
+    windows::Win32::Graphics::Direct2D::ID2D1RenderTarget,
+)> {
+    use windows::Win32::Graphics::Direct2D::Common::{
+        D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
+    };
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+        WICBitmapCacheOnLoad,
+    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let bitmap =
+            factory.CreateBitmap(w, h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
+        let rt = gfx.d2d.CreateWicBitmapRenderTarget(
+            &bitmap,
+            &D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: BASE_DPI,
+                dpiY: BASE_DPI,
+                ..Default::default()
+            },
+        )?;
+        Ok((bitmap, rt))
+    }
+}
+
+fn render_snip(
+    gfx: &Gfx,
+    painter: &mut crate::snip_paint::SnipPainter,
+    scene: &crate::snip_paint::SnipScene,
+) -> Result<Vec<u8>> {
+    let (w, h) = (scene.image.width as u32, scene.image.height as u32);
+    let (bitmap, rt) = wic_target(gfx, w, h)?;
+    unsafe {
+        painter.paint(&rt, scene)?;
+        let mut pixels = vec![0u8; (w * h) as usize * BYTES_PER_PIXEL];
+        bitmap.CopyPixels(std::ptr::null(), w * BYTES_PER_PIXEL as u32, &mut pixels)?;
+        Ok(pixels)
+    }
 }
 
 pub fn cards(out: &Path, dpi: u32) -> Result<()> {

@@ -26,6 +26,7 @@ mod music;
 mod paths;
 mod pet_fetch;
 mod pin;
+mod pin_paint;
 mod platforms;
 mod popup_menu;
 mod preview;
@@ -67,6 +68,7 @@ use windows::core::w;
 
 const SNAPSHOT_FLAG: &str = "--snapshot";
 const SNAPSHOT_CARDS_FLAG: &str = "--snapshot-cards";
+const SNAPSHOT_SNIP_FLAG: &str = "--snapshot-snip";
 const FRAMES_FLAG: &str = "--frames";
 const SLICE_FLAG: &str = "--slice";
 const SEND_FLAG: &str = "--send";
@@ -231,17 +233,17 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some(SNAPSHOT_FLAG) | Some(SNAPSHOT_CARDS_FLAG) => {
+        Some(SNAPSHOT_FLAG) | Some(SNAPSHOT_CARDS_FLAG) | Some(SNAPSHOT_SNIP_FLAG) => {
             let out = arg(2)
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| "snapshot.png".into());
             let dpi = arg(3)
                 .and_then(|d| d.parse().ok())
                 .unwrap_or(SNAPSHOT_DEFAULT_DPI);
-            let result = if arg(1) == Some(SNAPSHOT_FLAG) {
-                snapshot::pet(&out, dpi)
-            } else {
-                snapshot::cards(&out, dpi)
+            let result = match arg(1) {
+                Some(SNAPSHOT_FLAG) => snapshot::pet(&out, dpi),
+                Some(SNAPSHOT_SNIP_FLAG) => snapshot::snip(&out, dpi),
+                _ => snapshot::cards(&out, dpi),
             };
             if let Err(e) = result {
                 eprintln!("snapshot failed: {e}");
