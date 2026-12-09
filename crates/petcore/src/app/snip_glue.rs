@@ -215,8 +215,9 @@ impl App {
             }
         }
         match opened {
-            Ok(snip) => {
+            Ok(mut snip) => {
                 log!("snip opened");
+                snip.set_pin_key(self.config.pin_key.map(|k| k.to_string()));
                 snip_uia::spawn(
                     targets.iter().map(|t| t.0).collect(),
                     snip.hwnd(),

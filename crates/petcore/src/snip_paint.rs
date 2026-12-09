@@ -21,13 +21,15 @@ use crate::icons::{Icon, Icons};
 use crate::render::Gfx;
 use crate::snip::{Action, color_text};
 use crate::snip_io::Image;
-use crate::snip_mark::{self, Annotator, COLORS, KINDS, Kind, Mark, SIZES, Shape};
+use crate::snip_mark::{self, Annotator, COLOR_NAMES, COLORS, KINDS, Kind, Mark, SIZES, Shape};
 use crate::theme::{self, Palette, Rgba};
 
 /// 框外蓋多深的暗色。
 const DIM_ALPHA: f32 = 0.45;
 const BORDER_DIP: f32 = 1.5;
-const HANDLE_DIP: f32 = 7.0;
+const HANDLE_DIP: f32 = 9.0;
+/// 把手外圍一圈淡淡的暗邊：白色畫面上也找得到。
+const HANDLE_HALO_ALPHA: f32 = 0.3;
 /// 尺寸標籤、工具列離框多遠。
 const MARGIN_DIP: f32 = 6.0;
 const LABEL_PAD_X_DIP: f32 = 6.0;
@@ -40,9 +42,15 @@ const GROUP_GAP_DIP: f32 = 9.0;
 /// 工具列第一列與第二列（粗細、顏色）之間。
 const ROW_GAP_DIP: f32 = 4.0;
 const ICON_DIP: f32 = 18.0;
-/// 第二列：粗細是三個大小不同的點，顏色是圓形色塊（選中的外面多一圈）。
-const SIZE_DOT_DIP: [f32; SIZES] = [2.5, 4.0, 6.0];
+/// 第二列的粗細照工具畫最粗那段的大小（其他段照比例縮）：線、字、馬賽克格子。
+const PREVIEW_LINE_DIP: f32 = 8.0;
+const PREVIEW_LINE_LEN_DIP: f32 = 16.0;
+const PREVIEW_TEXT_DIP: f32 = 20.0;
+const PREVIEW_MOSAIC_DIP: f32 = 16.0;
+const PREVIEW_MOSAIC_CELL_DIP: f32 = 8.0;
+/// 顏色是圓形色塊（選中的外面多一圈）；細框讓白色、黑色在哪種底上都看得出來。
 const SWATCH_DIP: f32 = 8.0;
+const SWATCH_EDGE_ALPHA: f32 = 0.35;
 const SWATCH_RING_DIP: f32 = 11.0;
 const SWATCH_RING_WIDTH_DIP: f32 = 2.0;
 /// 打字中的框：離字多遠、虛線多粗；游標多寬（跟字的大小走）。
@@ -54,8 +62,6 @@ const MAG_ROWS: i32 = 11;
 const MAG_ZOOM_DIP: f32 = 8.0;
 const MAG_OFFSET_DIP: f32 = 20.0;
 const MAG_LINE_DIP: f32 = 20.0;
-/// 座標、色碼兩行之後是按鍵提示（顏色淡一點）。
-const MAG_HINT_FROM: usize = 2;
 const MAG_PAD_DIP: f32 = 6.0;
 const MAG_SWATCH_DIP: f32 = 12.0;
 /// 放大鏡裡十字的底色。
@@ -64,9 +70,37 @@ const CROSS_ALPHA: f32 = 0.35;
 const PANEL_ALPHA: f32 = 0.92;
 const FONT_DIP: f32 = 12.0;
 const LOCALE: &str = "zh-tw";
-const COLOR_HINT: &str = "C 複製色碼";
-const RECALL_HINT: &str = ", 叫回上次的範圍";
-const LAYERS_HINT: &str = "滾輪 框大一層／小一層";
+/// 放大鏡底下的提示：按鍵畫成鍵帽（滾輪畫成滑鼠），後面跟著做什麼。
+const COLOR_HINT: (Cue, &str) = (Cue::Key("C"), "複製色碼");
+const FORMAT_HINT: (Cue, &str) = (Cue::Key("Shift"), "換寫法");
+const LAYERS_HINT: (Cue, &str) = (Cue::Wheel, "大一層／小一層");
+const RECALL_HINT: (Cue, &str) = (Cue::Key(","), "上次的範圍");
+/// 提示的字與鍵帽外框用淺灰：跟座標、色碼分得出主次。圖示上色只吃 RGB，所以不用透明度做淡。
+const HINT_GRAY: Rgba = Rgba {
+    r: 0.72,
+    g: 0.72,
+    b: 0.72,
+    a: 1.0,
+};
+const KEY_FONT_DIP: f32 = 10.5;
+const KEYCAP_PAD_X_DIP: f32 = 4.0;
+const KEYCAP_PAD_Y_DIP: f32 = 1.0;
+const KEYCAP_RADIUS_DIP: f32 = 3.0;
+/// 鍵帽（或滾輪圖示）和後面的字之間。
+const CUE_GAP_DIP: f32 = 5.0;
+const HINT_ICON_DIP: f32 = 16.0;
+/// 工具列按鈕滑過去浮出的名稱：離按鈕多遠、字與鍵帽之間多寬。
+const TIP_GAP_DIP: f32 = 6.0;
+/// 粗細的名稱：文字工具是字的大小，其他是線的粗細。
+const SIZE_NAMES: [&str; SIZES] = ["細", "中", "粗"];
+const TEXT_SIZE_NAMES: [&str; SIZES] = ["小", "中", "大"];
+
+/// 提示前面畫的是什麼。
+#[derive(Clone, Copy)]
+enum Cue {
+    Key(&'static str),
+    Wheel,
+}
 
 const BLACK: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.0,
@@ -108,6 +142,22 @@ impl Tool {
         }
     }
 
+    /// 滑過去浮出的名稱與按鍵（沒有按鍵就只有名稱）。`kind` 是手上的工具（粗細的名稱跟著它）。
+    fn tip(self, pin_key: Option<&str>, kind: Option<Kind>) -> (&'static str, Option<String>) {
+        match self {
+            Tool::Mark(k) => (kind_name(k), Some(k.key().to_string())),
+            Tool::Undo => ("復原", Some("Ctrl+Z".into())),
+            Tool::Redo => ("重做", Some("Ctrl+Y".into())),
+            Tool::Pin => ("釘在螢幕上", pin_key.map(str::to_owned)),
+            Tool::Save => ("存檔", Some("Ctrl+S".into())),
+            Tool::Cancel => ("取消", Some("Esc".into())),
+            Tool::Copy => ("複製", Some("Enter".into())),
+            Tool::Size(i) if kind == Some(Kind::Text) => (TEXT_SIZE_NAMES[i], None),
+            Tool::Size(i) => (SIZE_NAMES[i], None),
+            Tool::Color(i) => (COLOR_NAMES[i], None),
+        }
+    }
+
     fn icon(self) -> Option<Icon> {
         Some(match self {
             Tool::Mark(Kind::Rect) => Icon::Square,
@@ -125,6 +175,18 @@ impl Tool {
             Tool::Copy => Icon::Check,
             Tool::Size(_) | Tool::Color(_) => return None,
         })
+    }
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Rect => "框框",
+        Kind::Ellipse => "圓圈",
+        Kind::Arrow => "箭頭",
+        Kind::Pen => "畫筆",
+        Kind::Marker => "螢光筆",
+        Kind::Mosaic => "馬賽克",
+        Kind::Text => "文字",
     }
 }
 
@@ -226,6 +288,8 @@ pub struct SnipScene<'a> {
     pub recall: bool,
     /// 滑鼠下有好幾層框可以用滾輪換（放大鏡多一行提示）。
     pub layers: bool,
+    /// 「釘起來」按鈕浮出的按鍵（設定裡的釘圖快捷鍵，沒設就不寫）。
+    pub pin_key: Option<&'a str>,
     pub toolbar: Vec<Row>,
     pub hover_tool: Option<Tool>,
     pub annotator: &'a Annotator,
@@ -268,8 +332,9 @@ impl SnipPainter {
         self.bound = None;
     }
 
-    fn format(&mut self, scale: f32) -> Result<IDWriteTextFormat> {
-        let key = (scale * 100.0).round() as u32;
+    /// `size` 是實際字級（已經乘上縮放比例）。
+    fn format(&mut self, size: f32) -> Result<IDWriteTextFormat> {
+        let key = (size * 100.0).round() as u32;
         if let Some(f) = self.formats.get(&key) {
             return Ok(f.clone());
         }
@@ -280,7 +345,7 @@ impl SnipPainter {
                 DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
-                FONT_DIP * scale,
+                size,
                 &HSTRING::from(LOCALE),
             )?
         };
@@ -289,7 +354,16 @@ impl SnipPainter {
     }
 
     fn text(&mut self, text: &str, scale: f32) -> Result<(IDWriteTextLayout, f32, f32)> {
-        let format = self.format(scale)?;
+        self.text_sized(text, FONT_DIP * scale)
+    }
+
+    /// 鍵帽裡的按鍵名稱：小一號，框才塞得進一行。
+    fn key_text(&mut self, text: &str, scale: f32) -> Result<(IDWriteTextLayout, f32, f32)> {
+        self.text_sized(text, KEY_FONT_DIP * scale)
+    }
+
+    fn text_sized(&mut self, text: &str, size: f32) -> Result<(IDWriteTextLayout, f32, f32)> {
+        let format = self.format(size)?;
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let layout = self
@@ -396,7 +470,8 @@ impl SnipPainter {
             self.frame(rt, &a, scene)?;
         }
         if !scene.toolbar.is_empty() {
-            self.toolbar(rt, scene);
+            self.toolbar(rt, scene)?;
+            self.tooltip(rt, scene)?;
         }
         if scene.magnifier {
             self.magnifier(rt, scene)?;
@@ -438,6 +513,14 @@ impl SnipPainter {
                     (r, b),
                 ] {
                     let rect = rectf(x - hs, y - hs, x + hs, y + hs);
+                    brush.SetColor(&D2D1_COLOR_F {
+                        a: HANDLE_HALO_ALPHA,
+                        ..BLACK
+                    });
+                    rt.FillRectangle(
+                        &rectf(rect.left - s, rect.top - s, rect.right + s, rect.bottom + s),
+                        &brush,
+                    );
                     brush.SetColor(&WHITE);
                     rt.FillRectangle(&rect, &brush);
                     brush.SetColor(&accent);
@@ -489,11 +572,28 @@ impl SnipPainter {
         }
     }
 
-    fn toolbar(&mut self, rt: &ID2D1RenderTarget, scene: &SnipScene) {
+    fn toolbar(&mut self, rt: &ID2D1RenderTarget, scene: &SnipScene) -> Result<()> {
         let s = scene.scale;
         let p = scene.palette;
         let ann = scene.annotator;
         let pad = TOOLBAR_PAD_DIP * s;
+        let kind = ann.tool.unwrap_or(Kind::Pen);
+        let largest = kind.width_dip(SIZES - 1);
+        // 文字工具的粗細畫成三個大小不同的「A」。
+        let previews = if kind == Kind::Text {
+            (0..SIZES)
+                .map(|i| {
+                    let size = PREVIEW_TEXT_DIP * kind.width_dip(i) / largest * s;
+                    let format = mark_format(&self.gfx.dwrite, &mut self.mark_formats, size)?;
+                    let layout = text_layout(&self.gfx.dwrite, &format, "A")?;
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    unsafe { layout.GetMetrics(&mut m)? };
+                    Ok(Some((layout, m.width, m.height)))
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            vec![None; SIZES]
+        };
         let radius = theme::RADIUS_MD * s;
         let bound = self.bound.as_mut().expect("bound");
         let brush = bound.brush.clone();
@@ -537,12 +637,13 @@ impl SnipPainter {
                     _ => false,
                 };
                 let hovered = scene.hover_tool == Some(tool) && !disabled;
-                // 顏色的選中是外面那一圈，不用底色。
+                // 拿著的工具、選中的粗細是實心強調色（跟滑過去的淡底分得開）；顏色的選中是外面那一圈。
                 let fill = match tool {
                     Tool::Color(_) => hovered.then_some(p.hover),
-                    _ if active => Some(p.accent_soft),
+                    _ if active => Some(p.accent),
                     _ => hovered.then_some(p.hover),
                 };
+                let ink = if active { p.on_accent } else { p.text };
                 let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
                 let center = Vector2 { X: cx, Y: cy };
                 let circle = |radius: f32| D2D1_ELLIPSE {
@@ -557,14 +658,56 @@ impl SnipPainter {
                     }
                     match tool {
                         Tool::Size(i) => {
-                            brush.SetColor(&p.text.d2d());
-                            rt.FillEllipse(&circle(SIZE_DOT_DIP[i] * s), &brush);
+                            let frac = kind.width_dip(i) / largest;
+                            brush.SetColor(&ink.d2d());
+                            match (kind, &previews[i]) {
+                                (Kind::Text, Some((layout, tw, th))) => rt.DrawTextLayout(
+                                    Vector2 {
+                                        X: cx - tw / 2.0,
+                                        Y: cy - th / 2.0,
+                                    },
+                                    layout,
+                                    &brush,
+                                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                ),
+                                (Kind::Mosaic, _) => {
+                                    // 一塊方形切成格子、深淺交錯：格子越大越粗。
+                                    let half = PREVIEW_MOSAIC_DIP * s / 2.0;
+                                    let cell = (PREVIEW_MOSAIC_CELL_DIP * frac * s).max(2.0 * s);
+                                    let n = (2.0 * half / cell).round().max(1.0) as i32;
+                                    let cell = 2.0 * half / n as f32;
+                                    for gy in 0..n {
+                                        for gx in 0..n {
+                                            let a = if (gx + gy) % 2 == 0 { 0.9 } else { 0.35 };
+                                            brush.SetColor(&ink.with_alpha(a));
+                                            let (x0, y0) = (
+                                                cx - half + gx as f32 * cell,
+                                                cy - half + gy as f32 * cell,
+                                            );
+                                            rt.FillRectangle(
+                                                &rectf(x0, y0, x0 + cell, y0 + cell),
+                                                &brush,
+                                            );
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    let w = (PREVIEW_LINE_DIP * frac * s).max(s);
+                                    let half = PREVIEW_LINE_LEN_DIP * s / 2.0;
+                                    rt.FillRoundedRectangle(
+                                        &round(
+                                            rectf(cx - half, cy - w / 2.0, cx + half, cy + w / 2.0),
+                                            w / 2.0,
+                                        ),
+                                        &brush,
+                                    );
+                                }
+                            }
                         }
                         Tool::Color(i) => {
                             brush.SetColor(&COLORS[i].d2d());
                             rt.FillEllipse(&circle(SWATCH_DIP * s), &brush);
-                            // 細框：白色、黃色在淺色底上也看得出來。
-                            brush.SetColor(&p.border_strong.d2d());
+                            brush.SetColor(&p.text.with_alpha(SWATCH_EDGE_ALPHA));
                             rt.DrawEllipse(&circle(SWATCH_DIP * s), &brush, s, None);
                             if active {
                                 brush.SetColor(&p.accent.d2d());
@@ -584,7 +727,9 @@ impl SnipPainter {
                 };
                 let color = if disabled {
                     p.text_disabled
-                } else if active || tool == Tool::Copy {
+                } else if active {
+                    p.on_accent
+                } else if tool == Tool::Copy {
                     p.accent
                 } else {
                     p.text
@@ -599,6 +744,116 @@ impl SnipPainter {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// 滑過工具列的按鈕：浮出名稱（和按鍵的鍵帽）。放在離另一列遠的那邊，螢幕邊放不下就換邊。
+    fn tooltip(&mut self, rt: &ID2D1RenderTarget, scene: &SnipScene) -> Result<()> {
+        let Some(tool) = scene.hover_tool else {
+            return Ok(());
+        };
+        let Some((ri, button)) = scene.toolbar.iter().enumerate().find_map(|(ri, row)| {
+            row.buttons
+                .iter()
+                .find(|(t, _)| *t == tool)
+                .map(|&(_, r)| (ri, r))
+        }) else {
+            return Ok(());
+        };
+        let s = scene.scale;
+        let (name, key) = tool.tip(scene.pin_key, scene.annotator.tool);
+        let (name_layout, nw, nh) = self.text(name, s)?;
+        let key_layout = key.map(|k| self.key_text(&k, s)).transpose()?;
+        let (px, py) = (LABEL_PAD_X_DIP * s, LABEL_PAD_Y_DIP * s);
+        let key_w = key_layout.as_ref().map_or(0.0, |(_, kw, kh)| {
+            CUE_GAP_DIP * s + keycap_size(*kw, *kh, s).0
+        });
+        let line = nh + 2.0 * KEYCAP_PAD_Y_DIP * s;
+        let (bw, bh) = (nw + key_w + 2.0 * px, line + 2.0 * py);
+        let row = &scene.toolbar[ri];
+        let other_above = scene
+            .toolbar
+            .iter()
+            .enumerate()
+            .any(|(i, r)| i != ri && r.panel.top < row.panel.top);
+        let gap = TIP_GAP_DIP * s;
+        let m = &scene.monitor;
+        let above = row.panel.top - gap - bh;
+        let below = row.panel.bottom + gap;
+        let top = if (other_above || above < m.top as f32) && below + bh <= m.bottom as f32 {
+            below
+        } else {
+            above
+        };
+        let left = ((button.left + button.right) / 2.0 - bw / 2.0)
+            .min(m.right as f32 - bw)
+            .max(m.left as f32);
+        let brush = self.bound.as_ref().expect("bound").brush.clone();
+        unsafe {
+            self.panel(rt, &rectf(left, top, left + bw, top + bh), bh / 4.0);
+            brush.SetColor(&WHITE);
+            let cy = top + bh / 2.0;
+            rt.DrawTextLayout(
+                Vector2 {
+                    X: left + px,
+                    Y: cy - nh / 2.0,
+                },
+                &name_layout,
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
+            if let Some((layout, kw, kh)) = &key_layout {
+                let x = left + px + nw + CUE_GAP_DIP * s;
+                self.keycap(rt, layout, *kw, *kh, x, cy, s, WHITE);
+            }
+        }
+        Ok(())
+    }
+
+    /// 鍵帽：圓角外框裡寫按鍵名稱，垂直置中在 `cy`。回傳整顆的寬度。
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn keycap(
+        &self,
+        rt: &ID2D1RenderTarget,
+        layout: &IDWriteTextLayout,
+        tw: f32,
+        th: f32,
+        x: f32,
+        cy: f32,
+        s: f32,
+        color: D2D1_COLOR_F,
+    ) -> f32 {
+        let brush = &self.bound.as_ref().expect("bound").brush;
+        let (w, h) = keycap_size(tw, th, s);
+        let r = rectf(x, cy - h / 2.0, x + w, cy + h / 2.0);
+        unsafe {
+            brush.SetColor(&color);
+            rt.DrawRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: rectf(
+                        r.left + s / 2.0,
+                        r.top + s / 2.0,
+                        r.right - s / 2.0,
+                        r.bottom - s / 2.0,
+                    ),
+                    radiusX: KEYCAP_RADIUS_DIP * s,
+                    radiusY: KEYCAP_RADIUS_DIP * s,
+                },
+                brush,
+                s,
+                None,
+            );
+            rt.DrawTextLayout(
+                Vector2 {
+                    X: x + (w - tw) / 2.0,
+                    Y: cy - th / 2.0,
+                },
+                layout,
+                brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
+        }
+        w
     }
 
     /// 放大鏡：滑鼠右下方（放不下就換邊），上面是放大的像素，下面是座標、色碼。
@@ -610,18 +865,19 @@ impl SnipPainter {
         let line = MAG_LINE_DIP * s;
         let (x, y) = scene.cursor;
         let color = scene.image.rgb(x, y);
-        let mut texts = vec![
+        let texts = [
             format!("{}, {}", x + scene.origin.0, y + scene.origin.1),
             color.map(|c| color_text(c, scene.hex)).unwrap_or_default(),
-            COLOR_HINT.to_owned(),
         ];
+        let mut hints = vec![COLOR_HINT, FORMAT_HINT];
         if scene.layers {
-            texts.push(LAYERS_HINT.to_owned());
+            hints.push(LAYERS_HINT);
         }
         if scene.recall {
-            texts.push(RECALL_HINT.to_owned());
+            hints.push(RECALL_HINT);
         }
-        let (bw, bh) = (vw + 2.0 * pad, vh + 3.0 * pad + texts.len() as f32 * line);
+        let rows = texts.len() + hints.len();
+        let (bw, bh) = (vw + 2.0 * pad, vh + 3.0 * pad + rows as f32 * line);
         let offset = MAG_OFFSET_DIP * s;
         let (cx, cy) = (scene.cursor.0 as f32, scene.cursor.1 as f32);
         let m = &scene.monitor;
@@ -638,6 +894,21 @@ impl SnipPainter {
             .iter()
             .map(|t| self.text(t, s))
             .collect::<Result<Vec<_>>>()?;
+        let hint_layouts = hints
+            .iter()
+            .map(|&(cue, label)| {
+                let key = match cue {
+                    Cue::Key(k) => Some(self.key_text(k, s)?),
+                    Cue::Wheel => None,
+                };
+                Ok((key, self.text(label, s)?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let wheel = self.bound.as_mut().expect("bound").icons.doc(
+            Icon::MouseScroll,
+            HINT_GRAY,
+            HINT_ICON_DIP * s,
+        );
         let bound = self.bound.as_ref().expect("bound");
         let (bitmap, brush) = (bound.bitmap.clone(), bound.brush.clone());
         unsafe {
@@ -698,11 +969,7 @@ impl SnipPainter {
                     rt.DrawRectangle(&rectf(tx, sy, tx + sw, sy + sw), &brush, s, None);
                     tx += sw + pad;
                 }
-                brush.SetColor(&if i >= MAG_HINT_FROM {
-                    D2D1_COLOR_F { a: 0.6, ..WHITE }
-                } else {
-                    WHITE
-                });
+                brush.SetColor(&WHITE);
                 rt.DrawTextLayout(
                     Vector2 {
                         X: tx,
@@ -714,9 +981,54 @@ impl SnipPainter {
                 );
                 ty += line;
             }
+            let gray = HINT_GRAY.d2d();
+            // 鍵帽、滾輪排成一欄置中，後面的字對齊在同一條線上。
+            let icon = HINT_ICON_DIP * s;
+            let cue_col = hint_layouts
+                .iter()
+                .map(|(key, _)| {
+                    key.as_ref()
+                        .map_or(icon, |(_, kw, kh)| keycap_size(*kw, *kh, s).0)
+                })
+                .fold(0.0, f32::max);
+            for (key, (label, _, lh)) in &hint_layouts {
+                let cy = ty + line / 2.0;
+                match key {
+                    Some((layout, kw, kh)) => {
+                        let x = vx + (cue_col - keycap_size(*kw, *kh, s).0) / 2.0;
+                        self.keycap(rt, layout, *kw, *kh, x, cy, s, gray);
+                    }
+                    None => {
+                        if let Some(doc) = &wheel {
+                            let x = vx + (cue_col - icon) / 2.0;
+                            self.bound.as_ref().expect("bound").icons.draw(
+                                doc,
+                                &Matrix3x2::translation(x.round(), (cy - icon / 2.0).round()),
+                            );
+                        }
+                    }
+                }
+                brush.SetColor(&gray);
+                rt.DrawTextLayout(
+                    Vector2 {
+                        X: vx + cue_col + CUE_GAP_DIP * s,
+                        Y: cy - lh / 2.0,
+                    },
+                    label,
+                    &brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+                ty += line;
+            }
         }
         Ok(())
     }
+}
+
+/// 鍵帽的寬高：字加上邊距，至少是正方形（逗號這種窄字也看得出是一顆鍵）。
+fn keycap_size(tw: f32, th: f32, s: f32) -> (f32, f32) {
+    let h = th + 2.0 * KEYCAP_PAD_Y_DIP * s;
+    ((tw + 2.0 * KEYCAP_PAD_X_DIP * s).max(h), h)
 }
 
 fn point((x, y): snip_mark::Point) -> Vector2 {

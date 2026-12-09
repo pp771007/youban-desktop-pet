@@ -73,6 +73,7 @@ pub enum Icon {
     Type,
     Undo,
     Redo,
+    MouseScroll,
 }
 
 impl Icon {
@@ -129,6 +130,7 @@ impl Icon {
             Icon::Type => include_str!("../../petsettings/ui/icons/type.svg"),
             Icon::Undo => include_str!("../../petsettings/ui/icons/undo.svg"),
             Icon::Redo => include_str!("../../petsettings/ui/icons/redo.svg"),
+            Icon::MouseScroll => include_str!("../../petsettings/ui/icons/mouse-scroll.svg"),
         }
     }
 }

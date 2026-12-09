@@ -41,6 +41,34 @@ impl Kind {
     pub fn has_color(self) -> bool {
         self != Kind::Mosaic
     }
+
+    /// 選好之後按這個字母換到這個工具（工具列浮出的提示也寫它）。
+    pub fn key(self) -> char {
+        match self {
+            Kind::Rect => 'R',
+            Kind::Ellipse => 'E',
+            Kind::Arrow => 'A',
+            Kind::Pen => 'P',
+            Kind::Marker => 'M',
+            Kind::Mosaic => 'X',
+            Kind::Text => 'T',
+        }
+    }
+
+    /// 按鍵（虛擬鍵碼）對到的工具。字母的虛擬鍵碼就是大寫字母。
+    pub fn for_key(vk: u16) -> Option<Kind> {
+        KINDS.iter().copied().find(|k| k.key() as u16 == vk)
+    }
+
+    /// 第 `size` 段粗細的大小（DIP）：線寬、螢光筆寬、字級、馬賽克格子。
+    pub fn width_dip(self, size: usize) -> f32 {
+        match self {
+            Kind::Rect | Kind::Ellipse | Kind::Arrow | Kind::Pen => STROKE_DIP[size],
+            Kind::Marker => MARKER_DIP[size],
+            Kind::Mosaic => MOSAIC_DIP[size],
+            Kind::Text => TEXT_DIP[size],
+        }
+    }
 }
 
 const fn rgb(hex: u32) -> Rgba {
@@ -53,7 +81,8 @@ const fn rgb(hex: u32) -> Rgba {
 }
 
 /// 標註的顏色：截圖上什麼底色都要有一個跳得出來的，不跟深淺色主題走。
-pub const COLORS: [Rgba; 6] = [
+const COLOR_COUNT: usize = 6;
+pub const COLORS: [Rgba; COLOR_COUNT] = [
     rgb(0xE53935),
     rgb(0xFDD835),
     rgb(0x43A047),
@@ -61,6 +90,8 @@ pub const COLORS: [Rgba; 6] = [
     rgb(0x212121),
     rgb(0xFFFFFF),
 ];
+/// 跟 `COLORS` 同順序（工具列滑過色塊浮出的名稱）。
+pub const COLOR_NAMES: [&str; COLOR_COUNT] = ["紅", "黃", "綠", "藍", "黑", "白"];
 /// 粗細三段（小、中、大），各工具的實際大小（DIP，乘上螢幕縮放比例）。
 pub const SIZES: usize = 3;
 const STROKE_DIP: [f32; SIZES] = [2.0, 4.0, 7.0];

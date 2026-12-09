@@ -565,6 +565,7 @@ pub struct Snip {
     ime_on: bool,
     /// 背景問到的視窗小區塊，`SnipInput::Found` 時拿進來。
     found: Found,
+    pin_key: Option<String>,
     /// 輸出標註過的圖時用（在記憶體裡畫一張）。
     gfx: Gfx,
     /// 框選畫面自己的繪圖工廠，不用全程式共用那個：工廠會把顯示卡的資源（整個桌面那麼大）一直留著重用，
@@ -661,6 +662,7 @@ impl Snip {
             last: last.as_ref().map(local),
             ime_on: true,
             found: Found::default(),
+            pin_key: None,
             gfx: gfx.clone(),
         };
         // 先藏著畫好第一張再露出來：不然會先閃一下空白的視窗。
@@ -688,6 +690,11 @@ impl Snip {
 
     pub fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    /// 工具列「釘起來」浮出的按鍵（使用者在設定裡改的釘圖快捷鍵）。
+    pub fn set_pin_key(&mut self, key: Option<String>) {
+        self.pin_key = key;
     }
 
     /// 給背景問視窗小區塊的執行緒放結果。
@@ -867,6 +874,16 @@ impl Snip {
                 None
             }
             SnipInput::Key {
+                vk,
+                ctrl: false,
+                alt: false,
+                repeat: false,
+                ..
+            } if self.selector.is_selected() && Kind::for_key(vk).is_some() => {
+                self.annotator.pick(Kind::for_key(vk).expect("checked"));
+                None
+            }
+            SnipInput::Key {
                 vk, ctrl, shift, ..
             } => self.selector.key(vk, ctrl, shift),
         };
@@ -1027,6 +1044,7 @@ impl Snip {
             hex: self.hex,
             recall: self.last.is_some(),
             layers: self.selector.has_layers(),
+            pin_key: self.pin_key.as_deref(),
             toolbar: self.toolbar(),
             hover_tool: self.hover_tool,
             annotator: &self.annotator,
