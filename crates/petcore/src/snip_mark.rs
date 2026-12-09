@@ -149,6 +149,17 @@ const ARROW_HEAD_PER_WIDTH: f32 = 3.0;
 const ARROW_HEAD_MIN_PX: f32 = 8.0;
 const ARROW_HEAD_SPREAD: f32 = 0.6;
 
+/// 文字的樣子：直接寫、選的顏色當底（字配深色或白色）、描一圈相反的顏色（什麼底上都讀得到）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TextLook {
+    #[default]
+    Plain,
+    Boxed,
+    Outlined,
+}
+
+pub const TEXT_LOOKS: [TextLook; 3] = [TextLook::Plain, TextLook::Boxed, TextLook::Outlined];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style {
     /// `COLORS` 的第幾個，或 `CUSTOM_COLOR`。
@@ -157,6 +168,7 @@ pub struct Style {
     pub size: usize,
     /// 使用者自己挑的顏色（RGB）；還沒挑過是 `None`。
     pub custom: Option<[u8; 3]>,
+    pub look: TextLook,
 }
 
 impl Default for Style {
@@ -165,6 +177,7 @@ impl Default for Style {
             color: 0,
             size: 1,
             custom: None,
+            look: TextLook::Plain,
         }
     }
 }
@@ -245,6 +258,7 @@ pub enum Shape {
     Text {
         at: Point,
         text: String,
+        look: TextLook,
     },
 }
 
@@ -309,11 +323,15 @@ impl Annotator {
         self.typing.as_ref()
     }
 
-    /// 正在打字的話，字的顏色與大小（跟著現在選的走：打到一半換顏色也算數）。
-    pub fn typing_style(&self) -> Option<(Rgba, f32)> {
-        self.typing
-            .as_ref()
-            .map(|t| (self.style.rgba(), TEXT_DIP[self.style.size] * t.scale))
+    /// 正在打字的話，字的顏色、大小、樣子（跟著現在選的走：打到一半換顏色也算數）。
+    pub fn typing_style(&self) -> Option<(Rgba, f32, TextLook)> {
+        self.typing.as_ref().map(|t| {
+            (
+                self.style.rgba(),
+                TEXT_DIP[self.style.size] * t.scale,
+                self.style.look,
+            )
+        })
     }
 
     pub fn drawing(&self) -> bool {
@@ -577,7 +595,11 @@ impl Annotator {
             return;
         }
         let mark = Mark {
-            shape: Shape::Text { at: t.at, text },
+            shape: Shape::Text {
+                at: t.at,
+                text,
+                look: self.style.look,
+            },
             color: self.style.rgba(),
             width: TEXT_DIP[self.style.size] * t.scale,
         };
@@ -828,6 +850,25 @@ mod tests {
     }
 
     #[test]
+    fn finished_text_keeps_the_look_picked_while_typing() {
+        let mut ann = Annotator::new(Style::default());
+        ann.pick(Kind::Text);
+        ann.down((10.0, 10.0), 1.0);
+        ann.insert("好");
+        ann.style.look = TextLook::Outlined;
+        assert_eq!(ann.typing_style().map(|t| t.2), Some(TextLook::Outlined));
+        ann.finish_text();
+        ann.style.look = TextLook::Plain;
+        assert!(matches!(
+            ann.marks().next().map(|m| &m.shape),
+            Some(Shape::Text {
+                look: TextLook::Outlined,
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn step_numbers_count_up_and_take_back_an_undone_number() {
         let mut ann = Annotator::new(Style::default());
         ann.pick(Kind::Step);
@@ -1028,7 +1069,8 @@ mod tests {
             [(
                 Shape::Text {
                     at: (20.0, 30.0),
-                    text: "重點".into()
+                    text: "重點".into(),
+                    look: TextLook::Plain,
                 },
                 TEXT_DIP[1] * 1.5
             )]

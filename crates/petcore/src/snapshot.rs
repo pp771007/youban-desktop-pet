@@ -297,7 +297,7 @@ fn snip_backdrop(w: i32, h: i32) -> crate::snip_io::Image {
 
 /// 框選畫面的幾個狀態：滑鼠移到按鈕上（放大鏡）、選好了（滑過複製鈕）、拿著框框工具畫了幾筆。
 pub fn snip(out: &Path, dpi: u32) -> Result<()> {
-    use crate::snip_mark::{Annotator, Kind, MosaicCache, Style};
+    use crate::snip_mark::{Annotator, Kind, MosaicCache, Style, TextLook};
     use crate::snip_paint::{SnipPainter, SnipScene, Tool, toolbar_layout};
     use petkit::config::Area;
 
@@ -365,8 +365,21 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     lit.pick(Kind::Spotlight);
     let plain = Annotator::new(Style::default());
     // （亮著的框, 把手, 滑鼠, 放大鏡, 工具列, 滑過的按鈕, 標註）
+    // 三種樣子的字：直接寫（紅）、黃底（字要是深色）、白字描深色邊（壓在淺色塊上）。
     let mut text = Annotator::new(Style::default());
     text.pick(Kind::Text);
+    for (at, color, look) in [
+        ((300.0, 190.0), 0, TextLook::Plain),
+        ((300.0, 260.0), 1, TextLook::Boxed),
+        ((590.0, 200.0), 5, TextLook::Outlined),
+    ] {
+        text.style.color = color;
+        text.style.look = look;
+        text.down(at, s);
+        text.insert("重點在這");
+        text.finish_text();
+    }
+    text.style.look = TextLook::Boxed;
     let states: [(
         Area,
         bool,
@@ -401,7 +414,7 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
             (600, 300),
             false,
             Some(Some(Kind::Text)),
-            Some(Tool::Size(2)),
+            Some(Tool::Look(TextLook::Outlined)),
             &text,
         ),
         (

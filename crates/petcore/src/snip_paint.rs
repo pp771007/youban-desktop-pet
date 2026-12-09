@@ -23,6 +23,7 @@ use crate::snip::{Action, color_text};
 use crate::snip_io::Image;
 use crate::snip_mark::{
     self, Annotator, COLOR_NAMES, COLORS, CUSTOM_COLOR, KINDS, Kind, Mark, Patch, SIZES, Shape,
+    TEXT_LOOKS, TextLook,
 };
 use crate::theme::{self, Palette, Rgba};
 
@@ -108,13 +109,32 @@ const SPOTLIGHT_SIZE_NAMES: [&str; SIZES] = ["淡", "中", "深"];
 const MAGNIFY_SIZE_NAMES: [&str; SIZES] = ["1.5 倍", "2 倍", "3 倍"];
 const MAGNIFY_PREVIEWS: [&str; SIZES] = ["1.5×", "2×", "3×"];
 const PREVIEW_MAGNIFY_DIP: f32 = 12.0;
+/// 文字樣子按鈕裡那個「A」的字級。
+const PREVIEW_LOOK_DIP: f32 = 15.0;
 /// 編號的預覽：最大那顆的直徑；聚光燈的預覽：外框邊長、中間亮的那格邊長。
 const PREVIEW_STEP_DIP: f32 = 18.0;
 const PREVIEW_SPOT_DIP: f32 = 18.0;
 const PREVIEW_SPOT_HOLE_DIP: f32 = 8.0;
-/// 編號的數字佔直徑多少；圓的顏色比這亮就寫深色的字。
+/// 編號的數字佔直徑多少。
 const STEP_FONT_PER_DIAMETER: f32 = 0.58;
-const STEP_LIGHT: f32 = 0.6;
+/// 底色比這亮就配深色的字（編號、有底色的文字、描邊）。
+const LIGHT_ABOVE: f32 = 0.6;
+/// 有底色的文字：底比字多出多少（字級的幾倍）、圓角。
+const TEXT_BOX_PAD_PER_FONT: f32 = 0.2;
+const TEXT_BOX_RADIUS_PER_FONT: f32 = 0.2;
+/// 描邊的粗細（字級的幾倍，至少 1 像素）：字往八個方向各挪這麼多先畫一遍。
+const TEXT_OUTLINE_PER_FONT: f32 = 0.07;
+const OUTLINE_DIRECTIONS: [(f32, f32); 8] = [
+    (1.0, 0.0),
+    (-1.0, 0.0),
+    (0.0, 1.0),
+    (0.0, -1.0),
+    (0.7, 0.7),
+    (-0.7, 0.7),
+    (0.7, -0.7),
+    (-0.7, -0.7),
+];
+const LOOK_NAMES: [&str; 3] = ["不加底", "底色", "描邊"];
 /// 聚光燈的暗是一整片挖掉框的形狀：先鋪這麼大，畫布外面的會被切掉。
 const SPOTLIGHT_REACH: f32 = 1.0e5;
 
@@ -148,10 +168,11 @@ pub enum Tool {
     Save,
     Cancel,
     Copy,
-    /// 第二列：粗細（第幾段）、顏色（`COLORS` 的第幾個）、自訂顏色。
+    /// 第二列：粗細（第幾段）、顏色（`COLORS` 的第幾個）、自訂顏色、文字的樣子。
     Size(usize),
     Color(usize),
     Custom,
+    Look(TextLook),
 }
 
 impl Tool {
@@ -167,7 +188,8 @@ impl Tool {
             | Tool::Redo
             | Tool::Size(_)
             | Tool::Color(_)
-            | Tool::Custom => None,
+            | Tool::Custom
+            | Tool::Look(_) => None,
         }
     }
 
@@ -189,6 +211,10 @@ impl Tool {
             Tool::Size(i) => (SIZE_NAMES[i], None),
             Tool::Color(i) => (COLOR_NAMES[i], None),
             Tool::Custom => ("自訂顏色", None),
+            Tool::Look(l) => (
+                LOOK_NAMES[TEXT_LOOKS.iter().position(|&x| x == l).unwrap_or(0)],
+                None,
+            ),
         }
     }
 
@@ -212,7 +238,7 @@ impl Tool {
             Tool::Save => Icon::Save,
             Tool::Cancel => Icon::Close,
             Tool::Copy => Icon::Check,
-            Tool::Size(_) | Tool::Color(_) | Tool::Custom => return None,
+            Tool::Size(_) | Tool::Color(_) | Tool::Custom | Tool::Look(_) => return None,
         })
     }
 }
@@ -243,9 +269,12 @@ fn main_groups() -> Vec<Vec<Tool>> {
     ]
 }
 
-/// 拿著標註工具時的第二列：粗細、顏色（馬賽克、模糊沒有顏色）。
+/// 拿著標註工具時的第二列：粗細、顏色（馬賽克、模糊、聚光燈沒有顏色）；文字多一組樣子。
 fn style_groups(kind: Kind) -> Vec<Vec<Tool>> {
     let mut groups = vec![(0..SIZES).map(Tool::Size).collect()];
+    if kind == Kind::Text {
+        groups.push(TEXT_LOOKS.iter().map(|&l| Tool::Look(l)).collect());
+    }
     if kind.has_color() {
         let mut colors: Vec<Tool> = (0..COLORS.len()).map(Tool::Color).collect();
         colors.push(Tool::Custom);
@@ -644,6 +673,17 @@ impl SnipPainter {
         } else {
             vec![None; SIZES]
         };
+        // 文字樣子的按鈕：一個「A」照那個樣子畫。
+        let look_glyph = if kind == Kind::Text {
+            let format = mark_format(
+                &self.gfx.dwrite,
+                &mut self.mark_formats,
+                PREVIEW_LOOK_DIP * s,
+            )?;
+            Some(text_layout(&self.gfx.dwrite, &format, "A")?)
+        } else {
+            None
+        };
         let radius = theme::RADIUS_MD * s;
         let bound = self.bound.as_mut().expect("bound");
         let brush = bound.brush.clone();
@@ -683,6 +723,7 @@ impl SnipPainter {
                 let active = match tool {
                     Tool::Mark(k) => ann.tool == Some(k),
                     Tool::Size(i) => ann.style.size == i,
+                    Tool::Look(l) => ann.style.look == l,
                     Tool::Color(i) => ann.style.color == i,
                     Tool::Custom => ann.style.color == CUSTOM_COLOR,
                     _ => false,
@@ -787,6 +828,30 @@ impl SnipPainter {
                                         &brush,
                                     );
                                 }
+                            }
+                        }
+                        Tool::Look(look) => {
+                            if let Some(layout) = &look_glyph {
+                                let mut m = DWRITE_TEXT_METRICS::default();
+                                layout.GetMetrics(&mut m)?;
+                                let at = (cx - m.width / 2.0, cy - m.height / 2.0);
+                                // 預覽不管選了什麼顏色：底、描邊用字的顏色，字挖成按鈕底下的顏色。
+                                let hole = fill.unwrap_or(p.surface);
+                                let (color, other) = match look {
+                                    TextLook::Plain => (ink, ink),
+                                    TextLook::Boxed => (ink, hole),
+                                    TextLook::Outlined => (hole, ink),
+                                };
+                                styled_text(
+                                    rt,
+                                    &brush,
+                                    layout,
+                                    at,
+                                    PREVIEW_LOOK_DIP * s,
+                                    look,
+                                    color,
+                                    other,
+                                )?;
                             }
                         }
                         Tool::Color(_) | Tool::Custom => {
@@ -1220,7 +1285,7 @@ pub fn draw_marks(
         for m in annotator.marks() {
             draw_mark(rt, &factory, &brush, &round, dwrite, formats, m)?;
         }
-        let (Some(t), Some((accent, s)), Some((color, size))) =
+        let (Some(t), Some((accent, s)), Some((color, size, look))) =
             (annotator.typing(), editing, annotator.typing_style())
         else {
             return Ok(None);
@@ -1250,8 +1315,17 @@ pub fn draw_marks(
         )?;
         brush.SetColor(&accent.d2d());
         rt.DrawRectangle(&frame, &brush, s, &dashed);
+        styled_text(
+            rt,
+            &brush,
+            &layout,
+            t.at,
+            size,
+            look,
+            color,
+            contrast(color),
+        )?;
         brush.SetColor(&color.d2d());
-        rt.DrawTextLayout(point(t.at), &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
         let (mut cx, mut cy) = (0.0f32, 0.0f32);
         let mut hit = DWRITE_HIT_TEST_METRICS::default();
         layout.HitTestTextPosition(caret_at, false, &mut cx, &mut cy, &mut hit)?;
@@ -1264,6 +1338,75 @@ pub fn draw_marks(
         rt.FillRectangle(&caret, &brush);
         Ok(Some(caret))
     }
+}
+
+/// 配在 `c` 上面讀得清楚的字色：亮的配深色，暗的配白色。
+fn contrast(c: Rgba) -> Rgba {
+    if 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > LIGHT_ABOVE {
+        COLORS[4]
+    } else {
+        Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        }
+    }
+}
+
+/// 照樣子畫一段字：`color` 是選的顏色，`other` 是配它的（底色版的字、描邊版的邊）。
+#[allow(clippy::too_many_arguments)]
+unsafe fn styled_text(
+    rt: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    layout: &IDWriteTextLayout,
+    at: snip_mark::Point,
+    size: f32,
+    look: TextLook,
+    color: Rgba,
+    other: Rgba,
+) -> Result<()> {
+    unsafe {
+        let ink = match look {
+            TextLook::Plain | TextLook::Outlined => color,
+            TextLook::Boxed => {
+                let mut m = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut m)?;
+                let pad = size * TEXT_BOX_PAD_PER_FONT;
+                let r = size * TEXT_BOX_RADIUS_PER_FONT;
+                brush.SetColor(&color.d2d());
+                rt.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: rectf(
+                            at.0 + m.left - pad,
+                            at.1 + m.top - pad / 2.0,
+                            at.0 + m.left + m.width + pad,
+                            at.1 + m.top + m.height + pad / 2.0,
+                        ),
+                        radiusX: r,
+                        radiusY: r,
+                    },
+                    brush,
+                );
+                other
+            }
+        };
+        if look == TextLook::Outlined {
+            let k = (size * TEXT_OUTLINE_PER_FONT).max(1.0);
+            brush.SetColor(&other.d2d());
+            for (dx, dy) in OUTLINE_DIRECTIONS {
+                rt.DrawTextLayout(
+                    point((at.0 + dx * k, at.1 + dy * k)),
+                    layout,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
+        }
+        brush.SetColor(&ink.d2d());
+        rt.DrawTextLayout(point(at), layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+    }
+    Ok(())
 }
 
 /// 聚光燈：所有框以外蓋一片黑（暗的程度照最後拉的那個），畫在其他標註底下。
@@ -1448,10 +1591,19 @@ unsafe fn draw_mark(
                 );
                 rt.PopAxisAlignedClip();
             }
-            Shape::Text { at, text } => {
+            Shape::Text { at, text, look } => {
                 let format = mark_format(dwrite, formats, w)?;
                 let layout = text_layout(dwrite, &format, text)?;
-                rt.DrawTextLayout(point(*at), &layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                styled_text(
+                    rt,
+                    brush,
+                    &layout,
+                    *at,
+                    w,
+                    *look,
+                    m.color,
+                    contrast(m.color),
+                )?;
             }
             // 在 `spotlight` 一起畫。
             Shape::Spotlight { .. } => {}
@@ -1502,9 +1654,7 @@ unsafe fn draw_mark(
                     },
                     brush,
                 );
-                let c = m.color;
-                let light = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > STEP_LIGHT;
-                brush.SetColor(&if light { COLORS[4].d2d() } else { WHITE });
+                brush.SetColor(&contrast(m.color).d2d());
                 let format = mark_format(dwrite, formats, w * STEP_FONT_PER_DIAMETER)?;
                 let wide: Vec<u16> = n.to_string().encode_utf16().collect();
                 let layout = dwrite.CreateTextLayout(&wide, &format, w, w)?;

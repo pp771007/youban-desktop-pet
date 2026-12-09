@@ -1036,6 +1036,7 @@ impl Snip {
             Tool::Redo => ann.redo(),
             Tool::Size(i) => ann.style.size = i,
             Tool::Color(i) => ann.style.color = i,
+            Tool::Look(look) => ann.style.look = look,
             // 還沒挑過、或已經選著它再點一次：跳出挑顏色的視窗；挑過了就只是選它。
             Tool::Custom if ann.style.custom.is_some() && ann.style.color != CUSTOM_COLOR => {
                 ann.style.color = CUSTOM_COLOR;
