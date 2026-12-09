@@ -19,24 +19,24 @@
     "idle": {
       "variants": [
         { "id": "default", "weight": 6 },
-        { "id": "chew", "weight": 1, "fps": 3, "heightRatio": 0.87 },
+        { "id": "chew", "weight": 1, "fps": 3, "heightRatio": 0.81 },
         { "id": "scratch", "weight": 1, "fps": 8, "heightRatio": 1.0 }
       ]
     },
-    "walk": { "heightRatio": 1.08, "fps": 4, "speed": 60, "procedural": false },
-    "sleep": { "frames": 2, "fps": 1, "procedural": true },
+    "walk": { "heightRatio": 0.97, "fps": 4, "speed": 54, "procedural": false },
+    "sleep": { "heightRatio": 0.65, "frames": 2, "fps": 1, "procedural": true },
     "happy": { "heightRatio": 1.07 },
-    "drag": { "heightRatio": 1.32, "fps": 4 },
-    "fall": { "heightRatio": 1.22 },
+    "drag": { "heightRatio": 1.39, "fps": 4 },
+    "fall": { "heightRatio": 1.3 },
     "land": { "heightRatio": 0.66 },
     "sit": { "heightRatio": 0.99 },
     "look": { "heightRatio": 0.99 },
     "doze": { "heightRatio": 0.91 },
-    "yawn": { "heightRatio": 1.03 },
+    "yawn": { "heightRatio": 0.92 },
     "wake": { "heightRatio": 1.03, "durations": [550, 550], "procedural": false },
     "climb": { "heightRatio": 1.5, "fps": 6 },
     "hop": { "heightRatio": 0.99, "durations": [150, 400] },
-    "dizzy": { "heightRatio": 0.97, "fps": 4 },
+    "dizzy": { "heightRatio": 0.85, "fps": 4 },
     "notify": { "heightRatio": 1.01 },
     "talk": { "heightRatio": 1.0 },
     "eat": { "heightRatio": 1.0 }
