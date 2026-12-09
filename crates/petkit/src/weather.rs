@@ -60,6 +60,19 @@ impl Sky {
         matches!(self, Sky::Rain | Sky::Thunder | Sky::Snow)
     }
 
+    /// 跟那一小時的降雨機率對齊：機率到 `RAIN_LIKELY` 就算雨，不到的雨算多雲；雷、雪照來源的。
+    /// Open-Meteo 的天氣代碼是解析度最高的模型跑一次的結果，降雨機率是另外 30 次系集模擬裡幾次會下，
+    /// 兩個各算各的，原樣畫出來會有「晴時多雲、降雨 57%」這種圖示跟機率對不上的鐘點。
+    /// 氣象署的天氣現象與降雨機率本來就一致，套了不會變。
+    pub fn settled(self, rain_chance: u8) -> Sky {
+        match self {
+            Sky::Thunder | Sky::Snow => self,
+            _ if rain_chance >= RAIN_LIKELY => Sky::Rain,
+            Sky::Rain => Sky::Cloudy,
+            _ => self,
+        }
+    }
+
     /// Open-Meteo 的天氣代碼（WMO 4677）。
     fn from_wmo(code: i64) -> Sky {
         match code {
@@ -193,8 +206,7 @@ pub struct Summary {
 }
 
 /// `[from, until)` 這段時間的天氣；資料沒涵蓋到就是 `None`。
-/// 雷、雪只要出現就算；雨要那一格的降雨機率夠高才算（`RAIN_LIKELY`），
-/// 其他照出現最多的那種（不算數的雨當成多雲）。
+/// 雷、雪、雨只要出現就算（雨已經照降雨機率對齊過，`Sky::settled`），其他照出現最多的那種。
 pub fn summarize(hours: &[Hour], from: NaiveDateTime, until: NaiveDateTime) -> Option<Summary> {
     let span: Vec<&Hour> = hours
         .iter()
@@ -206,11 +218,7 @@ pub fn summarize(hours: &[Hour], from: NaiveDateTime, until: NaiveDateTime) -> O
     let max_temp = span.iter().map(|h| h.temp).fold(f32::MIN, f32::max);
     let min_temp = span.iter().map(|h| h.temp).fold(f32::MAX, f32::min);
     let rain_chance = span.iter().map(|h| h.rain_chance).max().unwrap_or(0);
-    let counted = |h: &&Hour| match h.sky {
-        Sky::Rain if h.rain_chance < RAIN_LIKELY => Sky::Cloudy,
-        sky => sky,
-    };
-    let skies: Vec<Sky> = span.iter().map(counted).collect();
+    let skies: Vec<Sky> = span.iter().map(|h| h.sky).collect();
     let sky = [Sky::Thunder, Sky::Snow, Sky::Rain]
         .into_iter()
         .find(|s| skies.contains(s))
@@ -292,9 +300,14 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// 沒有或壞掉都當成沒有（再抓一次就好）。
+    /// 沒有或壞掉都當成沒有（再抓一次就好）。檔案裡是來源給的原樣，讀出來的天氣已經跟降雨機率對齊（`Sky::settled`）：
+    /// 讀天氣的都從這裡拿，講的話、框上的圖示、頭上的雨傘、設定頁的逐小時才會照同一條規則。
     pub fn load(path: &Path) -> Option<Cache> {
-        serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+        let mut cache: Cache = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+        for h in &mut cache.hours {
+            h.sky = h.sky.settled(h.rain_chance);
+        }
+        Some(cache)
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -505,15 +518,46 @@ mod tests {
     }
 
     #[test]
-    fn a_low_chance_shower_does_not_make_the_day_rainy() {
-        let hours = [
-            hour(1, 9, 20.0, 10, Sky::PartlyCloudy),
-            hour(1, 12, 25.0, 20, Sky::Rain),
-            hour(1, 15, 24.0, 10, Sky::PartlyCloudy),
+    fn the_sky_read_from_the_cache_follows_the_rain_chance() {
+        let path = std::env::temp_dir().join(format!("petkit-weather-{}.json", std::process::id()));
+        let raw = [
+            hour(1, 9, 20.0, 20, Sky::Rain),
+            hour(1, 10, 20.0, 57, Sky::PartlyCloudy),
+            hour(1, 11, 20.0, 30, Sky::Clear),
+            hour(1, 12, 20.0, 29, Sky::Cloudy),
+            hour(1, 13, 20.0, 10, Sky::Thunder),
+            hour(1, 14, 20.0, 5, Sky::Snow),
+            hour(1, 15, 20.0, 80, Sky::Rain),
         ];
-        let s = summarize(&hours, at(1, 6), at(1, 21)).unwrap();
-        assert_eq!(s.sky, Sky::PartlyCloudy);
-        assert_eq!((s.min, s.max, s.rain_chance), (20, 25, 20));
+        Cache {
+            town: "66000050".into(),
+            source: Source::OpenMeteo,
+            fetched_at: Some(at(1, 8)),
+            hours: raw.to_vec(),
+            tried_at: at(1, 8),
+            error: None,
+        }
+        .save(&path)
+        .unwrap();
+        let skies: Vec<Sky> = Cache::load(&path)
+            .unwrap()
+            .hours
+            .iter()
+            .map(|h| h.sky)
+            .collect();
+        let _ = fs::remove_file(&path);
+        assert_eq!(
+            skies,
+            [
+                Sky::Cloudy,
+                Sky::Rain,
+                Sky::Rain,
+                Sky::Cloudy,
+                Sky::Thunder,
+                Sky::Snow,
+                Sky::Rain
+            ]
+        );
     }
 
     #[test]

@@ -344,7 +344,7 @@ fn mean(s: &Summary) -> i32 {
 
 /// `sky`（雨、雷雨、雪）在 `[from, until)` 從幾點下到幾點，接在「今天／明天」後面：「下午 2～5 點」。
 /// 斷斷續續好幾段只講最早那段，其他的看框上的降雨條；整段都在下就是「一整天都」（明天）或「接下來都」（今天）。
-/// 一小時算不算照 `weather::summarize`（降雨機率不夠高的雨不算），句子才不會跟圖示、標題對不上。
+/// 一小時算不算看那一小時的天氣（已經照降雨機率對齊過，`Sky::settled`），句子才不會跟圖示、標題對不上。
 fn wet_when(
     hours: &[Hour],
     from: NaiveDateTime,
@@ -360,7 +360,7 @@ fn wet_when(
         .filter(|h| h.at >= from && h.at < until)
         .collect();
     span.sort_by_key(|h| h.at);
-    let wet = |h: &Hour| h.sky == sky && !(sky == Sky::Rain && h.rain_chance < RAIN_LIKELY);
+    let wet = |h: &Hour| h.sky == sky;
     let Some(start) = span.iter().position(|h| wet(h)) else {
         return String::new();
     };
@@ -884,14 +884,12 @@ mod tests {
 
     #[test]
     fn rain_says_which_part_of_the_day() {
-        // 12/2 白天：`rainy` 那幾個鐘頭下雨（降雨 70%），其他多雲；早上 7 點另有一格降雨 20% 的雨（不算）。
+        // 12/2 白天：`rainy` 那幾個鐘頭下雨（降雨 70%），其他多雲。
         let day = |rainy: &[u32]| -> Vec<Hour> {
             (0..24)
                 .map(|h| {
                     let (sky, rain_chance) = if rainy.contains(&h) {
                         (Sky::Rain, 70)
-                    } else if h == 7 {
-                        (Sky::Rain, 20)
                     } else {
                         (Sky::Cloudy, 0)
                     };
