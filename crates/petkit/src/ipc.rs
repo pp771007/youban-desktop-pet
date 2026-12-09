@@ -118,6 +118,9 @@ pub const CMD_DECIDE_FORCE: &str = "decideForce";
 pub const CMD_DECIDE_CHOOSE: &str = "decideChoose";
 /// 開區域截圖的框選畫面（跟按快捷鍵一樣）。
 pub const CMD_SNIP: &str = "snip";
+/// 測試用：當作在右鍵選單點了 `{"id": 選單代號}`；`"pin": 第幾張` = 在那張釘圖的選單上點的。
+/// 不用去點會走來走去的桌寵。
+pub const CMD_MENU_PICK: &str = "menuPick";
 /// 在螢幕上畫一個範圍 `{"kind": "allowed" | "forbidden"}`：畫好由核心寫進設定檔。
 pub const CMD_DRAW_AREA: &str = "drawArea";
 /// 在桌面上框出一個範圍給人看 `{"kind", "area": {"left", "top", "right", "bottom"}}`；不帶 `area` = 收掉。

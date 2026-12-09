@@ -195,8 +195,35 @@ impl App {
         }
     }
 
+    /// 「幾秒後截圖」：先講一聲（泡泡講到要拍的時候），時間到才拍。
+    pub(super) fn snip_later(&mut self) {
+        let now = self.now();
+        self.snip_at = Some(now + f64::from(SNIP_DELAY_SECS));
+        self.say(
+            Say {
+                text: format!("{SNIP_DELAY_SECS} 秒後幫你拍喔～"),
+                emote: None,
+                secs: SNIP_DELAY_SECS as f32,
+                reply: true,
+            },
+            now,
+        );
+    }
+
+    pub(super) fn tick_snip_later(&mut self, now: f64) {
+        if !self.snip_at.is_some_and(|at| now >= at) {
+            return;
+        }
+        // 泡泡別拍進去：馬上收，不等下一格。
+        self.speech = None;
+        self.pet.stop_talking(now);
+        self.bubble.hide();
+        self.open_snip();
+    }
+
     /// 開框選畫面：先拍下整個桌面（設定不拍桌寵就先把牠藏起來，拍完放回來）。
     pub(super) fn open_snip(&mut self) {
+        self.snip_at = None;
         if self.snip.is_some() {
             log!("snip already open");
             return;

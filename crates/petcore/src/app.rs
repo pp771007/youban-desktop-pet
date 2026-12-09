@@ -221,6 +221,9 @@ const MENU_PIN_THUMB: u32 = 27;
 const MENU_PIN_HIDE_ALL: u32 = 28;
 /// 桌寵選單：釘圖被全部藏起來時，叫回來。
 const MENU_SHOW_PINS: u32 = 29;
+/// 桌寵選單：過幾秒才截圖（要先把選單、下拉清單打開的畫面）。
+const MENU_SNIP_LATER: u32 = 30;
+const SNIP_DELAY_SECS: u32 = 3;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 /// 提醒頁，並打開新增提醒的編輯框（`ui/app.js` 的 `ADD_REMINDER_PAGE`）。
@@ -571,6 +574,8 @@ struct App {
     /// 標註上次用的顏色粗細、最近截過的範圍（新的在前，`snip_glue::snip_closed`）。
     snip_style: crate::snip_mark::Style,
     snip_history: Vec<Area>,
+    /// 「幾秒後截圖」到幾點要拍（`snip_glue::tick_snip_later`）。
+    snip_at: Option<f64>,
     /// 釘在螢幕上的圖（`pin_glue`）。
     pins: Vec<crate::pin::Pin>,
     /// 打開中的右鍵選單是對著哪一張釘圖開的（視窗代號）；桌寵的選單是 `None`。
@@ -751,6 +756,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
             ..Default::default()
         },
         snip_history: Vec::new(),
+        snip_at: None,
         pins: Vec::new(),
         menu_pin: None,
         hotkeys: None,
@@ -1870,6 +1876,15 @@ impl App {
                 }
             }
             ipc::CMD_SNIP => self.open_snip(),
+            ipc::CMD_MENU_PICK => {
+                if let Some(i) = v["pin"].as_u64().and_then(|i| self.pins.get(i as usize)) {
+                    self.menu_pin = Some(i.hwnd().0 as isize);
+                }
+                if let Some(id) = v["id"].as_u64() {
+                    self.menu_pick(id as u32);
+                }
+                self.menu_pin = None;
+            }
             ipc::CMD_DRAW_AREA => {
                 let kind = if v["kind"].as_str() == Some(ipc::AREA_ALLOWED) {
                     AreaKind::Allowed
@@ -2057,11 +2072,19 @@ impl App {
                 self.config.snip_key.map(|k| k.to_string()),
             ),
         );
+        entries.insert(
+            3,
+            Item::entry(
+                MENU_SNIP_LATER,
+                format!("{SNIP_DELAY_SECS} 秒後截圖"),
+                Icon::Clock,
+            ),
+        );
         // 釘圖全部藏著時：快捷鍵沒設或忘了是哪個，從這裡也叫得回來。
         let hidden = self.hidden_pins();
         if hidden > 0 {
             entries.insert(
-                3,
+                4,
                 Item::keyed(
                     MENU_SHOW_PINS,
                     format!("叫回釘圖（{hidden} 張）"),
@@ -2214,6 +2237,7 @@ impl App {
             MENU_BALL => self.spawn_toy(true),
             MENU_DECIDE => self.open_decide(),
             MENU_SNIP => self.open_snip(),
+            MENU_SNIP_LATER => self.snip_later(),
             MENU_HIDE_PET => self.set_user_hidden(true),
             MENU_SHOW_PET => self.set_user_hidden(false),
             id if (MENU_PET_BASE..crate::modules::MENU_BASE).contains(&id) => {
@@ -2685,6 +2709,7 @@ impl App {
             menu.tick(now)?;
         }
 
+        self.tick_snip_later(now);
         // 先定好躲不躲，`slow_tick` 才看得到：藏著重開時，躲著期間排著等的小蟲會在第一格就飛出來講話。
         let hidden = self.update_hidden(now);
         if now - self.last_module_tick >= MODULE_TICK_SECS {
