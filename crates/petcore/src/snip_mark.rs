@@ -9,6 +9,9 @@
 //! 放大鏡：拉出一個圓，裡面是圓心附近放大的樣子。步驟編號：點一下放一個 1、2、3…（拖著可以挪位置）。
 //! 文字：點一下開始打（輸入法組字中的字畫在原地），Enter、Esc 或點別的地方打完；只有一行。
 //!
+//! 沒拿工具時點到畫好的標註就選起來：拖著搬、Delete 刪、點顏色（文字還有樣子）就改它；Esc、右鍵、點別處放開。
+//! 搬、刪、改跟畫一樣可以復原（復原記的是整份標註的前一個樣子）。
+//!
 //! 規則不碰視窗，可以直接測；怎麼畫在 `snip_paint`。
 
 use std::collections::HashMap;
@@ -144,6 +147,10 @@ pub const MARKER_ALPHA: f32 = 0.4;
 const MIN_SHAPE_PX: f32 = 3.0;
 /// 一段文字最多幾個字。
 const TEXT_MAX_CHARS: usize = 100;
+/// 文字標註的大概範圍（選取用，不量字型）：一個字多寬、一行多高，都是字級的幾倍。
+const TEXT_WIDE_CHAR: f32 = 1.0;
+const TEXT_NARROW_CHAR: f32 = 0.55;
+const TEXT_LINE: f32 = 1.35;
 /// 箭頭的頭：長度是線寬的幾倍再加多少、寬度是長度的幾倍。
 const ARROW_HEAD_PER_WIDTH: f32 = 3.0;
 const ARROW_HEAD_MIN_PX: f32 = 8.0;
@@ -294,8 +301,14 @@ pub struct Annotator {
     pub tool: Option<Kind>,
     pub style: Style,
     marks: Vec<Mark>,
-    undone: Vec<Mark>,
+    /// 每次改動前的整份標註（復原一次拿回一份），與復原掉的（重做用）。
+    past: Vec<Vec<Mark>>,
+    future: Vec<Vec<Mark>>,
     drawing: Option<Mark>,
+    /// 選起來的標註（`marks` 的第幾個）。
+    selected: Option<usize>,
+    /// 正在搬：按下去的點與搬之前的整份標註（照總位移重算，不會越搬越歪；放開時沒動就不算一次改動）。
+    grab: Option<(Point, Vec<Mark>)>,
     /// 畫筆按著 Shift 的那段直線從第幾個點拉出去（放開 Shift 就接著隨手畫）。
     straight_from: Option<usize>,
     typing: Option<Typing>,
@@ -307,8 +320,11 @@ impl Annotator {
             tool: None,
             style,
             marks: Vec::new(),
-            undone: Vec::new(),
+            past: Vec::new(),
+            future: Vec::new(),
             drawing: None,
+            selected: None,
+            grab: None,
             straight_from: None,
             typing: None,
         }
@@ -346,16 +362,17 @@ impl Annotator {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.marks.is_empty() || self.typing.is_some()
+        !self.past.is_empty() || self.typing.is_some()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.undone.is_empty()
+        !self.future.is_empty()
     }
 
     /// 點工具列上的標註工具：同一個再點一次是放下。
     pub fn pick(&mut self, kind: Kind) {
         self.finish_text();
+        self.selected = None;
         self.tool = if self.tool == Some(kind) {
             None
         } else {
@@ -363,10 +380,12 @@ impl Annotator {
         };
     }
 
-    /// 右鍵：打字中是打完，拿著工具是放下；都不是回傳 `false`（交給框選）。
+    /// 右鍵：打字中是打完，選著標註是放開，拿著工具是放下；都不是回傳 `false`（交給框選）。
     pub fn back(&mut self) -> bool {
         if self.typing.is_some() {
             self.finish_text();
+        } else if self.selected.is_some() {
+            self.selected = None;
         } else if self.tool.is_some() {
             self.tool = None;
         } else {
@@ -537,20 +556,102 @@ impl Annotator {
         }
     }
 
-    /// 正在拉的馬賽克、模糊、放大鏡重算（框變了才會呼叫）。
+    /// 正在拉（或正在搬）的馬賽克、模糊、放大鏡照新的位置重算。
     pub fn refresh_mosaic(&mut self, image: &Image, cache: &mut MosaicCache) {
-        match self.drawing.as_mut().map(|m| &mut m.shape) {
-            Some(Shape::Mosaic { a, b, block, cells }) => {
-                *cells = cache.cells(image, &Area::from_corners(*a, *b), *block);
-            }
-            Some(Shape::Blur { a, b, block, grid }) => {
-                *grid = cache.blur(image, &Area::from_corners(*a, *b), *block);
-            }
-            Some(Shape::Magnify { a, b, zoom, patch }) => {
-                *patch = magnify_patch(image, &Area::from_corners(*a, *b), *zoom);
-            }
-            _ => {}
+        if let Some(m) = self.drawing.as_mut() {
+            refresh(&mut m.shape, image, cache);
         }
+        if self.grab.is_some()
+            && let Some(m) = self.selected.and_then(|i| self.marks.get_mut(i))
+        {
+            refresh(&mut m.shape, image, cache);
+        }
+    }
+
+    /// 在 `p` 按下（沒拿工具時）：點到標註就選起來、準備搬，回傳 `true`；沒點到就放開選取。
+    /// `slack` 是線條外面還算點到的距離。
+    pub fn grab_at(&mut self, p: Point, slack: f32) -> bool {
+        self.finish_text();
+        self.selected = self.mark_at(p, slack);
+        if self.selected.is_some() {
+            self.grab = Some((p, self.marks.clone()));
+        }
+        self.selected.is_some()
+    }
+
+    /// `p` 底下最上面那個標註（游標變成可以搬的樣子）。
+    pub fn mark_at(&self, p: Point, slack: f32) -> Option<usize> {
+        self.marks.iter().rposition(|m| hit(m, p, slack))
+    }
+
+    pub fn grabbing(&self) -> bool {
+        self.grab.is_some()
+    }
+
+    /// 搬到 `p`（從按下去的點算總位移）。
+    pub fn drag_to(&mut self, p: Point) {
+        let (Some((from, before)), Some(i)) = (&self.grab, self.selected) else {
+            return;
+        };
+        let mut moved = before[i].clone();
+        moved.shape.offset(p.0 - from.0, p.1 - from.1);
+        self.marks[i] = moved;
+    }
+
+    /// 放開：真的搬了才記一次改動。
+    pub fn release(&mut self) {
+        if let Some((_, before)) = self.grab.take()
+            && before != self.marks
+        {
+            self.past.push(before);
+            self.future.clear();
+        }
+    }
+
+    /// 選起來的標註的範圍（畫虛線框）。
+    pub fn selected_bounds(&self) -> Option<(Point, Point)> {
+        self.selected.and_then(|i| self.marks.get(i)).map(bounds)
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.selected.is_some()
+    }
+
+    pub fn deselect(&mut self) {
+        self.selected = None;
+    }
+
+    pub fn delete_selected(&mut self) {
+        if let Some(i) = self.selected.take() {
+            self.change(|marks| {
+                marks.remove(i);
+            });
+        }
+    }
+
+    /// 點了顏色、文字的樣子：選著的標註跟著換（沒有顏色的、不是文字的不動）。
+    pub fn restyle_selected(&mut self) {
+        let Some(i) = self.selected else {
+            return;
+        };
+        let (color, look) = (self.style.rgba(), self.style.look);
+        let mut m = self.marks[i].clone();
+        if m.kind().has_color() {
+            m.color = color;
+        }
+        if let Shape::Text { look: l, .. } = &mut m.shape {
+            *l = look;
+        }
+        if m != self.marks[i] {
+            self.change(|marks| marks[i] = m);
+        }
+    }
+
+    /// 改動一次（記下改之前的樣子，重做的清掉）。
+    fn change(&mut self, f: impl FnOnce(&mut Vec<Mark>)) {
+        self.past.push(self.marks.clone());
+        self.future.clear();
+        f(&mut self.marks);
     }
 
     pub fn insert(&mut self, s: &str) {
@@ -606,20 +707,22 @@ impl Annotator {
         self.add(mark);
     }
 
-    /// 復原：打到一半的字整段不要；不然拿掉最後一個標註。
+    /// 復原：打到一半的字整段不要；不然回到上一次改動之前。
     pub fn undo(&mut self) {
         if self.typing.take().is_some() {
             return;
         }
-        if let Some(m) = self.marks.pop() {
-            self.undone.push(m);
+        self.selected = None;
+        if let Some(prev) = self.past.pop() {
+            self.future.push(std::mem::replace(&mut self.marks, prev));
         }
     }
 
     pub fn redo(&mut self) {
         self.finish_text();
-        if let Some(m) = self.undone.pop() {
-            self.marks.push(m);
+        self.selected = None;
+        if let Some(next) = self.future.pop() {
+            self.past.push(std::mem::replace(&mut self.marks, next));
         }
     }
 
@@ -630,9 +733,157 @@ impl Annotator {
     }
 
     fn add(&mut self, m: Mark) {
-        self.marks.push(m);
-        self.undone.clear();
+        self.change(|marks| marks.push(m));
     }
+}
+
+impl Mark {
+    /// 是哪個工具畫的（顏色能不能換）。
+    fn kind(&self) -> Kind {
+        match &self.shape {
+            Shape::Rect { .. } => Kind::Rect,
+            Shape::Ellipse { .. } => Kind::Ellipse,
+            Shape::Line { .. } => Kind::Line,
+            Shape::Arrow { .. } => Kind::Arrow,
+            Shape::Stroke { marker: true, .. } => Kind::Marker,
+            Shape::Stroke { .. } => Kind::Pen,
+            Shape::Mosaic { .. } => Kind::Mosaic,
+            Shape::Blur { .. } => Kind::Blur,
+            Shape::Spotlight { .. } => Kind::Spotlight,
+            Shape::Magnify { .. } => Kind::Magnify,
+            Shape::Step { .. } => Kind::Step,
+            Shape::Text { .. } => Kind::Text,
+        }
+    }
+}
+
+impl Shape {
+    /// 整個挪 (`dx`, `dy`)；整數座標的（馬賽克、模糊、放大鏡）四捨五入，搬完要重算內容。
+    fn offset(&mut self, dx: f32, dy: f32) {
+        let f = |p: &mut Point| *p = (p.0 + dx, p.1 + dy);
+        let (ix, iy) = (dx.round() as i32, dy.round() as i32);
+        let i = |p: &mut (i32, i32)| *p = (p.0 + ix, p.1 + iy);
+        match self {
+            Shape::Rect { a, b } | Shape::Ellipse { a, b } | Shape::Spotlight { a, b } => {
+                f(a);
+                f(b);
+            }
+            Shape::Line { from, to } | Shape::Arrow { from, to } => {
+                f(from);
+                f(to);
+            }
+            Shape::Stroke { points, .. } => points.iter_mut().for_each(f),
+            Shape::Mosaic { a, b, .. } | Shape::Blur { a, b, .. } | Shape::Magnify { a, b, .. } => {
+                i(a);
+                i(b);
+            }
+            Shape::Step { at, .. } | Shape::Text { at, .. } => f(at),
+        }
+    }
+}
+
+/// 馬賽克、模糊、放大鏡照現在的位置重算內容。
+fn refresh(shape: &mut Shape, image: &Image, cache: &mut MosaicCache) {
+    match shape {
+        Shape::Mosaic { a, b, block, cells } => {
+            *cells = cache.cells(image, &Area::from_corners(*a, *b), *block);
+        }
+        Shape::Blur { a, b, block, grid } => {
+            *grid = cache.blur(image, &Area::from_corners(*a, *b), *block);
+        }
+        Shape::Magnify { a, b, zoom, patch } => {
+            *patch = magnify_patch(image, &Area::from_corners(*a, *b), *zoom);
+        }
+        _ => {}
+    }
+}
+
+/// 標註佔的範圍（左上、右下），含線寬的一半。文字是估的（不量字型）。
+fn bounds(m: &Mark) -> (Point, Point) {
+    let pad = m.width / 2.0;
+    let around = |ps: &mut dyn Iterator<Item = Point>| {
+        let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for (x, y) in ps {
+            (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
+        }
+        ((l - pad, t - pad), (r + pad, b + pad))
+    };
+    let int = |p: (i32, i32)| (p.0 as f32, p.1 as f32);
+    match &m.shape {
+        Shape::Rect { a, b } | Shape::Ellipse { a, b } | Shape::Spotlight { a, b } => {
+            around(&mut [*a, *b].into_iter())
+        }
+        Shape::Line { from, to } | Shape::Arrow { from, to } => {
+            around(&mut [*from, *to].into_iter())
+        }
+        Shape::Stroke { points, .. } => around(&mut points.iter().copied()),
+        Shape::Mosaic { a, b, .. } | Shape::Blur { a, b, .. } | Shape::Magnify { a, b, .. } => {
+            around(&mut [int(*a), int(*b)].into_iter())
+        }
+        Shape::Step { at, .. } => around(&mut [*at].into_iter()),
+        Shape::Text { at, text, .. } => {
+            let size = m.width;
+            let wide: f32 = text
+                .chars()
+                .map(|c| {
+                    if c.is_ascii() {
+                        TEXT_NARROW_CHAR
+                    } else {
+                        TEXT_WIDE_CHAR
+                    }
+                })
+                .sum();
+            (*at, (at.0 + wide * size, at.1 + TEXT_LINE * size))
+        }
+    }
+}
+
+/// `p` 有沒有點到這個標註：線條要點在線上（`slack` 內），填滿的（字、編號、馬賽克…）點在裡面就算。
+fn hit(m: &Mark, p: Point, slack: f32) -> bool {
+    let reach = m.width / 2.0 + slack;
+    let inside = |(a, b): (Point, Point)| {
+        p.0 >= a.0.min(b.0) && p.0 <= a.0.max(b.0) && p.1 >= a.1.min(b.1) && p.1 <= a.1.max(b.1)
+    };
+    match &m.shape {
+        Shape::Rect { a, b } => {
+            let (l, t, r, bt) = (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
+            let outer = inside(((l - reach, t - reach), (r + reach, bt + reach)));
+            let inner = r - l > 2.0 * reach
+                && bt - t > 2.0 * reach
+                && inside(((l + reach, t + reach), (r - reach, bt - reach)));
+            outer && !inner
+        }
+        Shape::Ellipse { a, b } => {
+            let (cx, cy) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            let (rx, ry) = (((b.0 - a.0) / 2.0).abs(), ((b.1 - a.1) / 2.0).abs());
+            if rx < f32::EPSILON || ry < f32::EPSILON {
+                return false;
+            }
+            let d = (((p.0 - cx) / rx).powi(2) + ((p.1 - cy) / ry).powi(2)).sqrt();
+            (d - 1.0).abs() * rx.min(ry) <= reach
+        }
+        Shape::Line { from, to } | Shape::Arrow { from, to } => {
+            segment_distance(p, *from, *to) <= reach
+        }
+        Shape::Stroke { points, .. } => match points.as_slice() {
+            [only] => length(p, *only) <= reach,
+            ps => ps
+                .windows(2)
+                .any(|w| segment_distance(p, w[0], w[1]) <= reach),
+        },
+        Shape::Step { at, .. } => length(p, *at) <= reach,
+        _ => inside(bounds(m)),
+    }
+}
+
+fn segment_distance(p: Point, a: Point, b: Point) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    if len2 < f32::EPSILON {
+        return length(p, a);
+    }
+    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0);
+    length(p, (a.0 + t * dx, a.1 + t * dy))
 }
 
 const VK_BACK: u16 = 0x08;
@@ -847,6 +1098,70 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn first_rect(a: &Annotator) -> Option<(Point, Point)> {
+        a.marks().find_map(|m| match m.shape {
+            Shape::Rect { a, b } => Some((a, b)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_mark_is_picked_by_its_line_and_moving_it_can_be_undone() {
+        let mut a = picked(Kind::Rect);
+        drag(&mut a, (10.0, 10.0), (110.0, 110.0));
+        a.pick(Kind::Rect);
+        assert!(
+            !a.grab_at((60.0, 60.0), 2.0),
+            "the hollow middle is not the box"
+        );
+        assert!(a.grab_at((11.0, 60.0), 2.0), "the left edge is");
+        a.drag_to((31.0, 70.0));
+        a.release();
+        assert_eq!(first_rect(&a), Some(((30.0, 20.0), (130.0, 120.0))));
+        a.undo();
+        assert_eq!(first_rect(&a), Some(((10.0, 10.0), (110.0, 110.0))));
+        a.redo();
+        assert_eq!(first_rect(&a), Some(((30.0, 20.0), (130.0, 120.0))));
+    }
+
+    #[test]
+    fn grabbing_without_moving_is_not_a_change() {
+        let mut a = picked(Kind::Rect);
+        drag(&mut a, (10.0, 10.0), (110.0, 110.0));
+        a.pick(Kind::Rect);
+        assert!(a.grab_at((10.0, 50.0), 2.0));
+        a.release();
+        a.undo();
+        assert!(
+            a.is_empty(),
+            "one undo takes back the drawing, not an empty move"
+        );
+    }
+
+    #[test]
+    fn deleting_and_recolouring_the_picked_mark() {
+        let mut a = picked(Kind::Mosaic);
+        drag(&mut a, (0.0, 0.0), (40.0, 40.0));
+        a.pick(Kind::Step);
+        a.down((100.0, 100.0), 1.0);
+        a.up((100.0, 100.0), false);
+        a.pick(Kind::Step);
+        a.style.color = 3;
+        assert!(a.grab_at((5.0, 5.0), 2.0));
+        a.release();
+        a.restyle_selected();
+        assert!(!a.can_redo() && a.marks().next().map(|m| m.color) != Some(COLORS[3]));
+        assert!(a.grab_at((101.0, 99.0), 2.0));
+        a.release();
+        a.restyle_selected();
+        assert_eq!(a.marks().nth(1).map(|m| m.color), Some(COLORS[3]));
+        a.delete_selected();
+        assert_eq!(a.marks().count(), 1);
+        a.undo();
+        assert_eq!(a.marks().count(), 2);
+        assert_eq!(a.marks().nth(1).map(|m| m.color), Some(COLORS[3]));
     }
 
     #[test]

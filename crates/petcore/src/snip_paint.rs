@@ -65,6 +65,9 @@ const SWATCH_RING_WIDTH_DIP: f32 = 2.0;
 const CUSTOM_PLUS_DIP: f32 = 4.0;
 /// 打字中的框：離字多遠、虛線多粗；游標多寬（跟字的大小走）。
 const TYPING_PAD_DIP: f32 = 4.0;
+/// 選起來的標註，虛線框離它多遠、多粗。
+const SELECTED_PAD_DIP: f32 = 4.0;
+const SELECTED_LINE_DIP: f32 = 2.0;
 const CARET_PER_FONT: f32 = 1.0 / 14.0;
 /// 放大鏡：看幾格像素（奇數，正中間那格是滑鼠下的）、一格放多大、離滑鼠多遠。
 const MAG_COLS: i32 = 15;
@@ -1284,6 +1287,24 @@ pub fn draw_marks(
         spotlight(rt, &factory, &brush, annotator)?;
         for m in annotator.marks() {
             draw_mark(rt, &factory, &brush, &round, dwrite, formats, m)?;
+        }
+        // 選起來的標註：外面一圈強調色的虛線。
+        if let (Some((accent, s)), Some((a, b))) = (editing, annotator.selected_bounds()) {
+            let pad = SELECTED_PAD_DIP * s;
+            let dashed = factory.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    dashStyle: D2D1_DASH_STYLE_DASH,
+                    ..Default::default()
+                },
+                None,
+            )?;
+            brush.SetColor(&accent.d2d());
+            rt.DrawRectangle(
+                &rectf(a.0 - pad, a.1 - pad, b.0 + pad, b.1 + pad),
+                &brush,
+                SELECTED_LINE_DIP * s,
+                &dashed,
+            );
         }
         let (Some(t), Some((accent, s)), Some((color, size, look))) =
             (annotator.typing(), editing, annotator.typing_style())

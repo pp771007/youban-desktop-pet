@@ -39,6 +39,9 @@ const GRIP_REACH_DIP: f32 = 6.0;
 const BASE_DPI: f32 = 96.0;
 
 const VK_BACK: u16 = 0x08;
+const VK_DELETE: u16 = 0x2E;
+/// 點標註時線條外面多少（DIP）還算點到。
+const MARK_SLACK_DIP: f32 = 4.0;
 const VK_RETURN: u16 = 0x0D;
 const VK_SHIFT: u16 = 0x10;
 const VK_A: u16 = 0x41;
@@ -636,6 +639,8 @@ pub struct Snip {
     hex: bool,
     hover_tool: Option<Tool>,
     pressed_tool: Option<Tool>,
+    /// 滑鼠停在畫好的標註上（可以點起來搬）。
+    over_mark: bool,
     annotator: Annotator,
     mosaic: MosaicCache,
     /// 最近複製、存檔、釘起來的範圍（視窗內座標，新的在前）：逗號往前翻、句號往回翻。
@@ -737,6 +742,7 @@ impl Snip {
             monitors: monitors.iter().map(local).collect(),
             hex: true,
             hover_tool: None,
+            over_mark: false,
             pressed_tool: None,
             annotator: Annotator::new(style),
             mosaic: MosaicCache::default(),
@@ -850,7 +856,12 @@ impl Snip {
             }
             SnipInput::Move(x, y, held) => {
                 self.hover_tool = self.tool_at(x, y);
-                if self.annotator.drawing() {
+                self.over_mark = self.mark_at(x, y).is_some();
+                if self.annotator.grabbing() {
+                    self.annotator.drag_to((x as f32, y as f32));
+                    self.annotator
+                        .refresh_mosaic(&self.shot.image, &mut self.mosaic);
+                } else if self.annotator.drawing() {
                     self.selector.cursor = (x, y);
                     self.annotator.moved((x as f32, y as f32), held.shift);
                     self.annotator
@@ -876,7 +887,13 @@ impl Snip {
             SnipInput::Down(x, y) => {
                 self.pressed_tool = self.tool_at(x, y);
                 if self.pressed_tool.is_none() {
-                    self.selector.down(x, y);
+                    let slack = MARK_SLACK_DIP * self.scale_at(x, y);
+                    let grabbed = self.mark_at(x, y).is_some()
+                        && self.annotator.grab_at((x as f32, y as f32), slack);
+                    if !grabbed {
+                        self.annotator.deselect();
+                        self.selector.down(x, y);
+                    }
                     unsafe {
                         SetCapture(self.hwnd);
                     }
@@ -890,6 +907,13 @@ impl Snip {
                 match self.pressed_tool.take() {
                     Some(tool) if self.tool_at(x, y) == Some(tool) => self.press(tool),
                     Some(_) => None,
+                    None if self.annotator.grabbing() => {
+                        self.annotator.drag_to((x as f32, y as f32));
+                        self.annotator
+                            .refresh_mosaic(&self.shot.image, &mut self.mosaic);
+                        self.annotator.release();
+                        None
+                    }
                     None if self.annotator.drawing() => {
                         let p = (x as f32, y as f32);
                         self.annotator.moved(p, held.shift);
@@ -906,6 +930,15 @@ impl Snip {
             }
             SnipInput::DoubleClick(x, y) => match self.tool_at(x, y) {
                 Some(_) => None,
+                // 在標註上連點兩下：當成再點一次（不是雙擊複製）。
+                None if self.mark_at(x, y).is_some() => {
+                    let slack = MARK_SLACK_DIP * self.scale_at(x, y);
+                    self.annotator.grab_at((x as f32, y as f32), slack);
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    None
+                }
                 None => self.selector.double_click(x, y),
             },
             SnipInput::RightClick => {
@@ -918,6 +951,18 @@ impl Snip {
             // 打字中：按鍵都是給字的（Enter、Esc 是打完，不是複製、取消）。
             SnipInput::Key { vk, .. } if self.annotator.typing().is_some() => {
                 self.annotator.text_key(vk);
+                None
+            }
+            SnipInput::Key {
+                vk: VK_DELETE | VK_BACK,
+                ..
+            } if self.annotator.has_selection() => {
+                self.annotator.delete_selected();
+                None
+            }
+            // 選著標註時 Esc 是放開它，不是整個取消。
+            SnipInput::Key { vk: VK_ESCAPE, .. } if self.annotator.has_selection() => {
+                self.annotator.deselect();
                 None
             }
             SnipInput::Key {
@@ -1035,11 +1080,18 @@ impl Snip {
             Tool::Undo => ann.undo(),
             Tool::Redo => ann.redo(),
             Tool::Size(i) => ann.style.size = i,
-            Tool::Color(i) => ann.style.color = i,
-            Tool::Look(look) => ann.style.look = look,
+            Tool::Color(i) => {
+                ann.style.color = i;
+                ann.restyle_selected();
+            }
+            Tool::Look(look) => {
+                ann.style.look = look;
+                ann.restyle_selected();
+            }
             // 還沒挑過、或已經選著它再點一次：跳出挑顏色的視窗；挑過了就只是選它。
             Tool::Custom if ann.style.custom.is_some() && ann.style.color != CUSTOM_COLOR => {
                 ann.style.color = CUSTOM_COLOR;
+                ann.restyle_selected();
             }
             Tool::Custom => {
                 let now = ann.style.rgba();
@@ -1051,6 +1103,7 @@ impl Snip {
                 if let Some(c) = crate::snip_io::pick_color(self.hwnd, start) {
                     ann.style.custom = Some(c);
                     ann.style.color = CUSTOM_COLOR;
+                    ann.restyle_selected();
                 }
             }
             Tool::Pin | Tool::Save | Tool::Cancel | Tool::Copy => return tool.action(),
@@ -1090,9 +1143,21 @@ impl Snip {
         Ok(self.output()?.map(|image| Outcome::Pin(image, at)))
     }
 
+    /// 沒拿工具、框選好了：`(x, y)` 底下的標註（框外面的看不到，不算）。
+    fn mark_at(&self, x: i32, y: i32) -> Option<usize> {
+        let area = self.selector.shown()?;
+        if self.annotator.tool.is_some() || !self.selector.is_selected() || !contains(&area, x, y) {
+            return None;
+        }
+        let slack = MARK_SLACK_DIP * self.scale_at(x, y);
+        self.annotator.mark_at((x as f32, y as f32), slack)
+    }
+
     fn update_cursor(&self) {
         let shape = if self.hover_tool.is_some() {
             IDC_HAND
+        } else if self.over_mark || self.annotator.grabbing() {
+            IDC_SIZEALL
         } else if self.marking() {
             if self.annotator.tool == Some(Kind::Text) {
                 IDC_IBEAM
