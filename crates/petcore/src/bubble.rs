@@ -206,6 +206,8 @@ enum Tint {
     Accent,
     Success,
     Warning,
+    /// 降雨條前面的雨滴，跟格子同一個藍。
+    Rain,
 }
 
 impl Tint {
@@ -214,6 +216,7 @@ impl Tint {
             Tint::Accent => p.accent,
             Tint::Success => p.success,
             Tint::Warning => p.warning,
+            Tint::Rain => p.rain,
         }
     }
 }
@@ -428,8 +431,8 @@ struct Block {
     rect: D2D_RECT_F,
     texts: Vec<(IDWriteTextLayout, Vector2, Ink)>,
     tile: Option<(D2D_RECT_F, Icon, Tint)>,
-    /// 清單列首的小圖示（左上角位置）。
-    glyphs: Vec<(Vector2, Icon)>,
+    /// 清單列首的小圖示（左上角位置），以及降雨條前面的雨滴。
+    glyphs: Vec<(Vector2, Icon, Tint)>,
     /// 清單隔一則的淡底（都在內容那段裡）。
     stripes: Vec<D2D_RECT_F>,
     /// 逐小時降雨條的格子（在內容那段下面）。
@@ -523,7 +526,7 @@ fn fit(block: &mut Block, buttons: &mut [Button], cap: Option<f32>, offset: f32)
             at.Y -= cut;
         }
     }
-    for (i, (at, _)) in block.glyphs.iter_mut().enumerate() {
+    for (i, (at, ..)) in block.glyphs.iter_mut().enumerate() {
         if r.glyphs.contains(&i) {
             at.Y -= offset;
         } else if at.Y >= below {
@@ -963,7 +966,7 @@ impl CardPainter {
         y: f32,
         s: f32,
         texts: &mut Vec<(IDWriteTextLayout, Vector2, Ink)>,
-        glyphs: &mut Vec<(Vector2, Icon)>,
+        glyphs: &mut Vec<(Vector2, Icon, Tint)>,
     ) -> Result<(Vec<RainCell>, f32)> {
         let caption = self
             .formats
@@ -978,6 +981,7 @@ impl CardPainter {
                 Y: y + (RAIN_CELL_DIP * s - glyph) / 2.0,
             },
             Icon::Droplet,
+            Tint::Rain,
         ));
         let left = left + glyph + theme::SPACE_1 * s;
         let gap = RAIN_GAP_DIP * s;
@@ -1462,6 +1466,7 @@ impl CardPainter {
                     Y: y + (this_h - glyph) / 2.0,
                 },
                 icon,
+                Tint::Accent,
             ));
             texts.push((
                 p.name,
@@ -1784,7 +1789,8 @@ impl CardPainter {
                         rt.PopAxisAlignedClip();
                     }
                 }
-                // 降雨條：每格先鋪外框色當底（下沉的底色在深色主題跟框底分不出來），再疊一層濃度等於降雨機率的強調色。
+                // 降雨條：每格先鋪外框色當底（下沉的底色在深色主題跟框底分不出來），再疊一層濃度等於降雨機率的雨色
+                // （跟設定頁天氣預報的降雨長條同一個藍色）。
                 for cell in &block.rain {
                     let alpha = if cell.faded { RAIN_PAST_ALPHA } else { 1.0 };
                     let r = RAIN_RADIUS_DIP * s;
@@ -1796,7 +1802,7 @@ impl CardPainter {
                     brush.SetColor(&palette.border.with_alpha(alpha));
                     rt.FillRoundedRectangle(&shape, &*brush);
                     if cell.chance > 0.0 {
-                        brush.SetColor(&palette.accent.with_alpha(cell.chance * alpha));
+                        brush.SetColor(&palette.rain.with_alpha(cell.chance * alpha));
                         rt.FillRoundedRectangle(&shape, &*brush);
                     }
                 }
@@ -1852,9 +1858,9 @@ impl CardPainter {
                         rt.SetTransform(&transform);
                     }
                 }
-                for (gi, (at, glyph)) in block.glyphs.iter().enumerate() {
+                for (gi, (at, glyph, tint)) in block.glyphs.iter().enumerate() {
                     let size = ROW_GLYPH_DIP * s;
-                    if let Some(doc) = icons.doc(*glyph, palette.accent, size) {
+                    if let Some(doc) = icons.doc(*glyph, tint.color(palette), size) {
                         let clip = block.glyph_clip(gi);
                         if let Some(c) = &clip {
                             rt.PushAxisAlignedClip(c, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
