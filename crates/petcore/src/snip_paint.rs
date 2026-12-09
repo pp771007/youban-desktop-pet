@@ -66,6 +66,7 @@ const FONT_DIP: f32 = 12.0;
 const LOCALE: &str = "zh-tw";
 const COLOR_HINT: &str = "C 複製色碼";
 const RECALL_HINT: &str = ", 叫回上次的範圍";
+const LAYERS_HINT: &str = "滾輪 框大一層／小一層";
 
 const BLACK: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.0,
@@ -223,6 +224,8 @@ pub struct SnipScene<'a> {
     pub hex: bool,
     /// 有上次的範圍可以叫回來（放大鏡多一行提示）。
     pub recall: bool,
+    /// 滑鼠下有好幾層框可以用滾輪換（放大鏡多一行提示）。
+    pub layers: bool,
     pub toolbar: Vec<Row>,
     pub hover_tool: Option<Tool>,
     pub annotator: &'a Annotator,
@@ -612,6 +615,9 @@ impl SnipPainter {
             color.map(|c| color_text(c, scene.hex)).unwrap_or_default(),
             COLOR_HINT.to_owned(),
         ];
+        if scene.layers {
+            texts.push(LAYERS_HINT.to_owned());
+        }
         if scene.recall {
             texts.push(RECALL_HINT.to_owned());
         }

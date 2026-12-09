@@ -11,6 +11,7 @@ use super::*;
 use crate::snip::{Outcome, Snip, SnipInput};
 use crate::snip_io::{self, Image};
 use crate::snip_mark::Style;
+use crate::snip_uia;
 
 const SNIP_CLASS: PCWSTR = w!("YoubanDesktopPet.Snip");
 /// 全域快捷鍵的編號（`WM_HOTKEY` 帶回來的）。
@@ -68,6 +69,8 @@ extern "system" fn snip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
         WM_LBUTTONUP => Some(SnipInput::Up(x, y)),
         WM_LBUTTONDBLCLK => Some(SnipInput::DoubleClick(x, y)),
         WM_RBUTTONUP => Some(SnipInput::RightClick),
+        WM_MOUSEWHEEL => Some(SnipInput::Wheel(i32::from((wparam.0 >> 16) as u16 as i16))),
+        snip_uia::WM_SNIP_FOUND => Some(SnipInput::Found),
         WM_KEYDOWN | WM_SYSKEYDOWN => Some(SnipInput::Key {
             vk: wparam.0 as u16,
             ctrl: key_down(VK_CONTROL),
@@ -193,12 +196,13 @@ impl App {
             }
         }
         snip_io::wait_for_compose();
+        let targets = snip_io::targets();
         let opened = snip_io::capture(self.config.snip_cursor).and_then(|shot| {
             Snip::open(
                 &self.gfx,
                 SNIP_CLASS,
                 shot,
-                snip_io::targets(),
+                targets.iter().map(|t| t.1).collect(),
                 snip_io::monitors(),
                 self.palette,
                 self.snip_style,
@@ -213,6 +217,11 @@ impl App {
         match opened {
             Ok(snip) => {
                 log!("snip opened");
+                snip_uia::spawn(
+                    targets.iter().map(|t| t.0).collect(),
+                    snip.hwnd(),
+                    snip.found(),
+                );
                 self.snip = Some(snip);
                 // 自己也是蓋滿螢幕的最上層視窗：馬上排一次，牠的視窗都在它底下。
                 self.last_topmost = f64::NEG_INFINITY;

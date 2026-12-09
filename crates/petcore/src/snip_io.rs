@@ -219,9 +219,9 @@ pub fn own_visible_windows() -> Vec<HWND> {
     out
 }
 
-/// 滑鼠移過去會自動框起來的範圍，最上層的排前面：畫面上的視窗，最後是每個螢幕整塊。
+/// 滑鼠移過去會自動框起來的視窗（視窗代號、範圍），最上層的排前面。
 /// 座標是虛擬桌面的實體像素。柚伴自己的視窗不算（點到桌寵不該框出牠那塊透明的方框）。
-pub fn targets() -> Vec<Area> {
+pub fn targets() -> Vec<(isize, Area)> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         let out = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
         out.push(hwnd);
@@ -232,7 +232,7 @@ pub fn targets() -> Vec<Area> {
         let _ = EnumWindows(Some(collect), LPARAM(&mut hwnds as *mut _ as isize));
     }
     let own = unsafe { GetCurrentProcessId() };
-    let mut out: Vec<Area> = hwnds
+    hwnds
         .into_iter()
         .filter(|&hwnd| unsafe {
             let mut pid = 0;
@@ -245,17 +245,20 @@ pub fn targets() -> Vec<Area> {
                 // 桌面本身（圖示那層）蓋滿所有螢幕：交給後面的「每個螢幕整塊」。
                 && !matches!(platforms::class_name(hwnd).as_str(), "Progman" | "WorkerW")
         })
-        .filter_map(platforms::frame_bounds)
-        .filter(|r| r.right > r.left && r.bottom > r.top)
-        .map(|r| Area {
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
+        .filter_map(|hwnd| Some((hwnd.0 as isize, platforms::frame_bounds(hwnd)?)))
+        .filter(|(_, r)| r.right > r.left && r.bottom > r.top)
+        .map(|(hwnd, r)| {
+            (
+                hwnd,
+                Area {
+                    left: r.left,
+                    top: r.top,
+                    right: r.right,
+                    bottom: r.bottom,
+                },
+            )
         })
-        .collect();
-    out.extend(monitors());
-    out
+        .collect()
 }
 
 /// 每個螢幕的範圍（虛擬桌面的實體像素）。

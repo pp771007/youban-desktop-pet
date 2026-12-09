@@ -39,6 +39,7 @@ mod snip;
 mod snip_io;
 mod snip_mark;
 mod snip_paint;
+mod snip_uia;
 mod soak;
 mod sprites;
 mod sysload;

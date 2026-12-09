@@ -1,6 +1,7 @@
 //! 區域截圖的框選畫面：開的那一刻把整個桌面拍下來凍結，蓋一層全螢幕視窗讓使用者框。
 //!
-//! - 滑鼠移到哪個視窗就框住它，點一下選整個視窗；在桌面上點選整個螢幕；也可以自己拖一塊。
+//! - 滑鼠移到哪個視窗就框住它，視窗裡的小區塊（按鈕、側欄，`snip_uia` 在背景問到才有）框最裡層的；
+//!   滾輪往外一層層換到整個視窗、整個螢幕。點一下選那一塊；也可以自己拖一塊。
 //! - 選好之後拉八個把手調大小、拖中間移動，方向鍵一次移 1 像素（Shift＋方向鍵改大小）。
 //! - 還沒選好時旁邊有放大鏡，看得到座標與那一點的顏色（C 複製色碼、Shift 換寫法）。
 //! - Enter／雙擊／Ctrl+C 複製，Ctrl+S 存檔，釘圖快捷鍵把選好的那塊原地釘在螢幕上（`pin`）；
@@ -27,6 +28,7 @@ use crate::render::Gfx;
 use crate::snip_io::{Image, Shot};
 use crate::snip_mark::{Annotator, Kind, MosaicCache, Style};
 use crate::snip_paint::{Row, SnipPainter, SnipScene, Tool};
+use crate::snip_uia::Found;
 use crate::theme::Palette;
 
 /// 按下後移動超過這麼多像素才算拖曳（不然算點一下，選滑鼠下的那個視窗）。
@@ -48,6 +50,8 @@ const VK_S: u16 = 0x53;
 const VK_Y: u16 = 0x59;
 const VK_Z: u16 = 0x5A;
 const VK_OEM_COMMA: u16 = 0xBC;
+/// 視窗裡的小區塊至少要這麼大才自動框（更小的多半是一個字、一條線，框起來沒用，還會擋住外層）。
+const MIN_ELEMENT_PX: i32 = 8;
 
 /// 框選畫面收到的滑鼠與鍵盤（滑鼠是視窗內座標）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +71,10 @@ pub enum SnipInput {
     },
     /// 視窗要重畫（被蓋住又露出來）。
     Paint,
+    /// 滾輪轉了（往前是正的）。
+    Wheel(i32),
+    /// 背景問到視窗裡的小區塊了（`snip_uia`）。
+    Found,
     /// 文字標註打進來的字、輸入法還在組的字、輸入法選定的字。
     Text(String),
     Composing(String),
@@ -148,8 +156,15 @@ enum Stage {
 pub struct Selector {
     /// 可以框的範圍：整張圖。
     bounds: Area,
-    /// 滑鼠移過去會自動框起來的範圍，上層的在前面。
-    targets: Vec<Area>,
+    /// 滑鼠移過去會自動框起來的視窗，上層的在前面。整塊在畫面外的是空範圍，位置才跟 `elements` 對得上。
+    windows: Vec<Area>,
+    /// 每個視窗裡的小區塊（背景問到才補上），小的在前面。
+    elements: Vec<Vec<Area>>,
+    /// 不在任何視窗上時框整個螢幕；也是滾輪往外的最後一層。
+    monitors: Vec<Area>,
+    /// 滾輪往外跳了幾層。`level_base` 是那時最裡層的框：滑鼠移到別塊就從最裡層重來。
+    level: usize,
+    level_base: Option<Area>,
     stage: Stage,
     selection: Option<Area>,
     pub cursor: (i32, i32),
@@ -169,14 +184,24 @@ pub enum Action {
 }
 
 impl Selector {
-    pub fn new(bounds: Area, targets: Vec<Area>, cursor: (i32, i32), grip_reach: i32) -> Self {
-        let targets = targets
-            .into_iter()
-            .filter_map(|t| clip(&t, &bounds))
+    pub fn new(
+        bounds: Area,
+        windows: Vec<Area>,
+        monitors: Vec<Area>,
+        cursor: (i32, i32),
+        grip_reach: i32,
+    ) -> Self {
+        let windows: Vec<Area> = windows
+            .iter()
+            .map(|w| clip(w, &bounds).unwrap_or(NOWHERE))
             .collect();
         Self {
             bounds,
-            targets,
+            elements: vec![Vec::new(); windows.len()],
+            windows,
+            monitors: monitors.iter().filter_map(|m| clip(m, &bounds)).collect(),
+            level: 0,
+            level_base: None,
             stage: Stage::Choosing { press: None },
             selection: None,
             cursor,
@@ -211,9 +236,70 @@ impl Selector {
         }
     }
 
-    fn hovered(&self) -> Option<Area> {
+    /// 第 `window` 個視窗裡的小區塊問到了。切在視窗裡；太小的、跟視窗一樣大的不算。
+    pub fn add_elements(&mut self, window: usize, found: &[Area]) {
+        let Some(&w) = self.windows.get(window) else {
+            return;
+        };
+        let mut found: Vec<Area> = found
+            .iter()
+            .filter_map(|a| clip(a, &w))
+            .filter(|a| {
+                a.right - a.left >= MIN_ELEMENT_PX && a.bottom - a.top >= MIN_ELEMENT_PX && *a != w
+            })
+            .collect();
+        found.sort_by_key(|a| (size(a), a.left, a.top, a.right, a.bottom));
+        found.dedup();
+        self.elements[window] = found;
+    }
+
+    /// 滑鼠下由內到外的框：視窗裡的小區塊、視窗、螢幕。被上層視窗蓋住的不算。
+    fn layers(&self) -> Vec<Area> {
         let (x, y) = self.cursor;
-        self.targets.iter().copied().find(|t| contains(t, x, y))
+        let mut out: Vec<Area> = Vec::new();
+        if let Some(i) = self.windows.iter().position(|w| contains(w, x, y)) {
+            out.extend(self.elements[i].iter().filter(|a| contains(a, x, y)));
+            out.push(self.windows[i]);
+        }
+        out.extend(self.monitors.iter().find(|m| contains(m, x, y)));
+        out.dedup();
+        out
+    }
+
+    fn hovered(&self) -> Option<Area> {
+        let layers = self.layers();
+        // 背景補進小區塊時最裡層會變：那時從最裡層重來。
+        let level = if layers.first() == self.level_base.as_ref() {
+            self.level.min(layers.len().saturating_sub(1))
+        } else {
+            0
+        };
+        layers.get(level).copied()
+    }
+
+    /// 滾輪：還沒選的時候，自動框的範圍往外（大一層）或往內跳。
+    pub fn wheel(&mut self, outward: bool) {
+        if !matches!(self.stage, Stage::Choosing { press: None }) {
+            return;
+        }
+        let layers = self.layers();
+        let Some(&base) = layers.first() else {
+            return;
+        };
+        if self.level_base != Some(base) {
+            self.level_base = Some(base);
+            self.level = 0;
+        }
+        self.level = if outward {
+            (self.level + 1).min(layers.len() - 1)
+        } else {
+            self.level.saturating_sub(1)
+        };
+    }
+
+    /// 滑鼠下不只一層可以換（放大鏡提示滾輪）。
+    pub fn has_layers(&self) -> bool {
+        matches!(self.stage, Stage::Choosing { .. }) && self.layers().len() > 1
     }
 
     /// 滑鼠在框的哪裡（只有選好了才有）。
@@ -278,6 +364,10 @@ impl Selector {
 
     pub fn moved(&mut self, x: i32, y: i32) {
         self.cursor = (x, y);
+        if self.level_base.is_some() && self.layers().first() != self.level_base.as_ref() {
+            self.level_base = None;
+            self.level = 0;
+        }
         match self.stage {
             Stage::Choosing { press: Some(p) }
                 if (x - p.0).abs() > DRAG_THRESHOLD_PX || (y - p.1).abs() > DRAG_THRESHOLD_PX =>
@@ -420,6 +510,18 @@ fn contains(a: &Area, x: i32, y: i32) -> bool {
     x >= a.left && x < a.right && y >= a.top && y < a.bottom
 }
 
+/// 整塊在畫面外的視窗：什麼都框不到。
+const NOWHERE: Area = Area {
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+};
+
+fn size(a: &Area) -> i64 {
+    i64::from(a.right - a.left) * i64::from(a.bottom - a.top)
+}
+
 /// 從起點拖到終點：兩個端點的像素都算在內。
 fn span(a: (i32, i32), b: (i32, i32)) -> Area {
     let r = Area::from_corners(a, b);
@@ -461,6 +563,8 @@ pub struct Snip {
     last: Option<Area>,
     /// 輸入法開著（只有打字標註時開）。
     ime_on: bool,
+    /// 背景問到的視窗小區塊，`SnipInput::Found` 時拿進來。
+    found: Found,
     /// 輸出標註過的圖時用（在記憶體裡畫一張）。
     gfx: Gfx,
     /// 框選畫面自己的繪圖工廠，不用全程式共用那個：工廠會把顯示卡的資源（整個桌面那麼大）一直留著重用，
@@ -485,7 +589,8 @@ pub fn caret() -> (i32, i32, i32) {
 }
 
 impl Snip {
-    /// `targets`、`monitors`、`last` 是虛擬桌面座標，這裡換成視窗內座標。`style` 是上次標註用的顏色粗細。
+    /// `targets`（視窗，上層的在前面）、`monitors`、`last` 是虛擬桌面座標，這裡換成視窗內座標。
+    /// 視窗裡的小區塊之後由 `snip_uia` 在背景補進來（`found`）。`style` 是上次標註用的顏色粗細。
     #[allow(clippy::too_many_arguments)]
     pub fn open(
         gfx: &Gfx,
@@ -518,6 +623,7 @@ impl Snip {
                 bottom: h,
             },
             targets.iter().map(local).collect(),
+            monitors.iter().map(local).collect(),
             (cursor.x - ox, cursor.y - oy),
             (GRIP_REACH_DIP * scale).round() as i32,
         );
@@ -554,6 +660,7 @@ impl Snip {
             mosaic: MosaicCache::default(),
             last: last.as_ref().map(local),
             ime_on: true,
+            found: Found::default(),
             gfx: gfx.clone(),
         };
         // 先藏著畫好第一張再露出來：不然會先閃一下空白的視窗。
@@ -581,6 +688,11 @@ impl Snip {
 
     pub fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    /// 給背景問視窗小區塊的執行緒放結果。
+    pub fn found(&self) -> Found {
+        self.found.clone()
     }
 
     /// 標註用的顏色粗細（下次打開時沿用）。
@@ -612,6 +724,28 @@ impl Snip {
         let marking = self.marking();
         let action = match input {
             SnipInput::Paint => None,
+            SnipInput::Found => {
+                let found = self.found.lock().map(|mut f| std::mem::take(&mut *f));
+                let (ox, oy) = (self.shot.origin.x, self.shot.origin.y);
+                for (window, areas) in found.unwrap_or_default() {
+                    let local: Vec<Area> = areas
+                        .iter()
+                        .map(|a| Area {
+                            left: a.left - ox,
+                            top: a.top - oy,
+                            right: a.right - ox,
+                            bottom: a.bottom - oy,
+                        })
+                        .collect();
+                    self.selector.add_elements(window, &local);
+                }
+                None
+            }
+            SnipInput::Wheel(delta) if !marking => {
+                self.selector.wheel(delta > 0);
+                None
+            }
+            SnipInput::Wheel(_) => None,
             SnipInput::Text(s) => {
                 self.annotator.insert(&s);
                 None
@@ -892,6 +1026,7 @@ impl Snip {
             magnifier: self.selector.wants_magnifier(),
             hex: self.hex,
             recall: self.last.is_some(),
+            layers: self.selector.has_layers(),
             toolbar: self.toolbar(),
             hover_tool: self.hover_tool,
             annotator: &self.annotator,
@@ -1041,7 +1176,56 @@ mod tests {
     };
 
     fn selector() -> Selector {
-        Selector::new(SCREEN, vec![WINDOW, SCREEN], (0, 0), 6)
+        Selector::new(SCREEN, vec![WINDOW], vec![SCREEN], (0, 0), 6)
+    }
+
+    const BUTTON: Area = Area {
+        left: 120,
+        top: 120,
+        right: 200,
+        bottom: 150,
+    };
+    const SIDEBAR: Area = Area {
+        left: 100,
+        top: 100,
+        right: 250,
+        bottom: 400,
+    };
+
+    #[test]
+    fn the_smallest_block_inside_the_window_is_framed_and_the_wheel_steps_out() {
+        let mut s = selector();
+        s.add_elements(0, &[SIDEBAR, BUTTON]);
+        s.moved(130, 130);
+        assert_eq!(s.shown(), Some(BUTTON));
+        for expected in [SIDEBAR, WINDOW, SCREEN, SCREEN] {
+            s.wheel(true);
+            assert_eq!(s.shown(), Some(expected));
+        }
+        s.wheel(false);
+        assert_eq!(s.shown(), Some(WINDOW));
+        s.moved(300, 300);
+        assert_eq!(
+            s.shown(),
+            Some(WINDOW),
+            "moved off the button: start inside again"
+        );
+        click(&mut s, 130, 130);
+        assert_eq!(s.shown(), Some(BUTTON));
+    }
+
+    #[test]
+    fn blocks_of_a_covered_window_are_not_framed() {
+        let top = Area {
+            left: 0,
+            top: 0,
+            right: 300,
+            bottom: 300,
+        };
+        let mut s = Selector::new(SCREEN, vec![top, WINDOW], vec![SCREEN], (0, 0), 6);
+        s.add_elements(1, &[BUTTON]);
+        s.moved(130, 130);
+        assert_eq!(s.shown(), Some(top));
     }
 
     fn click(s: &mut Selector, x: i32, y: i32) {
