@@ -728,7 +728,7 @@ struct ForecastDay {
 }
 
 /// 讀核心抓好的快取。快取不是這個地點、來源的（剛換、核心還在抓）是 `None`，抓好時快取檔一變畫面就重讀。
-/// 逐小時：今天從現在這一小時到午夜；明天從白天開始（`weather::DAY_FROM`）到午夜，半夜的不列。
+/// 逐小時：今天從現在這一小時到午夜，明天整天（0～24 點，跟桌寵框上的降雨條一樣；晚上看的時候半夜那段才接得上）。
 #[tauri::command]
 fn weather_forecast(town: String, source: weather::Source) -> Option<Forecast> {
     let cache = weather::Cache::load(&paths::weather_cache_file())?;
@@ -759,10 +759,7 @@ fn weather_forecast(town: String, source: weather::Source) -> Option<Forecast> {
         },
         tomorrow: ForecastDay {
             summary: weather::summarize_day(&cache.hours, tomorrow).map(|(s, ..)| s),
-            hours: between(
-                tomorrow.and_hms_opt(weather::DAY_FROM, 0, 0)?,
-                midnight(tomorrow)?,
-            ),
+            hours: between(tomorrow.and_hms_opt(0, 0, 0)?, midnight(tomorrow)?),
         },
     })
 }

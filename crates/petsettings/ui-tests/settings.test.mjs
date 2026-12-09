@@ -197,7 +197,7 @@ function mockBackend(tokens) {
         fetchedAt: '2026-12-01T13:05:00',
         error: null,
         today: { summary: { sky: 'clear', min: 21, max: 23, rainChance: 0 }, hours: hours('2026-12-01', 14, false) },
-        tomorrow: { summary: { sky: 'rain', min: 19, max: 23, rainChance: 70 }, hours: hours('2026-12-02', 6, true) },
+        tomorrow: { summary: { sky: 'rain', min: 19, max: 23, rainChance: 70 }, hours: hours('2026-12-02', 0, true) },
       };
     },
     cwa_key_tail: () => (db.cwaKey ? db.cwaKey.slice(-4) : null),
@@ -622,13 +622,13 @@ for (const scheme of ['light', 'dark']) {
     const forecast = page.locator('.forecast');
     check(await forecast.locator('.fc-times').getByText('現在').isVisible() && await forecast.locator('.fc-col').count() === 10, 'picking a place shows the rest of today hour by hour');
     await forecast.getByRole('button', { name: '明天' }).click();
-    check(await forecast.locator('.fc-col').count() === 18 && await forecast.locator('.fc-rainbars text').count() === 5, 'tomorrow tab shows tomorrow, labelling only the likely rain');
-    await forecast.locator('.fc-col').nth(8).hover();
+    check(await forecast.locator('.fc-col').count() === 24 && await forecast.locator('.fc-rainbars text').count() === 5, 'tomorrow tab shows tomorrow, labelling only the likely rain');
+    await forecast.locator('.fc-col').nth(14).hover();
     check(await forecast.getByText('14 點　有雨　23°　降雨 70%').isVisible(), 'hovering an hour shows all of its numbers');
     await page.evaluate(() => openPage('weather'));
     check(await page.locator('.forecast .fc-col').count() === 10, 'opening the weather page from a today card lands on today');
     await page.evaluate(() => openPage('weather-tomorrow'));
-    check(await page.locator('.forecast .fc-col').count() === 18, 'opening it from a tomorrow card lands on tomorrow');
+    check(await page.locator('.forecast .fc-col').count() === 24, 'opening it from a tomorrow card lands on tomorrow');
     await page.evaluate(() => openPage('weather'));
     await page.evaluate(() => { window.__mock.locateError = 'denied'; });
     await page.getByRole('button', { name: '目前位置' }).click();
@@ -1017,7 +1017,7 @@ for (const scheme of ['light', 'dark']) {
     await weather('forecast');
     await page.locator('.forecast').getByRole('button', { name: '明天' }).click();
     await page.waitForLoadState('networkidle');
-    await page.locator('.forecast .fc-col').nth(8).hover();
+    await page.locator('.forecast .fc-col').nth(14).hover();
     await weather('forecast-tomorrow-hover');
     await page.locator('.forecast .fc-col').nth(0).hover();
     await weather('forecast-hover-edge');
