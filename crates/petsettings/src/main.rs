@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::process::Command;
 
 use base64::Engine;
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta, Timelike};
 use petkit::companion::CompanionFile;
 use petkit::config::{ColorScheme, Config, load_json};
 use petkit::focus_status::FocusStatus;
@@ -708,6 +708,65 @@ fn weather_towns() -> &'static [weather::Town] {
     weather::towns()
 }
 
+/// 天氣頁上面的預報：今天、明天各一塊。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Forecast {
+    /// 上次抓成功的時間（沒成功過是 `None`）。
+    fetched_at: Option<NaiveDateTime>,
+    /// 上次抓失敗的原因（失敗時照樣留著上次抓到的資料）。
+    error: Option<weather::FetchError>,
+    today: ForecastDay,
+    tomorrow: ForecastDay,
+}
+
+#[derive(Serialize)]
+struct ForecastDay {
+    /// 跟桌寵講的同一段（`weather::summarize_rest_of_today`／`summarize_day`），框上的數字才對得上。
+    summary: Option<weather::Summary>,
+    hours: Vec<weather::Hour>,
+}
+
+/// 讀核心抓好的快取。快取不是這個地點、來源的（剛換、核心還在抓）是 `None`，抓好時快取檔一變畫面就重讀。
+/// 逐小時：今天從現在這一小時到午夜；明天從白天開始（`weather::DAY_FROM`）到午夜，半夜的不列。
+#[tauri::command]
+fn weather_forecast(town: String, source: weather::Source) -> Option<Forecast> {
+    let cache = weather::Cache::load(&paths::weather_cache_file())?;
+    if !cache.matches(&town, source) {
+        return None;
+    }
+    let now = chrono::Local::now().naive_local();
+    let today = now.date();
+    let tomorrow = today + TimeDelta::days(1);
+    let this_hour = now.with_minute(0)?.with_second(0)?.with_nanosecond(0)?;
+    let between = |from: NaiveDateTime, until: NaiveDateTime| -> Vec<weather::Hour> {
+        let mut hours: Vec<_> = cache
+            .hours
+            .iter()
+            .filter(|h| h.at >= from && h.at < until)
+            .copied()
+            .collect();
+        hours.sort_by_key(|h| h.at);
+        hours
+    };
+    let midnight = |date: NaiveDate| (date + TimeDelta::days(1)).and_hms_opt(0, 0, 0);
+    Some(Forecast {
+        fetched_at: cache.fetched_at,
+        error: cache.error,
+        today: ForecastDay {
+            summary: weather::summarize_rest_of_today(&cache.hours, now).map(|(s, ..)| s),
+            hours: between(this_hour, midnight(today)?),
+        },
+        tomorrow: ForecastDay {
+            summary: weather::summarize_day(&cache.hours, tomorrow).map(|(s, ..)| s),
+            hours: between(
+                tomorrow.and_hms_opt(weather::DAY_FROM, 0, 0)?,
+                midnight(tomorrow)?,
+            ),
+        },
+    })
+}
+
 /// 目前位置最近的鄉鎮代碼。
 #[tauri::command]
 async fn locate_town() -> Result<&'static str, locate::LocateError> {
@@ -842,6 +901,7 @@ fn main() {
             autostart_status,
             set_autostart,
             weather_towns,
+            weather_forecast,
             locate_town,
             open_location_settings,
             cwa_key_tail,

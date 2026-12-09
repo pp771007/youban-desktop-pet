@@ -213,10 +213,16 @@ const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 const SETTINGS_PAGE_ADD_REMINDER: &str = "add-reminder";
 const SETTINGS_PAGE_PETS: &str = "pets";
 const SETTINGS_PAGE_RELAY: &str = "relay";
+const SETTINGS_PAGE_WEATHER: &str = "weather";
 
-/// 點框本身會打開設定的哪一頁（`Shown::opens`）：傳話的框打開傳話紀錄，其他的點了沒反應。
+/// 點框本身會打開設定的哪一頁（`Shown::opens`）：傳話的框打開傳話紀錄、天氣的框打開天氣頁（看逐小時的預報），
+/// 其他的點了沒反應。
 fn card_page(owner: &str) -> Option<&'static str> {
-    (owner == relay_module::ID).then_some(SETTINGS_PAGE_RELAY)
+    match owner {
+        relay_module::ID => Some(SETTINGS_PAGE_RELAY),
+        weather_module::ID => Some(SETTINGS_PAGE_WEATHER),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3973,6 +3979,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clicking_a_relay_or_weather_card_opens_its_settings_page() {
+        assert_eq!(card_page(relay_module::ID), Some(SETTINGS_PAGE_RELAY));
+        assert_eq!(card_page(weather_module::ID), Some(SETTINGS_PAGE_WEATHER));
+        assert_eq!(card_page("core"), None);
+    }
 
     #[test]
     fn speech_waits_while_hovered_and_comes_back_from_fading() {

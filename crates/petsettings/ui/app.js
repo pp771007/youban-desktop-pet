@@ -56,6 +56,10 @@ const LAST_PAGE_KEY = 'lastPage';
 const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['workspaces', '工作區', 'workspaces'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather']];
 /** 天氣的資料來源（`petkit::weather::Source`）；名稱也是頁尾標出處用的。 */
 const WEATHER_SOURCES = [['openMeteo', 'Open-Meteo'], ['cwa', '中央氣象署']];
+/** 天氣的分類（`petkit::weather::Sky`）→ 圖示與名稱；圖示跟桌寵框上的同一套（`weather_module::sky_icon`）。 */
+const SKIES = { clear: ['sun', '晴'], partlyCloudy: ['cloud-sun', '晴時多雲'], cloudy: ['cloud', '多雲'], fog: ['cloud-fog', '有霧'], rain: ['cloud-rain', '有雨'], thunder: ['cloud-lightning', '雷雨'], snow: ['snowflake', '下雪'] };
+/** 天氣抓不到的原因（`petkit::weather::FetchError`）→ 接下來怎麼辦。授權碼的在「更多設定」裡改。 */
+const FORECAST_ERRORS = { network: '連不上天氣資料，等一下會自己再試', noKey: '還沒填氣象署的授權碼（在「更多設定」）', badKey: '氣象署的授權碼不對（在「更多設定」換一把）', badData: '天氣資料怪怪的，等一下會自己再試' };
 /** 工作區每一項開好之後的樣子（`petkit::workspace::WindowState`）；一般的不在清單上標。 */
 const WINDOW_STATES = [['normal', '一般'], ['maximized', '最大化'], ['minimized', '縮小']];
 /** 傳話紀錄空著時給的例子。 */
@@ -106,6 +110,8 @@ const state = {
   locate: { busy: false, error: null },
   /** 氣象署授權碼：存過的末四碼（沒存是 null）、正在換、正在試、上次的錯誤。 */
   cwaKey: { tail: null, editing: false, saving: false, error: '' },
+  /** 天氣頁上面的預報（`weather_forecast`）；還沒選地點、或核心還沒抓到這個地點的是 null。 */
+  forecast: null,
   /** 各頁「更多設定」是不是打開的（頁面 id → true）。 */
   moreOpen: {},
 };
@@ -2027,11 +2033,18 @@ function moreSettings(id, what, rows) {
 function renderWeather(page) {
   if (featureOff(page, 'weather')) return;
   const c = state.config;
-  const set = async (key, value) => { c[key] = value; await saveConfig(); render(); };
+  const set = async (key, value) => {
+    c[key] = value;
+    await saveConfig();
+    // 換了地點或來源：舊的預報先拿掉，核心抓好新的時快取檔會變（`RELOADERS.weather`）。
+    if (key === 'weatherTown' || key === 'weatherSource') await refreshForecast();
+    render();
+  };
   const town = state.towns.find((t) => t.code === c.weatherTown);
   page.append(h('div', { class: 'page-head' },
     featureTitle('weather'),
     h('button', { class: 'btn btn-secondary btn-small', disabled: !state.coreRunning || !town, onclick: () => invoke('send_core', { command: { cmd: 'weather', day: 'today' } }) }, icon('play'), '看看樣子')));
+  if (town) page.append(forecastCard());
   page.append(h('div', { class: 'card' },
     settingRow('地點', h('div', { class: 'row' }, townPicker(town, (code) => { state.locate.error = null; set('weatherTown', code); }), locateButton(set)), locateError()),
     settingRow('講今天的天氣', timeSwitch('weatherToday', 'weatherTodayAt', '講今天的天氣')),
@@ -2042,7 +2055,50 @@ function renderWeather(page) {
     c.weatherSource === 'cwa' ? cwaKeyRow() : null,
   ]));
   const [, sourceName] = WEATHER_SOURCES.find(([v]) => v === c.weatherSource);
-  page.append(h('p', { class: 'attribution' }, `天氣資料：${sourceName}`));
+  const fetched = state.forecast?.fetchedAt;
+  page.append(h('p', { class: 'attribution' }, `天氣資料：${sourceName}`, fetched ? ` · ${fetched.slice(11, 16)} 更新` : ''));
+}
+
+async function refreshForecast() {
+  const c = state.config;
+  state.forecast = c.weatherTown ? await invoke('weather_forecast', { town: c.weatherTown, source: c.weatherSource }) : null;
+}
+
+/** 今天、明天各一段：一行總結（跟桌寵講的同一段時間），底下逐小時。 */
+function forecastCard() {
+  const f = state.forecast;
+  const hasHours = f && (f.today.hours.length || f.tomorrow.hours.length);
+  if (!hasHours) {
+    const error = f?.error ? FORECAST_ERRORS[f.error] : null;
+    return h('div', { class: 'card forecast-empty' }, error ? h('span', { class: 'setting-error' }, error) : '正在看天氣…');
+  }
+  // 兩段的欄寬一樣，同一個鐘點上下才對得齊。
+  const cols = Math.max(f.today.hours.length, f.tomorrow.hours.length);
+  return h('div', { class: 'card forecast', style: `--cols:${cols}` },
+    forecastDay('今天', f.today, true),
+    forecastDay('明天', f.tomorrow, false));
+}
+
+function skyIcon(sky) {
+  const [name, label] = SKIES[sky];
+  return h('span', { class: 'icon', style: `--i:url(icons/${name}.svg)`, role: 'img', 'aria-label': label, title: label });
+}
+
+function forecastDay(label, day, isToday) {
+  if (!day.hours.length) return null;
+  const s = day.summary;
+  const head = h('div', { class: 'fc-head' },
+    h('span', { class: 'fc-day' }, label),
+    s ? [skyIcon(s.sky), h('span', {}, SKIES[s.sky][1]), h('span', { class: 'fc-temp' }, `${s.min}～${s.max}°`),
+      h('span', { class: 'fc-rain', title: '降雨機率' }, icon('droplet'), `${s.rainChance}%`)] : null);
+  const hours = h('div', { class: 'fc-hours' },
+    day.hours.map((x, i) => h('div', { class: 'fc-hour' },
+      h('span', { class: 'fc-time' }, isToday && i === 0 ? '現在' : String(Number(x.at.slice(11, 13)))),
+      skyIcon(x.sky),
+      h('span', { class: 'fc-t' }, `${Math.round(x.temp)}°`),
+      h('span', { class: 'fc-bar', style: `--p:${x.rainChance / 100}` }),
+      h('span', { class: 'fc-pop' }, x.rainChance ? `${x.rainChance}%` : ''))));
+  return h('div', { class: 'forecast-day' }, head, hours);
 }
 
 /** 縣市 → 鄉鎮。還沒選過時只有縣市那一格；換縣市就先選那個縣市的第一個鄉鎮。 */
@@ -2331,7 +2387,10 @@ async function go(name) {
     await refreshRelayLog();
     await markRelaySeen();
   }
-  if (state.page === 'weather') state.cwaKey.tail = await invoke('cwa_key_tail');
+  if (state.page === 'weather') {
+    state.cwaKey.tail = await invoke('cwa_key_tail');
+    await refreshForecast();
+  }
   if (state.page === 'general' && state.autostart === null) state.autostart = await invoke('autostart_status').catch(() => false);
   if (state.page === 'general' && state.update === null) {
     // 「已經是最新版」「連不上」是之前哪一次查的結果看不出來，不顯示；還在查、已經下載好的才接著顯示。
@@ -2368,6 +2427,7 @@ const RELOADERS = {
   },
   update: async () => { state.update = await invoke('update_status'); },
   workspaces: refreshWorkspaces,
+  weather: refreshForecast,
 };
 
 /** 桌寵那邊叫來的頁（`--page`，或已經開著時 `open-page` 事件）；沒指定就開上次那頁。叫到提醒頁的固定停在「提醒」分頁。 */
@@ -2380,7 +2440,7 @@ async function openPage(page) {
 }
 
 async function onDataChanged(kind) {
-  const snapshot = () => JSON.stringify([state.config, state.file, state.pets, state.windows, state.workspaces, state.workspaceHints, state.relayLog, state.update]);
+  const snapshot = () => JSON.stringify([state.config, state.file, state.pets, state.windows, state.workspaces, state.workspaceHints, state.relayLog, state.update, state.forecast]);
   const before = snapshot();
   await RELOADERS[kind]();
   if (snapshot() === before) return;

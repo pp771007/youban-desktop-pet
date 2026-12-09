@@ -30,9 +30,6 @@ pub const REFRESH: TimeDelta = TimeDelta::hours(3);
 const RETRY: TimeDelta = TimeDelta::minutes(5);
 /// 送出去這麼久還沒回來，當作丟了，可以再送。
 const FETCH_TIMEOUT: TimeDelta = TimeDelta::minutes(2);
-/// 「一天」看幾點到幾點：半夜的預報跟出門要不要帶傘無關。
-const DAY_FROM: u32 = 6;
-const DAY_UNTIL: u32 = 21;
 /// 明天的平均溫度比今天低這麼多就提醒變冷（中央氣象署的冷氣團、寒流都是一天掉 5 度以上）。
 const COLDER_BY: i32 = 5;
 /// 右鍵選單「天氣」那個名稱的圖示，也是還沒有預報時今天、明天小按鈕的圖示。
@@ -265,23 +262,11 @@ impl WeatherModule {
         let town = Self::town(config)?;
         let hours = &self.cache_for(config)?.hours;
         let today = now.date();
-        let span = |from: NaiveDateTime, until: NaiveDateTime| {
-            weather::summarize(hours, from, until).map(|s| (s, from, until))
-        };
-        let day_start = |date: NaiveDate| date.and_hms_opt(DAY_FROM, 0, 0).expect("valid hour");
-        let day_end = |date: NaiveDate| date.and_hms_opt(DAY_UNTIL, 0, 0).expect("valid hour");
         let ((summary, from, until), colder, day_off) = match day {
-            // 今天講「接下來」：早上講的是整個白天，下午叫牠講就只算剩下的；晚上九點後算到午夜。
-            Day::Today => {
-                let midnight = (today + TimeDelta::days(1)).and_hms_opt(0, 0, 0)?;
-                let s = span(now.max(day_start(today)), day_end(today))
-                    .or_else(|| span(now, midnight))?;
-                (s, false, false)
-            }
+            Day::Today => (weather::summarize_rest_of_today(hours, now)?, false, false),
             Day::Tomorrow => {
-                let tomorrow = today + TimeDelta::days(1);
-                let s = span(day_start(tomorrow), day_end(tomorrow))?;
-                let colder = span(day_start(today), day_end(today))
+                let s = weather::summarize_day(hours, today + TimeDelta::days(1))?;
+                let colder = weather::summarize_day(hours, today)
                     .is_some_and(|(t, ..)| mean(&t) - mean(&s.0) >= COLDER_BY);
                 (s, colder, self.day_off_tomorrow(today))
             }
@@ -329,12 +314,8 @@ impl WeatherModule {
             Day::Tomorrow => now.date() + TimeDelta::days(1),
         };
         self.cache_for(config)
-            .and_then(|c| {
-                let from = date.and_hms_opt(DAY_FROM, 0, 0)?;
-                let until = date.and_hms_opt(DAY_UNTIL, 0, 0)?;
-                weather::summarize(&c.hours, from, until)
-            })
-            .map_or(WEATHER_ICON, |s| sky_icon(s.sky))
+            .and_then(|c| weather::summarize_day(&c.hours, date))
+            .map_or(WEATHER_ICON, |(s, ..)| sky_icon(s.sky))
     }
 
     fn ask(&mut self, day: Day, ctx: &mut Ctx) {

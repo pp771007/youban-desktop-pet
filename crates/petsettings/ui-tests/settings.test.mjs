@@ -182,6 +182,24 @@ function mockBackend(tokens) {
     autostart_status: () => false,
     set_autostart: ({ on }) => { if (on) throw '寫不進登錄（存取被拒）'; },
     weather_towns: () => [{ code: '63000010', county: '臺北市', name: '松山區' }, { code: '63000020', county: '臺北市', name: '信義區' }, { code: '66000060', county: '臺中市', name: '西屯區' }],
+    // 核心抓好的快取（真的在 Rust 裡切成今天、明天）：今天下午兩點起晴、明天下午下雨。
+    // `forecastError` 設成 `FetchError` 的值就模擬一次都沒抓到。
+    weather_forecast: ({ town }) => {
+      if (!town) return null;
+      const pad = (n) => String(n).padStart(2, '0');
+      const hours = (date, from, rainy) => Array.from({ length: 24 - from }, (_, i) => {
+        const hr = from + i;
+        const wet = rainy && hr >= 13 && hr <= 17;
+        return { at: `${date}T${pad(hr)}:00:00`, temp: 16 + Math.min(hr, 14) / 2, rainChance: wet ? 70 : hr === 12 ? 20 : 0, sky: wet ? 'rain' : rainy ? 'cloudy' : 'clear' };
+      });
+      if (db.forecastError) return { fetchedAt: null, error: db.forecastError, today: { summary: null, hours: [] }, tomorrow: { summary: null, hours: [] } };
+      return {
+        fetchedAt: '2026-12-01T13:05:00',
+        error: null,
+        today: { summary: { sky: 'clear', min: 21, max: 23, rainChance: 0 }, hours: hours('2026-12-01', 14, false) },
+        tomorrow: { summary: { sky: 'rain', min: 19, max: 23, rainChance: 70 }, hours: hours('2026-12-02', 6, true) },
+      };
+    },
     cwa_key_tail: () => (db.cwaKey ? db.cwaKey.slice(-4) : null),
     // 真的會先拿去氣象署試一次；這裡「bad」當成氣象署說不對。
     set_cwa_key: ({ key }) => { if (key.trim() === 'bad') throw '授權碼不對，再複製一次看看'; db.cwaKey = key.trim(); return true; },
@@ -601,6 +619,8 @@ for (const scheme of ['light', 'dark']) {
     await page.getByRole('button', { name: '目前位置' }).click();
     await page.waitForFunction(() => window.__mock.config.weatherTown === '66000060');
     check(await page.getByLabel('鄉鎮市區').inputValue() === '66000060', 'current location picks the nearest town');
+    const forecast = page.locator('.forecast');
+    check(await forecast.locator('.fc-day').allTextContents().then((t) => t.join() === '今天,明天') && await forecast.getByText('現在').isVisible() && await forecast.getByText('70%').first().isVisible(), 'picking a place shows today and tomorrow hour by hour');
     await page.evaluate(() => { window.__mock.locateError = 'denied'; });
     await page.getByRole('button', { name: '目前位置' }).click();
     await page.getByRole('button', { name: '打開定位設定' }).click();
@@ -980,6 +1000,12 @@ for (const scheme of ['light', 'dark']) {
     await weather('key-empty');
     await page.evaluate(() => { state.cwaKey.error = '授權碼不對，再複製一次看看'; render(); });
     await weather('key-error');
+    await page.evaluate(async () => { window.__mock.forecastError = 'noKey'; await refreshForecast(); render(); });
+    await weather('forecast-error');
+    await page.evaluate(async () => { window.__mock.forecastError = null; await refreshForecast(); render(); });
+    // 圖示是 CSS 遮罩，第一次用到的那幾張（雲、雨）晚一拍才載入。
+    await page.waitForLoadState('networkidle');
+    await weather('forecast');
     await page.evaluate(() => { state.config.weatherSource = 'openMeteo'; state.moreOpen = {}; state.locate = { busy: false, error: 'denied' }; render(); });
     await weather('locate-denied');
     await page.evaluate(() => { state.locate = { busy: true, error: null }; render(); });

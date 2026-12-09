@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use chrono::{NaiveDateTime, TimeDelta};
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 
 use crate::config::write_atomic;
@@ -37,6 +37,9 @@ pub const HOT_FROM: f32 = 32.0;
 pub const COLD_UNTIL: f32 = 14.0;
 /// 白天：這段時間才講太陽、冒太陽（晴天的晚上講「太陽好大」很怪）。
 pub const SUNNY_HOURS: std::ops::Range<u32> = 8..17;
+/// 「一天」看幾點到幾點：半夜的預報跟出門要不要帶傘無關。
+pub const DAY_FROM: u32 = 6;
+pub const DAY_UNTIL: u32 = 21;
 
 /// 天氣分這幾類：卡片的圖示、桌寵講的話、頭上的特效都照它。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,7 +183,8 @@ pub struct Hour {
 }
 
 /// 一段時間（例如今天白天）的天氣。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub sky: Sky,
     pub min: i32,
@@ -222,6 +226,32 @@ pub fn summarize(hours: &[Hour], from: NaiveDateTime, until: NaiveDateTime) -> O
         max: max_temp.round() as i32,
         rain_chance,
     })
+}
+
+/// 某一天的白天（`DAY_FROM`～`DAY_UNTIL`），回傳那段的天氣與起訖。桌寵講明天、選單上的小圖示、設定頁都照這段算。
+pub fn summarize_day(
+    hours: &[Hour],
+    date: NaiveDate,
+) -> Option<(Summary, NaiveDateTime, NaiveDateTime)> {
+    let from = date.and_hms_opt(DAY_FROM, 0, 0)?;
+    let until = date.and_hms_opt(DAY_UNTIL, 0, 0)?;
+    summarize(hours, from, until).map(|s| (s, from, until))
+}
+
+/// 今天「接下來」：早上看整個白天，下午只看剩下的；晚上 `DAY_UNTIL` 點以後看到午夜。
+/// 桌寵講今天、設定頁的今天都照這段算，兩邊的數字才對得上。
+pub fn summarize_rest_of_today(
+    hours: &[Hour],
+    now: NaiveDateTime,
+) -> Option<(Summary, NaiveDateTime, NaiveDateTime)> {
+    let today = now.date();
+    let day_start = today.and_hms_opt(DAY_FROM, 0, 0)?;
+    let day_end = today.and_hms_opt(DAY_UNTIL, 0, 0)?;
+    let midnight = (today + TimeDelta::days(1)).and_hms_opt(0, 0, 0)?;
+    let span = |from: NaiveDateTime, until: NaiveDateTime| {
+        summarize(hours, from, until).map(|s| (s, from, until))
+    };
+    span(now.max(day_start), day_end).or_else(|| span(now, midnight))
 }
 
 /// 現在這一小時的天氣（資料沒涵蓋到現在就是 `None`）。
