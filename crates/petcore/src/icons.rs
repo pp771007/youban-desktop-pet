@@ -80,6 +80,7 @@ pub enum Icon {
     Blur,
     Rotate,
     Flip,
+    ClickThrough,
 }
 
 impl Icon {
@@ -143,6 +144,7 @@ impl Icon {
             Icon::Blur => include_str!("../../petsettings/ui/icons/blur.svg"),
             Icon::Rotate => include_str!("../../petsettings/ui/icons/rotate.svg"),
             Icon::Flip => include_str!("../../petsettings/ui/icons/flip.svg"),
+            Icon::ClickThrough => include_str!("../../petsettings/ui/icons/click-through.svg"),
         }
     }
 }

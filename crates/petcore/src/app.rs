@@ -227,6 +227,9 @@ const MENU_PIN_LEFT: u32 = 31;
 const MENU_PIN_RIGHT: u32 = 32;
 const MENU_PIN_MIRROR: u32 = 33;
 const MENU_PIN_UPSIDE: u32 = 34;
+const MENU_PIN_THROUGH: u32 = 35;
+/// 桌寵選單：有釘圖讓滑鼠穿過去時，讓它們再接得住滑鼠（穿過去的釘圖自己點不到）。
+const MENU_PINS_CLICKABLE: u32 = 36;
 const SNIP_DELAY_SECS: u32 = 3;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
@@ -2094,6 +2097,17 @@ impl App {
                     format!("叫回釘圖（{hidden} 張）"),
                     Icon::Eye,
                     self.config.pins_hide_key.map(|k| k.to_string()),
+                ),
+            );
+        }
+        let through = self.pins.iter().filter(|p| p.is_through()).count();
+        if through > 0 {
+            entries.insert(
+                4 + usize::from(hidden > 0),
+                Item::entry(
+                    MENU_PINS_CLICKABLE,
+                    format!("讓釘圖可以點（{through} 張）"),
+                    Icon::ClickThrough,
                 ),
             );
         }

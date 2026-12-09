@@ -191,6 +191,8 @@ pub struct Pin {
     chip: Option<(String, Instant)>,
     /// 縮成小縮圖了（縮放的格數留著，放回來還是原本的大小）。
     thumb: bool,
+    /// 滑鼠穿過去：點、滾輪都落到後面的視窗。
+    through: bool,
     /// 被「全部藏起來」藏著。
     hidden: bool,
 }
@@ -252,6 +254,7 @@ impl Pin {
             bar: None,
             chip: None,
             thumb: false,
+            through: false,
             hidden: false,
         };
         pin.draw()?;
@@ -350,6 +353,29 @@ impl Pin {
             w,
             h,
         })
+    }
+
+    /// 讓滑鼠穿過去，或接得住滑鼠。
+    pub fn set_through(&mut self, through: bool) -> Result<()> {
+        self.through = through;
+        unsafe {
+            let style = GetWindowLongW(self.hwnd, GWL_EXSTYLE);
+            let bit = WS_EX_TRANSPARENT.0 as i32;
+            SetWindowLongW(
+                self.hwnd,
+                GWL_EXSTYLE,
+                if through { style | bit } else { style & !bit },
+            );
+        }
+        // 滑鼠穿過去之後收不到「移開了」：按鈕列、焦點框現在就收掉。
+        self.hovered = false;
+        self.hover = None;
+        self.focused = false;
+        self.draw()
+    }
+
+    pub fn is_through(&self) -> bool {
+        self.through
     }
 
     pub fn is_thumb(&self) -> bool {

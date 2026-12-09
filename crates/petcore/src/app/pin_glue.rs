@@ -17,6 +17,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 pub(super) const PIN_CLASS: PCWSTR = w!("YoubanDesktopPet.Pin");
+/// 讓滑鼠穿過去之後，桌寵講「怎麼叫回來」講幾秒（比平常久：要讀完）。
+const THROUGH_SAY_SECS: f32 = 6.0;
 const VK_ESCAPE: u16 = 0x1B;
 const VK_LEFT: u16 = 0x25;
 const VK_UP: u16 = 0x26;
@@ -418,6 +420,11 @@ impl App {
             Item::beside(MENU_PIN_MIRROR, "左右", None),
             Item::beside(MENU_PIN_UPSIDE, "上下", None),
         ]);
+        entries.push(Item::entry(
+            MENU_PIN_THROUGH,
+            "讓滑鼠穿過去",
+            Icon::ClickThrough,
+        ));
         entries.push(Item::keyed(
             MENU_PIN_HIDE_ALL,
             "全部藏起來",
@@ -473,6 +480,28 @@ impl App {
                     log!("pin turn failed: {e}");
                 }
             }
+            (MENU_PIN_THROUGH, Some(i)) => {
+                if let Err(e) = self.pins[i].set_through(true) {
+                    log!("pin click-through failed: {e}");
+                }
+                let now = self.now();
+                self.say(
+                    Say {
+                        text: "滑鼠會穿過這張囉～要再點它，對我按右鍵就好".into(),
+                        emote: None,
+                        secs: THROUGH_SAY_SECS,
+                        reply: true,
+                    },
+                    now,
+                );
+            }
+            (MENU_PINS_CLICKABLE, _) => {
+                for pin in self.pins.iter_mut().filter(|p| p.is_through()) {
+                    if let Err(e) = pin.set_through(false) {
+                        log!("pin click-through failed: {e}");
+                    }
+                }
+            }
             (MENU_PIN_HIDE_ALL, _) => {
                 for pin in &mut self.pins {
                     pin.set_hidden(true);
@@ -481,7 +510,7 @@ impl App {
             (MENU_SHOW_PINS, _) => self.show_pins(),
             (
                 MENU_PIN_COPY | MENU_PIN_SAVE | MENU_PIN_CLOSE | MENU_PIN_THUMB | MENU_PIN_LEFT
-                | MENU_PIN_RIGHT | MENU_PIN_MIRROR | MENU_PIN_UPSIDE,
+                | MENU_PIN_RIGHT | MENU_PIN_MIRROR | MENU_PIN_UPSIDE | MENU_PIN_THROUGH,
                 None,
             ) => {}
             _ => return false,

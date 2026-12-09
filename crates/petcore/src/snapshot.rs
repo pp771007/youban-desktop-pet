@@ -1010,6 +1010,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         },
         Item::beside(48, "左右", None),
         Item::beside(49, "上下", None),
+        Item::entry(50, "讓滑鼠穿過去", Icon::ClickThrough),
         Item::keyed(45, "全部藏起來", Icon::EyeOff, Some("Shift+F3".into())),
         Item::entry(43, "全部收掉（2 張）", Icon::Close),
     ];
