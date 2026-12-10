@@ -342,6 +342,10 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     marked.moved((530.0, 370.0), false);
     marked.refresh_mosaic(&image, &mut MosaicCache::default());
     marked.up((530.0, 370.0), false);
+    // 模糊那塊選著：四角四邊的拉點、工具列的數字是它的。
+    marked.pick(Kind::Blur);
+    marked.grab_at((400.0, 270.0), 2.0);
+    marked.release();
     // 聚光燈照著按鈕、放大鏡、三個編號（黃底的字要是深色）。
     let mut lit = Annotator::new(Style::default());
     lit.pick(Kind::Spotlight);

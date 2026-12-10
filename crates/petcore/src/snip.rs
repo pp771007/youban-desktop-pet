@@ -28,7 +28,7 @@ use windows::core::{BOOL, PCWSTR, Result, w};
 use crate::render::Gfx;
 use crate::snip_io::{Image, Shot};
 use crate::snip_mark::{Annotator, CUSTOM_COLOR, Kind, MosaicCache, Style};
-use crate::snip_paint::{Row, SnipPainter, SnipScene, Tool};
+use crate::snip_paint::{Row, SELECTED_PAD_DIP, SnipPainter, SnipScene, Tool};
 use crate::snip_uia::Found;
 use crate::theme::Palette;
 
@@ -113,7 +113,7 @@ pub enum Outcome {
     Cancel,
 }
 
-/// 框的哪裡被抓住。
+/// 框的哪裡被抓住（框選的範圍，或選著的框形標註）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grip {
     Move,
@@ -128,7 +128,7 @@ pub enum Grip {
 }
 
 impl Grip {
-    fn cursor(self) -> PCWSTR {
+    pub(crate) fn cursor(self) -> PCWSTR {
         match self {
             Grip::Move => IDC_SIZEALL,
             Grip::N | Grip::S => IDC_SIZENS,
@@ -139,7 +139,7 @@ impl Grip {
     }
 
     /// 這個把手動到哪幾條邊：(左, 上, 右, 下)。
-    fn edges(self) -> (bool, bool, bool, bool) {
+    pub(crate) fn edges(self) -> (bool, bool, bool, bool) {
         match self {
             Grip::Move => (true, true, true, true),
             Grip::N => (false, true, false, false),
@@ -641,6 +641,8 @@ pub struct Snip {
     hex: bool,
     hover_tool: Option<Tool>,
     pressed_tool: Option<Tool>,
+    /// 游標停在選著的標註的哪個拉點上。
+    hover_grip: Option<Grip>,
     annotator: Annotator,
     mosaic: MosaicCache,
     /// 最近複製、存檔、釘起來的範圍（視窗內座標，新的在前）：逗號往前翻、句號往回翻。
@@ -743,6 +745,7 @@ impl Snip {
             hex: true,
             hover_tool: None,
             pressed_tool: None,
+            hover_grip: None,
             annotator: Annotator::new(style),
             mosaic: MosaicCache::default(),
             history: history.iter().map(local).collect(),
@@ -847,6 +850,17 @@ impl Snip {
                 }
                 None
             }
+            // 在馬賽克、模糊的「− 數字 +」上滾：調數字。
+            SnipInput::Wheel(delta)
+                if matches!(
+                    self.hover_tool,
+                    Some(Tool::Less | Tool::Amount | Tool::More)
+                ) =>
+            {
+                self.annotator
+                    .step_amount(delta > 0, &self.shot.image, &mut self.mosaic);
+                None
+            }
             SnipInput::Wheel(delta) if !marking => {
                 self.selector.wheel(delta > 0);
                 None
@@ -868,9 +882,10 @@ impl Snip {
             SnipInput::Move(x, y, held) => {
                 self.hover_tool = self.tool_at(x, y);
                 let busy = self.annotator.grabbing() || self.annotator.drawing();
+                self.hover_grip = self.grip_at(x, y).filter(|_| !busy);
                 let under = self
                     .mark_at(x, y, held.ctrl)
-                    .filter(|_| !busy && self.hover_tool.is_none());
+                    .filter(|_| !busy && self.hover_tool.is_none() && self.hover_grip.is_none());
                 self.annotator.hover(under);
                 if self.annotator.grabbing() {
                     self.annotator.drag_to((x as f32, y as f32));
@@ -885,6 +900,17 @@ impl Snip {
                     self.selector.pan(x, y);
                 } else {
                     self.selector.moved(x, y);
+                }
+                None
+            }
+            // 按在選著的標註的拉點上：拉它的寬高。
+            SnipInput::Down(x, y, _) | SnipInput::DoubleClick(x, y, _)
+                if self.grip_at(x, y).is_some() =>
+            {
+                let grip = self.grip_at(x, y).expect("checked");
+                self.annotator.grab_grip(grip, (x as f32, y as f32));
+                unsafe {
+                    SetCapture(self.hwnd);
                 }
                 None
             }
@@ -1101,6 +1127,10 @@ impl Snip {
                 ann.style.size = i;
                 ann.resize_selected(mark_scale, &self.shot.image, &mut self.mosaic);
             }
+            Tool::Less | Tool::More => {
+                ann.step_amount(tool == Tool::More, &self.shot.image, &mut self.mosaic);
+            }
+            Tool::Amount => {}
             Tool::Color(i) => {
                 ann.style.color = i;
                 ann.recolor_selected();
@@ -1175,6 +1205,19 @@ impl Snip {
         self.annotator.mark_at((x as f32, y as f32), slack)
     }
 
+    /// `(x, y)` 在選著的框形標註的哪個拉點上（不是工具列）。
+    fn grip_at(&self, x: i32, y: i32) -> Option<Grip> {
+        if self.tool_at(x, y).is_some() || !self.selector.is_selected() {
+            return None;
+        }
+        let s = self.scale_at(x, y);
+        self.annotator.grip_at(
+            (x as f32, y as f32),
+            SELECTED_PAD_DIP * s,
+            GRIP_REACH_DIP * s,
+        )
+    }
+
     /// 按在選得到的標註上（不是工具列）。
     fn over_mark_at(&self, x: i32, y: i32, held: Held) -> bool {
         self.tool_at(x, y).is_none() && self.mark_at(x, y, held.ctrl).is_some()
@@ -1190,8 +1233,14 @@ impl Snip {
     }
 
     fn update_cursor(&self) {
-        let shape = if self.hover_tool.is_some() {
+        let grip = self.annotator.grabbed_grip().or(self.hover_grip);
+        let shape = if self.hover_tool == Some(Tool::Amount) {
+            // 數字本身不能按，只能滾。
+            IDC_ARROW
+        } else if self.hover_tool.is_some() {
             IDC_HAND
+        } else if let Some(g) = grip {
+            g.cursor()
         } else if self.annotator.hovering() || self.annotator.grabbing() {
             IDC_SIZEALL
         } else if self.marking() {

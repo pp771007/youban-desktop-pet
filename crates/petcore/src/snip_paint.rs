@@ -45,17 +45,13 @@ const GROUP_GAP_DIP: f32 = 9.0;
 /// 工具列第一列與第二列（粗細、顏色）之間。
 const ROW_GAP_DIP: f32 = 4.0;
 const ICON_DIP: f32 = 18.0;
-/// 第二列的粗細照工具畫最粗那段的大小（其他段照比例縮）：線、字、馬賽克格子。
+/// 第二列的粗細照工具畫最粗那段的大小（其他段照比例縮）：線、字。
 const PREVIEW_LINE_DIP: f32 = 8.0;
 const PREVIEW_LINE_LEN_DIP: f32 = 16.0;
 const PREVIEW_TEXT_DIP: f32 = 20.0;
-const PREVIEW_MOSAIC_DIP: f32 = 16.0;
-const PREVIEW_MOSAIC_CELL_DIP: f32 = 8.0;
-/// 模糊的粗細：一個實心小點，外面的淡圈越糊越寬。
-const PREVIEW_BLUR_CORE_DIP: f32 = 3.0;
-const PREVIEW_BLUR_SPREAD_DIP: f32 = 3.0;
-const PREVIEW_BLUR_RINGS: usize = 3;
-const PREVIEW_BLUR_RING_ALPHA: f32 = 0.22;
+/// 馬賽克、模糊的「− 數字 +」：減號、加號的半長與線寬。
+const STEPPER_SIGN_DIP: f32 = 5.0;
+const STEPPER_SIGN_WIDTH_DIP: f32 = 1.5;
 /// 顏色是圓形色塊（選中的外面多一圈）；細框讓白色、黑色在哪種底上都看得出來。
 const SWATCH_DIP: f32 = 8.0;
 /// 外框跟工具列底色的對比至少 3:1（白色色塊在淺色、黑色色塊在深色時就靠它看出邊）。
@@ -66,8 +62,8 @@ const SWATCH_RING_WIDTH_DIP: f32 = 2.0;
 const CUSTOM_PLUS_DIP: f32 = 4.0;
 /// 打字中的框：離字多遠、虛線多粗；游標多寬（跟字的大小走）。
 const TYPING_PAD_DIP: f32 = 4.0;
-/// 選起來的標註，虛線框離它多遠、多粗。
-const SELECTED_PAD_DIP: f32 = 4.0;
+/// 選起來的標註，虛線框離它多遠（框形的拉點也在這條虛線上）、多粗。
+pub const SELECTED_PAD_DIP: f32 = 4.0;
 const SELECTED_LINE_DIP: f32 = 2.0;
 /// 游標停著、還沒選的標註：虛線框細一點、淡一點。
 const HOVERED_LINE_DIP: f32 = 1.0;
@@ -180,6 +176,10 @@ pub enum Tool {
     Color(usize),
     Custom,
     Look(TextLook),
+    /// 第二列（馬賽克、模糊）：調小、現在的數字（只能滾滾輪）、調大。
+    Less,
+    Amount,
+    More,
 }
 
 impl Tool {
@@ -196,7 +196,10 @@ impl Tool {
             | Tool::Size(_)
             | Tool::Color(_)
             | Tool::Custom
-            | Tool::Look(_) => None,
+            | Tool::Look(_)
+            | Tool::Less
+            | Tool::Amount
+            | Tool::More => None,
         }
     }
 
@@ -216,6 +219,12 @@ impl Tool {
             Tool::Size(i) if kind == Some(Kind::Spotlight) => (SPOTLIGHT_SIZE_NAMES[i], None),
             Tool::Size(i) if kind == Some(Kind::Magnify) => (MAGNIFY_SIZE_NAMES[i], None),
             Tool::Size(i) => (SIZE_NAMES[i], None),
+            Tool::Less if kind == Some(Kind::Blur) => ("淡一點", None),
+            Tool::Less => ("格子小一點", None),
+            Tool::More if kind == Some(Kind::Blur) => ("糊一點", None),
+            Tool::More => ("格子大一點", None),
+            Tool::Amount if kind == Some(Kind::Blur) => ("滾輪調整模糊程度", None),
+            Tool::Amount => ("滾輪調整格子大小", None),
             Tool::Color(i) => (COLOR_NAMES[i], None),
             Tool::Custom => ("自訂顏色", None),
             Tool::Look(l) => (
@@ -245,7 +254,13 @@ impl Tool {
             Tool::Save => Icon::Save,
             Tool::Cancel => Icon::Close,
             Tool::Copy => Icon::Check,
-            Tool::Size(_) | Tool::Color(_) | Tool::Custom | Tool::Look(_) => return None,
+            Tool::Size(_)
+            | Tool::Color(_)
+            | Tool::Custom
+            | Tool::Look(_)
+            | Tool::Less
+            | Tool::Amount
+            | Tool::More => return None,
         })
     }
 }
@@ -276,8 +291,12 @@ fn main_groups() -> Vec<Vec<Tool>> {
     ]
 }
 
-/// 拿著標註工具時的第二列：粗細、顏色（馬賽克、模糊、聚光燈沒有顏色）；文字多一組樣子。
+/// 拿著標註工具時的第二列：粗細、顏色（聚光燈沒有顏色）；文字多一組樣子。
+/// 馬賽克、模糊只有「− 數字 +」（沒有顏色）。
 fn style_groups(kind: Kind) -> Vec<Vec<Tool>> {
+    if kind.amount_range().is_some() {
+        return vec![vec![Tool::Less, Tool::Amount, Tool::More]];
+    }
     let mut groups = vec![(0..SIZES).map(Tool::Size).collect()];
     if kind == Kind::Text {
         groups.push(TEXT_LOOKS.iter().map(|&l| Tool::Look(l)).collect());
@@ -550,6 +569,11 @@ impl SnipPainter {
             unsafe {
                 rt.PopAxisAlignedClip();
             }
+            // 選著的標註的拉點畫在裁切外面：標註貼著框邊時才不會被切掉一半。
+            let accent = scene.palette.accent.d2d();
+            for (_, at) in scene.annotator.grips(SELECTED_PAD_DIP * scene.scale) {
+                unsafe { grip_handle(rt, &brush, at, scene.scale, accent) };
+            }
             self.caret = drawn?;
         }
         if let Some(a) = scene.shown {
@@ -586,9 +610,8 @@ impl SnipPainter {
                 None,
             );
             if scene.handles {
-                let hs = HANDLE_DIP * s / 2.0;
                 let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
-                for (x, y) in [
+                for at in [
                     (l, t),
                     (cx, t),
                     (r, t),
@@ -598,19 +621,7 @@ impl SnipPainter {
                     (cx, b),
                     (r, b),
                 ] {
-                    let rect = rectf(x - hs, y - hs, x + hs, y + hs);
-                    brush.SetColor(&D2D1_COLOR_F {
-                        a: HANDLE_HALO_ALPHA,
-                        ..BLACK
-                    });
-                    rt.FillRectangle(
-                        &rectf(rect.left - s, rect.top - s, rect.right + s, rect.bottom + s),
-                        &brush,
-                    );
-                    brush.SetColor(&WHITE);
-                    rt.FillRectangle(&rect, &brush);
-                    brush.SetColor(&accent);
-                    rt.DrawRectangle(&rect, &brush, border, None);
+                    grip_handle(rt, &brush, at, s, accent);
                 }
             }
         }
@@ -664,13 +675,19 @@ impl SnipPainter {
         let ann = scene.annotator;
         let pad = TOOLBAR_PAD_DIP * s;
         let kind = ann.style_kind().unwrap_or(Kind::Pen);
-        let largest = kind.width_dip(SIZES - 1);
+        // 第 i 段是最粗那段的幾成（預覽照這個縮）；只有分段的工具才會問。
+        let size_frac = |i: usize| kind.width_dip(i) / kind.width_dip(SIZES - 1);
+        let amount = ann
+            .amount()
+            .map(|v| self.text(&v.to_string(), s))
+            .transpose()?;
+        let range = kind.amount_range();
         // 文字工具的粗細畫成三個大小不同的「A」，放大鏡寫倍數。
         let previews = if matches!(kind, Kind::Text | Kind::Magnify) {
             (0..SIZES)
                 .map(|i| {
                     let (size, label) = if kind == Kind::Text {
-                        (PREVIEW_TEXT_DIP * kind.width_dip(i) / largest * s, "A")
+                        (PREVIEW_TEXT_DIP * size_frac(i) * s, "A")
                     } else {
                         (PREVIEW_MAGNIFY_DIP * s, MAGNIFY_PREVIEWS[i])
                     };
@@ -729,6 +746,14 @@ impl SnipPainter {
                 let disabled = match tool {
                     Tool::Undo => !ann.can_undo(),
                     Tool::Redo => !ann.can_redo(),
+                    Tool::Less => range
+                        .as_ref()
+                        .zip(ann.amount())
+                        .is_some_and(|(r, v)| v <= *r.start()),
+                    Tool::More => range
+                        .as_ref()
+                        .zip(ann.amount())
+                        .is_some_and(|(r, v)| v >= *r.end()),
                     _ => false,
                 };
                 let shown = &scene.style_shown;
@@ -745,6 +770,8 @@ impl SnipPainter {
                 // 拿著的工具、選中的粗細是實心強調色（跟滑過去的淡底分得開）；顏色的選中是外面那一圈。
                 // 按下去比滑過更深一階（強調色的跟著用強調色的那一組）。
                 let fill = match tool {
+                    // 數字不是按鈕：滑過、按下都不變色。
+                    Tool::Amount => None,
                     _ if active && !matches!(tool, Tool::Color(_) | Tool::Custom) => {
                         Some(if pressed {
                             p.accent_pressed
@@ -771,8 +798,43 @@ impl SnipPainter {
                         rt.FillRoundedRectangle(&round(r, theme::RADIUS_SM * s), &brush);
                     }
                     match tool {
+                        Tool::Less | Tool::More => {
+                            let color = if disabled { p.text_disabled } else { ink };
+                            brush.SetColor(&color.d2d());
+                            let (k, w) = (STEPPER_SIGN_DIP * s, STEPPER_SIGN_WIDTH_DIP * s);
+                            rt.DrawLine(
+                                Vector2 { X: cx - k, Y: cy },
+                                Vector2 { X: cx + k, Y: cy },
+                                &brush,
+                                w,
+                                None,
+                            );
+                            if tool == Tool::More {
+                                rt.DrawLine(
+                                    Vector2 { X: cx, Y: cy - k },
+                                    Vector2 { X: cx, Y: cy + k },
+                                    &brush,
+                                    w,
+                                    None,
+                                );
+                            }
+                        }
+                        Tool::Amount => {
+                            if let Some((layout, tw, th)) = &amount {
+                                brush.SetColor(&p.text.d2d());
+                                rt.DrawTextLayout(
+                                    Vector2 {
+                                        X: cx - tw / 2.0,
+                                        Y: cy - th / 2.0,
+                                    },
+                                    layout,
+                                    &brush,
+                                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                );
+                            }
+                        }
                         Tool::Size(i) => {
-                            let frac = kind.width_dip(i) / largest;
+                            let frac = size_frac(i);
                             brush.SetColor(&ink.d2d());
                             match (kind, &previews[i]) {
                                 (Kind::Text | Kind::Magnify, Some((layout, tw, th))) => rt
@@ -785,27 +847,6 @@ impl SnipPainter {
                                         &brush,
                                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                                     ),
-                                (Kind::Mosaic, _) => {
-                                    // 一塊方形切成格子、深淺交錯：格子越大越粗。
-                                    let half = PREVIEW_MOSAIC_DIP * s / 2.0;
-                                    let cell = (PREVIEW_MOSAIC_CELL_DIP * frac * s).max(2.0 * s);
-                                    let n = (2.0 * half / cell).round().max(1.0) as i32;
-                                    let cell = 2.0 * half / n as f32;
-                                    for gy in 0..n {
-                                        for gx in 0..n {
-                                            let a = if (gx + gy) % 2 == 0 { 0.9 } else { 0.35 };
-                                            brush.SetColor(&ink.with_alpha(a));
-                                            let (x0, y0) = (
-                                                cx - half + gx as f32 * cell,
-                                                cy - half + gy as f32 * cell,
-                                            );
-                                            rt.FillRectangle(
-                                                &rectf(x0, y0, x0 + cell, y0 + cell),
-                                                &brush,
-                                            );
-                                        }
-                                    }
-                                }
                                 (Kind::Step, _) => {
                                     rt.FillEllipse(
                                         &circle(PREVIEW_STEP_DIP * frac * s / 2.0),
@@ -827,17 +868,6 @@ impl SnipPainter {
                                     ] {
                                         rt.FillRectangle(&band, &brush);
                                     }
-                                }
-                                (Kind::Blur, _) => {
-                                    let core = PREVIEW_BLUR_CORE_DIP * s;
-                                    for i in (1..=PREVIEW_BLUR_RINGS).rev() {
-                                        let r =
-                                            core + PREVIEW_BLUR_SPREAD_DIP * s * frac * i as f32;
-                                        brush.SetColor(&ink.with_alpha(PREVIEW_BLUR_RING_ALPHA));
-                                        rt.FillEllipse(&circle(r), &brush);
-                                    }
-                                    brush.SetColor(&ink.d2d());
-                                    rt.FillEllipse(&circle(core), &brush);
                                 }
                                 _ => {
                                     let w = (PREVIEW_LINE_DIP * frac * s).max(s);
@@ -1793,5 +1823,31 @@ fn rectf(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
         top,
         right,
         bottom,
+    }
+}
+
+/// 拉點：白色小方塊、強調色外框，外圍一圈淡淡的暗邊（白色畫面上也找得到）。框選的範圍和選著的標註都用它。
+unsafe fn grip_handle(
+    rt: &ID2D1RenderTarget,
+    brush: &ID2D1SolidColorBrush,
+    (x, y): (f32, f32),
+    s: f32,
+    accent: D2D1_COLOR_F,
+) {
+    let hs = HANDLE_DIP * s / 2.0;
+    let rect = rectf(x - hs, y - hs, x + hs, y + hs);
+    unsafe {
+        brush.SetColor(&D2D1_COLOR_F {
+            a: HANDLE_HALO_ALPHA,
+            ..BLACK
+        });
+        rt.FillRectangle(
+            &rectf(rect.left - s, rect.top - s, rect.right + s, rect.bottom + s),
+            brush,
+        );
+        brush.SetColor(&WHITE);
+        rt.FillRectangle(&rect, brush);
+        brush.SetColor(&accent);
+        rt.DrawRectangle(&rect, brush, BORDER_DIP * s, None);
     }
 }
