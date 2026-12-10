@@ -3,6 +3,7 @@
 //! 標註在畫面上與輸出的圖用同一支 `draw_marks` 畫：看到的就是存下來的。
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 
 use petkit::config::Area;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -49,9 +50,15 @@ const ICON_DIP: f32 = 18.0;
 const PREVIEW_LINE_DIP: f32 = 8.0;
 const PREVIEW_LINE_LEN_DIP: f32 = 16.0;
 const PREVIEW_TEXT_DIP: f32 = 20.0;
-/// 馬賽克、模糊的「− 數字 +」：減號、加號的半長與線寬。
+/// 馬賽克、模糊的「− 滑桿 + 數字」：減號、加號的半長與線寬；滑桿多長、軌道多粗、圓鈕的半徑與外圈。
 const STEPPER_SIGN_DIP: f32 = 5.0;
 const STEPPER_SIGN_WIDTH_DIP: f32 = 1.5;
+const SLIDER_DIP: f32 = 128.0;
+const SLIDER_TRACK_DIP: f32 = 4.0;
+const SLIDER_KNOB_DIP: f32 = 7.0;
+const SLIDER_KNOB_RING_DIP: f32 = 2.0;
+/// 軌道沒填色那段：同色塊外框，跟工具列底色至少 3:1（不然淺色主題上看不出滑桿有多長）。
+const SLIDER_TRACK_ALPHA: f32 = SWATCH_EDGE_ALPHA;
 /// 顏色是圓形色塊（選中的外面多一圈）；細框讓白色、黑色在哪種底上都看得出來。
 const SWATCH_DIP: f32 = 8.0;
 /// 外框跟工具列底色的對比至少 3:1（白色色塊在淺色、黑色色塊在深色時就靠它看出邊）。
@@ -176,10 +183,11 @@ pub enum Tool {
     Color(usize),
     Custom,
     Look(TextLook),
-    /// 第二列（馬賽克、模糊）：調小、現在的數字（只能滾滾輪）、調大。
+    /// 第二列（馬賽克、模糊）：調小、滑桿、調大、現在的數字（只能滾滾輪）。
     Less,
-    Amount,
+    Slider,
     More,
+    Amount,
 }
 
 impl Tool {
@@ -198,8 +206,9 @@ impl Tool {
             | Tool::Custom
             | Tool::Look(_)
             | Tool::Less
-            | Tool::Amount
-            | Tool::More => None,
+            | Tool::Slider
+            | Tool::More
+            | Tool::Amount => None,
         }
     }
 
@@ -223,6 +232,8 @@ impl Tool {
             Tool::Less => ("格子小一點", None),
             Tool::More if kind == Some(Kind::Blur) => ("糊一點", None),
             Tool::More => ("格子大一點", None),
+            Tool::Slider if kind == Some(Kind::Blur) => ("模糊程度", None),
+            Tool::Slider => ("格子大小", None),
             Tool::Amount if kind == Some(Kind::Blur) => ("滾輪調整模糊程度", None),
             Tool::Amount => ("滾輪調整格子大小", None),
             Tool::Color(i) => (COLOR_NAMES[i], None),
@@ -259,8 +270,9 @@ impl Tool {
             | Tool::Custom
             | Tool::Look(_)
             | Tool::Less
-            | Tool::Amount
-            | Tool::More => return None,
+            | Tool::Slider
+            | Tool::More
+            | Tool::Amount => return None,
         })
     }
 }
@@ -292,10 +304,10 @@ fn main_groups() -> Vec<Vec<Tool>> {
 }
 
 /// 拿著標註工具時的第二列：粗細、顏色（聚光燈沒有顏色）；文字多一組樣子。
-/// 馬賽克、模糊只有「− 數字 +」（沒有顏色）。
+/// 馬賽克、模糊只有「− 滑桿 + 數字」（沒有顏色）。
 fn style_groups(kind: Kind) -> Vec<Vec<Tool>> {
     if kind.amount_range().is_some() {
-        return vec![vec![Tool::Less, Tool::Amount, Tool::More]];
+        return vec![vec![Tool::Less, Tool::Slider, Tool::More, Tool::Amount]];
     }
     let mut groups = vec![(0..SIZES).map(Tool::Size).collect()];
     if kind == Kind::Text {
@@ -320,8 +332,16 @@ pub struct Row {
 fn row(groups: &[Vec<Tool>], right: f32, top: f32, monitor: &Area, s: f32) -> Row {
     let (button, gap, pad) = (BUTTON_DIP * s, BUTTON_GAP_DIP * s, TOOLBAR_PAD_DIP * s);
     let group_gap = GROUP_GAP_DIP * s;
+    // 滑桿比按鈕長，其他都一樣寬。
+    let wide = |tool: Tool| {
+        if tool == Tool::Slider {
+            SLIDER_DIP * s
+        } else {
+            button
+        }
+    };
     let n: usize = groups.iter().map(Vec::len).sum();
-    let width = n as f32 * button
+    let width = groups.iter().flatten().map(|&t| wide(t)).sum::<f32>()
         + (n - groups.len()) as f32 * gap
         + (groups.len() - 1) as f32 * group_gap
         + 2.0 * pad;
@@ -337,8 +357,11 @@ fn row(groups: &[Vec<Tool>], right: f32, top: f32, monitor: &Area, s: f32) -> Ro
             x += group_gap - gap;
         }
         for &tool in group {
-            buttons.push((tool, rectf(x, top + pad, x + button, top + pad + button)));
-            x += button + gap;
+            buttons.push((
+                tool,
+                rectf(x, top + pad, x + wide(tool), top + pad + button),
+            ));
+            x += wide(tool) + gap;
         }
     }
     Row {
@@ -770,8 +793,8 @@ impl SnipPainter {
                 // 拿著的工具、選中的粗細是實心強調色（跟滑過去的淡底分得開）；顏色的選中是外面那一圈。
                 // 按下去比滑過更深一階（強調色的跟著用強調色的那一組）。
                 let fill = match tool {
-                    // 數字不是按鈕：滑過、按下都不變色。
-                    Tool::Amount => None,
+                    // 數字不是按鈕：滑過、按下都不變色。滑桿自己畫圓鈕的滑過、按下。
+                    Tool::Amount | Tool::Slider => None,
                     _ if active && !matches!(tool, Tool::Color(_) | Tool::Custom) => {
                         Some(if pressed {
                             p.accent_pressed
@@ -817,6 +840,41 @@ impl SnipPainter {
                                     w,
                                     None,
                                 );
+                            }
+                        }
+                        Tool::Slider => {
+                            if let (Some(range), Some(v)) = (&range, ann.amount()) {
+                                let (x0, x1) = slider_track(&r, s);
+                                let span = (range.end() - range.start()).max(1) as f32;
+                                let kx = x0 + (v - range.start()) as f32 / span * (x1 - x0);
+                                let half = SLIDER_TRACK_DIP * s / 2.0;
+                                brush.SetColor(&p.text.with_alpha(SLIDER_TRACK_ALPHA));
+                                rt.FillRoundedRectangle(
+                                    &round(rectf(x0, cy - half, x1, cy + half), half),
+                                    &brush,
+                                );
+                                brush.SetColor(&p.accent.d2d());
+                                rt.FillRoundedRectangle(
+                                    &round(rectf(x0, cy - half, kx, cy + half), half),
+                                    &brush,
+                                );
+                                // 圓鈕：拖著（游標拖出滑桿外也算）比滑過深一階。
+                                let knob = if scene.pressed_tool == Some(Tool::Slider) {
+                                    p.accent_pressed
+                                } else if hovered {
+                                    p.accent_hover
+                                } else {
+                                    p.accent
+                                };
+                                let at = D2D1_ELLIPSE {
+                                    point: Vector2 { X: kx, Y: cy },
+                                    radiusX: SLIDER_KNOB_DIP * s,
+                                    radiusY: SLIDER_KNOB_DIP * s,
+                                };
+                                brush.SetColor(&knob.d2d());
+                                rt.FillEllipse(&at, &brush);
+                                brush.SetColor(&p.surface.d2d());
+                                rt.DrawEllipse(&at, &brush, SLIDER_KNOB_RING_DIP * s, None);
                             }
                         }
                         Tool::Amount => {
@@ -1826,6 +1884,18 @@ fn rectf(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
     }
 }
 
+/// 滑桿軌道的兩端（x）：按鈕範圍左右各內縮一個圓鈕半徑，圓鈕走到底也不出界。
+fn slider_track(r: &D2D_RECT_F, s: f32) -> (f32, f32) {
+    (r.left + SLIDER_KNOB_DIP * s, r.right - SLIDER_KNOB_DIP * s)
+}
+
+/// 在滑桿（`r`）的 `x` 按下或拖到那裡：對到 `range` 裡的哪個數字（軌道外的夾到兩端）。
+pub fn slider_value(r: &D2D_RECT_F, x: f32, range: &RangeInclusive<i32>, s: f32) -> i32 {
+    let (x0, x1) = slider_track(r, s);
+    let frac = ((x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+    range.start() + (frac * (range.end() - range.start()) as f32).round() as i32
+}
+
 /// 拉點：白色小方塊、強調色外框，外圍一圈淡淡的暗邊（白色畫面上也找得到）。框選的範圍和選著的標註都用它。
 unsafe fn grip_handle(
     rt: &ID2D1RenderTarget,
@@ -1849,5 +1919,23 @@ unsafe fn grip_handle(
         rt.FillRectangle(&rect, brush);
         brush.SetColor(&accent);
         rt.DrawRectangle(&rect, brush, BORDER_DIP * s, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_slider_spans_the_whole_range_and_clamps_outside_the_track() {
+        let s = 1.5;
+        let r = rectf(100.0, 0.0, 100.0 + SLIDER_DIP * s, BUTTON_DIP * s);
+        let (x0, x1) = slider_track(&r, s);
+        let range = 2..=64;
+        assert_eq!(slider_value(&r, x0, &range, s), 2);
+        assert_eq!(slider_value(&r, x1, &range, s), 64);
+        assert_eq!(slider_value(&r, (x0 + x1) / 2.0, &range, s), 33);
+        assert_eq!(slider_value(&r, r.left - 50.0, &range, s), 2);
+        assert_eq!(slider_value(&r, r.right + 50.0, &range, s), 64);
     }
 }

@@ -850,11 +850,11 @@ impl Snip {
                 }
                 None
             }
-            // 在馬賽克、模糊的「− 數字 +」上滾：調數字。
+            // 在馬賽克、模糊的「− 滑桿 + 數字」上滾：調數字。
             SnipInput::Wheel(delta)
                 if matches!(
                     self.hover_tool,
-                    Some(Tool::Less | Tool::Amount | Tool::More)
+                    Some(Tool::Less | Tool::Slider | Tool::More | Tool::Amount)
                 ) =>
             {
                 self.annotator
@@ -887,7 +887,9 @@ impl Snip {
                     .mark_at(x, y, held.ctrl)
                     .filter(|_| !busy && self.hover_tool.is_none() && self.hover_grip.is_none());
                 self.annotator.hover(under);
-                if self.annotator.grabbing() {
+                if self.pressed_tool == Some(Tool::Slider) {
+                    self.slide_to(x);
+                } else if self.annotator.grabbing() {
                     self.annotator.drag_to((x as f32, y as f32));
                     self.annotator
                         .refresh_mosaic(&self.shot.image, &mut self.mosaic);
@@ -943,11 +945,21 @@ impl Snip {
             }
             SnipInput::Down(x, y, _) => {
                 self.pressed_tool = self.tool_at(x, y);
-                if self.pressed_tool.is_none() {
-                    self.annotator.deselect();
-                    self.selector.down(x, y);
-                    unsafe {
-                        SetCapture(self.hwnd);
+                match self.pressed_tool {
+                    // 按在滑桿上：跳到那裡，按著拖（拖出滑桿外也跟著）。
+                    Some(Tool::Slider) => {
+                        self.slide_to(x);
+                        unsafe {
+                            SetCapture(self.hwnd);
+                        }
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.annotator.deselect();
+                        self.selector.down(x, y);
+                        unsafe {
+                            SetCapture(self.hwnd);
+                        }
                     }
                 }
                 None
@@ -957,6 +969,10 @@ impl Snip {
                     let _ = ReleaseCapture();
                 }
                 match self.pressed_tool.take() {
+                    Some(Tool::Slider) => {
+                        self.slide_to(x);
+                        None
+                    }
                     Some(tool) if self.tool_at(x, y) == Some(tool) => self.press(tool),
                     Some(_) => None,
                     None if self.annotator.grabbing() => {
@@ -1130,7 +1146,7 @@ impl Snip {
             Tool::Less | Tool::More => {
                 ann.step_amount(tool == Tool::More, &self.shot.image, &mut self.mosaic);
             }
-            Tool::Amount => {}
+            Tool::Amount | Tool::Slider => {}
             Tool::Color(i) => {
                 ann.style.color = i;
                 ann.recolor_selected();
@@ -1286,6 +1302,29 @@ impl Snip {
         let monitor = self.monitor_of(sel.right - 1, sel.bottom - 1);
         let scale = self.scale_at(sel.right - 1, sel.bottom - 1);
         crate::snip_paint::toolbar_layout(&sel, &monitor, scale, self.annotator.style_kind())
+    }
+
+    /// 滑桿拖到 `x`：馬賽克、模糊的數字跟著換（工具列的縮放比例照框的右下角，同 `toolbar`）。
+    fn slide_to(&mut self, x: i32) {
+        let Some(range) = self.annotator.style_kind().and_then(Kind::amount_range) else {
+            return;
+        };
+        let Some(sel) = self.selector.shown() else {
+            return;
+        };
+        let scale = self.scale_at(sel.right - 1, sel.bottom - 1);
+        let Some(track) = self
+            .toolbar()
+            .into_iter()
+            .flat_map(|row| row.buttons)
+            .find(|(t, _)| *t == Tool::Slider)
+            .map(|(_, r)| r)
+        else {
+            return;
+        };
+        let v = crate::snip_paint::slider_value(&track, x as f32, &range, scale);
+        self.annotator
+            .set_amount_to(v, &self.shot.image, &mut self.mosaic);
     }
 
     /// 選起來的標註所在螢幕的縮放比例（換粗細、工具列亮哪一段用）；沒選就照游標。

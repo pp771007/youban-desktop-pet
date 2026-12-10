@@ -154,8 +154,9 @@ const MOSAIC_DEFAULT_PX: i32 = 12;
 /// 最小那格字還勉強認得出來，最大整片糊成色塊。
 const BLUR_PX: RangeInclusive<i32> = 2..=48;
 const BLUR_DEFAULT_PX: i32 = 8;
-/// − / + 或滾輪一次調多少：數字每多這麼多，一次多跳 1（小的時候一格一格調，大的時候不用滾半天）。
-const AMOUNT_STEP_EVERY: i32 = 8;
+/// − / + 或滾輪一次調多少：現在的數字除以這個、無條件進位（大約一成五）。
+/// 一次只跳 1 的話 12 變 13 肉眼看不出來，按了像沒反應；照比例跳，每一下都看得出變了。
+const AMOUNT_STEP_EVERY: i32 = 6;
 /// 模糊的小圖往框外多取幾格：邊緣跟外面接得起來，不會在框邊出現一圈深色。
 const BLUR_PAD_CELLS: i32 = 2;
 /// 小圖抹勻幾次（每次是 3×3 平均）。
@@ -779,17 +780,26 @@ impl Annotator {
         }
     }
 
-    /// 點了 − / +（或在數字上滾滾輪）：調一格（數字越大一格跳越多），選著的那塊跟著重算。
-    /// 連著調同一塊只算一次改動：滾了十格，復原一次就回到調之前。
+    /// 點了 − / +（或在數字、滑桿上滾滾輪）：調一格（數字越大一格跳越多，見 `AMOUNT_STEP_EVERY`）。
     pub fn step_amount(&mut self, up: bool, image: &Image, cache: &mut MosaicCache) {
+        let Some(now) = self.amount() else {
+            return;
+        };
+        let step = (now + AMOUNT_STEP_EVERY - 1) / AMOUNT_STEP_EVERY;
+        let next = if up { now + step } else { now - step };
+        self.set_amount_to(next, image, cache);
+    }
+
+    /// 調成 `v`（超出範圍的夾回來；拖滑桿直接給值），選著的那塊跟著重算。
+    /// 連著調同一塊只算一次改動：滾了十格、拖了一路，復原一次就回到調之前。
+    pub fn set_amount_to(&mut self, v: i32, image: &Image, cache: &mut MosaicCache) {
         let Some(kind) = self.style_kind() else {
             return;
         };
-        let (Some(range), Some(now)) = (kind.amount_range(), self.amount()) else {
+        let Some(range) = kind.amount_range() else {
             return;
         };
-        let step = (now / AMOUNT_STEP_EVERY).max(1);
-        let next = if up { now + step } else { now - step }.clamp(*range.start(), *range.end());
+        let next = v.clamp(*range.start(), *range.end());
         if let Some(v) = self.style.amount_mut(kind) {
             *v = next;
         }
@@ -1558,7 +1568,8 @@ mod tests {
         assert!(a.grab_at((5.0, 5.0), 2.0));
         a.release();
         a.step_amount(true, &image, &mut cache);
-        let bigger = MOSAIC_DEFAULT_PX + MOSAIC_DEFAULT_PX / AMOUNT_STEP_EVERY;
+        let bigger =
+            MOSAIC_DEFAULT_PX + (MOSAIC_DEFAULT_PX + AMOUNT_STEP_EVERY - 1) / AMOUNT_STEP_EVERY;
         assert_eq!(a.amount(), Some(bigger));
         assert_eq!(blocks(&a)[0].0, bigger);
         assert!(blocks(&a)[0].1 > 0, "the cells are worked out again");
