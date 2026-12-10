@@ -2523,7 +2523,7 @@ function renderSnip(page) {
   ]));
 }
 
-/** 快速存檔（Ctrl+Shift+S）的資料夾：沒挑過是圖片資料夾裡的「柚伴截圖」。 */
+/** 快速存檔（Ctrl+Shift+S）的資料夾：沒挑過是圖片資料夾裡的 `quickSaveDirName`。「打開」放第一顆：存完最常做的是去找那張圖。 */
 function snipFolderRow() {
   const dir = state.config.snipSaveDir;
   const pick = async () => {
@@ -2538,11 +2538,13 @@ function snipFolderRow() {
     await saveConfig();
     render();
   };
+  const open = () => invoke('open_quick_save_dir', { chosen: dir }).catch((e) => toast(`打不開：${e}`));
   return settingRow('快速存檔的資料夾',
     h('div', { class: 'row' },
-      h('button', { class: 'btn btn-secondary', onclick: pick }, icon('folder-open'), '換資料夾'),
+      h('button', { class: 'btn btn-secondary', onclick: open }, icon('folder-open'), '打開'),
+      h('button', { class: 'btn btn-ghost', onclick: pick }, icon('pencil'), '換資料夾'),
       dir ? h('button', { class: 'btn btn-ghost btn-small', onclick: reset }, icon('rotate-ccw'), '用預設') : null),
-    dir ?? '圖片\\柚伴截圖');
+    dir ?? `圖片\\${state.quickSaveDirName}`);
 }
 
 // ---------- 骨架 ----------
@@ -2690,6 +2692,7 @@ async function main() {
   state.version = constants.version;
   state.coreExe = constants.coreExe;
   state.workspacesMax = constants.workspacesMax;
+  state.quickSaveDirName = constants.quickSaveDirName;
   document.getElementById('app-version').textContent = constants.version;
   state.pets = pets;
   await loadReminders();

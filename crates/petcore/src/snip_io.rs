@@ -625,16 +625,6 @@ unsafe extern "system" fn place_near_cursor(dlg: HWND, msg: u32, _: WPARAM, _: L
     0
 }
 
-/// 使用者的圖片資料夾（在檔案總管搬過位置的話是新位置）。
-pub fn pictures_dir() -> Option<PathBuf> {
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None).ok()?;
-        let text = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as _));
-        text.map(PathBuf::from)
-    }
-}
-
 /// `dir` 裡還沒被用掉的檔名：`stem.png`，有了就 `stem_2.png`、`stem_3.png`…（同一秒存兩張不會蓋掉）。
 pub fn free_path(dir: &std::path::Path, stem: &str) -> PathBuf {
     (1..)

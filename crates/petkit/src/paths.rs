@@ -150,6 +150,29 @@ pub fn pets_dir() -> Option<PathBuf> {
         .find(|d| d.is_dir())
 }
 
+/// 快速存檔沒設資料夾時，存在圖片資料夾底下的這個資料夾。
+pub const QUICK_SAVE_DIR: &str = "柚伴截圖";
+
+/// 使用者的圖片資料夾（在檔案總管搬過位置的話是新位置）。
+pub fn pictures_dir() -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None).ok()?;
+        let text = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        text.map(PathBuf::from)
+    }
+}
+
+/// 快速存檔（Ctrl+Shift+S）存到哪：設定裡挑過的（`Config::snip_save_dir`），沒挑過是圖片資料夾底下的 `QUICK_SAVE_DIR`。
+pub fn quick_save_dir(chosen: Option<&str>) -> Option<PathBuf> {
+    match chosen.map(str::trim) {
+        Some(d) if !d.is_empty() => Some(PathBuf::from(d)),
+        _ => pictures_dir().map(|p| p.join(QUICK_SAVE_DIR)),
+    }
+}
+
 /// 放在 `cargo build` 輸出資料夾裡的是開發中的版本：不自動更新，標題與選單上標出來（`mark_dev_build`）。
 pub fn is_dev_build(path: &Path) -> bool {
     path.components().any(|c| c.as_os_str() == CARGO_TARGET_DIR)

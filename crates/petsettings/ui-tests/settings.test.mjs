@@ -103,7 +103,7 @@ function mockBackend(tokens) {
   const handlers = {
     initial_page: () => null,
     tokens: () => tokens,
-    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], relayKeepDaysChoices: [1, 3, 7, 30], relayMaxEntriesChoices: [50, 100, 200, 500], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9 }),
+    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], relayKeepDaysChoices: [1, 3, 7, 30], relayMaxEntriesChoices: [50, 100, 200, 500], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9, quickSaveDirName: '柚伴截圖' }),
     // 真的換算在 Rust（petkit::anniversary 有測）；這裡只回固定的「下一次在 2027/4/11、還有 12 天」。
     anniversary_info: ({ anniversary: a }) => ({
       label: a.date.calendar === 'lunar' ? `農曆${a.date.leap ? '閏' : ''}${LUNAR_MONTHS[a.date.month - 1]}${LUNAR_DAYS[a.date.day - 1]}` : `國曆 ${a.date.month}/${a.date.day}`,
@@ -191,6 +191,7 @@ function mockBackend(tokens) {
     apply_update: () => { db.calls.push({ cmd: 'apply_update' }); },
     start_core: () => { db.running = true; },
     open_pets_dir: () => { db.calls.push({ cmd: 'open_pets_dir' }); },
+    open_quick_save_dir: ({ chosen }) => { db.calls.push({ cmd: 'open_quick_save_dir', chosen: chosen ?? null }); },
     autostart_status: () => false,
     set_autostart: ({ on }) => { if (on) throw '寫不進登錄（存取被拒）'; },
     weather_towns: () => [{ code: '63000010', county: '臺北市', name: '松山區' }, { code: '63000020', county: '臺北市', name: '信義區' }, { code: '66000060', county: '臺中市', name: '西屯區' }],
@@ -1094,6 +1095,10 @@ for (const scheme of ['light', 'dark']) {
     check((await page.getByRole('alert').innerText()).includes('被別的程式用走了'), 'a hotkey the pet could not register is flagged');
     await page.locator('.setting', { has: hotkeyButton }).getByRole('button', { name: '清除' }).click();
     check(await page.evaluate(() => window.__mock.config.snipKey) === null && (await hotkeyButton.innerText()).includes('不用快捷鍵') && !(await page.getByRole('alert').count()), 'clearing the hotkey turns it off');
+    // 快速存檔的資料夾：沒挑過也打得開（設定程式那邊會先建好）
+    await page.evaluate(() => { state.moreOpen.snip = true; render(); });
+    await page.getByRole('button', { name: '打開' }).click();
+    check(await page.evaluate(() => JSON.stringify(window.__mock.calls.at(-1))) === JSON.stringify({ cmd: 'open_quick_save_dir', chosen: null }), 'the open button opens the quick-save folder');
     await page.evaluate(() => { window.__mock.hotkeyStatus = []; state.config.snipKey = 'F2'; state.hotkeyError = { snipKey: 'taken' }; state.moreOpen.snip = true; render(); });
   }
   if (shotDir) {

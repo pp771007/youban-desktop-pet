@@ -18,8 +18,6 @@ const SNIP_CLASS: PCWSTR = w!("YoubanDesktopPet.Snip");
 const HOTKEY_SNIP: i32 = 1;
 const HOTKEY_PIN: i32 = 2;
 const HOTKEY_PINS_HIDE: i32 = 3;
-/// 快速存檔沒設資料夾時，存在圖片資料夾底下的這個資料夾。
-const QUICK_SAVE_DIR: &str = "柚伴截圖";
 
 /// 存檔的檔名（不含副檔名）：截下來的時間。
 fn snip_file_stem() -> String {
@@ -467,13 +465,9 @@ impl App {
         }
     }
 
-    /// 快速存檔（Ctrl+Shift+S）：不問，直接存進設定的資料夾；沒設的話是圖片資料夾底下的 `QUICK_SAVE_DIR`。
+    /// 快速存檔（Ctrl+Shift+S）：不問，直接存進 `paths::quick_save_dir`。
     pub(super) fn quick_save(&mut self, image: &Image) {
-        let dir = match self.config.snip_save_dir.as_deref().map(str::trim) {
-            Some(d) if !d.is_empty() => Some(std::path::PathBuf::from(d)),
-            _ => snip_io::pictures_dir().map(|p| p.join(QUICK_SAVE_DIR)),
-        };
-        let saved = dir
+        let saved = paths::quick_save_dir(self.config.snip_save_dir.as_deref())
             .ok_or_else(|| Error::new(E_FAIL, "no pictures folder"))
             .and_then(|dir| {
                 std::fs::create_dir_all(&dir).map_err(|e| Error::new(E_FAIL, e.to_string()))?;

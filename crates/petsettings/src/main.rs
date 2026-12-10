@@ -143,6 +143,8 @@ fn constants() -> serde_json::Value {
         "coreExe": paths::sibling_exe(paths::CORE_EXE),
         "watched": watch::KINDS,
         "workspacesMax": petkit::workspace::MAX_WORKSPACES,
+        // 快速存檔沒挑資料夾時的名字（設定頁寫「圖片\柚伴截圖」）。
+        "quickSaveDirName": paths::QUICK_SAVE_DIR,
     })
 }
 
@@ -705,6 +707,18 @@ fn start_core() -> CmdResult<()> {
     Command::new(exe).spawn().map(|_| ()).map_err(err)
 }
 
+/// 打開快速存檔的資料夾；還沒存過的話先建好（不存在的話檔案總管會開到別的地方）。
+#[tauri::command]
+fn open_quick_save_dir(chosen: Option<String>) -> CmdResult<()> {
+    let dir = paths::quick_save_dir(chosen.as_deref()).ok_or("找不到圖片資料夾")?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    Command::new("explorer")
+        .arg(dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(err)
+}
+
 #[tauri::command]
 fn open_pets_dir() -> CmdResult<()> {
     let dir = paths::pets_dir().ok_or("找不到 pets 資料夾")?;
@@ -927,6 +941,7 @@ fn main() {
             apply_update,
             start_core,
             open_pets_dir,
+            open_quick_save_dir,
             import_preview,
             create_pet,
             pet_actions,
