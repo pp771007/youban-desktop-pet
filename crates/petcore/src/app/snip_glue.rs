@@ -240,9 +240,7 @@ impl App {
             HOTKEY_SNIP => self.open_snip(),
             HOTKEY_PIN => self.pin_hotkey(),
             HOTKEY_PINS_HIDE => self.toggle_pins_hidden(),
-            HOTKEY_CLICKER => self
-                .clicker
-                .trigger(crate::clicker::Plan::from_config(&self.config)),
+            HOTKEY_CLICKER => self.clicker_hotkey(),
             _ => log!("unknown hotkey {id}"),
         }
     }

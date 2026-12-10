@@ -1,5 +1,5 @@
 //! 飄在桌寵頭上的小膠囊：專注時倒數（🍅 12:34），專注用主題色＋番茄，休息用綠色＋小茶杯；
-//! 「一直連點」時標「連點中」。滑鼠點得穿過去；專注倒數可以一直顯示，或滑鼠移到桌寵上才淡入。
+//! 「一直連點」時標「連點中」（離開那個視窗時「連點暫停」）。滑鼠點得穿過去；專注倒數可以一直顯示，或滑鼠移到桌寵上才淡入。
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -36,10 +36,13 @@ pub enum Chip {
     Break,
     /// 「一直點，再按才停」正在點。
     Clicking,
+    /// 「一直點」中，但離開了那個視窗，先停著（回去就繼續）。
+    Paused,
 }
 
 /// 「一直連點」時膠囊上的字。
 pub const CLICKING_TEXT: &str = "連點中";
+pub const PAUSED_TEXT: &str = "連點暫停";
 
 /// 這一格要顯示什麼。
 #[derive(Debug, Clone, PartialEq)]
@@ -157,7 +160,7 @@ impl Countdown {
     fn paint(&mut self, shown: &Shown, s: f32, palette: &Palette) -> Result<POINT> {
         let format = self.format(s)?;
         let measured = match shown.kind {
-            Chip::Clicking => shown.text.as_str(),
+            Chip::Clicking | Chip::Paused => shown.text.as_str(),
             Chip::Focus | Chip::Break => WIDEST,
         };
         let text_w = unsafe {
@@ -187,6 +190,7 @@ impl Countdown {
             Chip::Focus => (palette.accent, Icon::Tomato),
             Chip::Break => (palette.success, Icon::Cup),
             Chip::Clicking => (palette.accent, Icon::MouseClick),
+            Chip::Paused => (palette.text_muted, Icon::MouseClick),
         };
         let doc = self.icons.doc(glyph, tint, icon);
         let rt = &self.canvas.rt;

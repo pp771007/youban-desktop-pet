@@ -733,6 +733,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         // 截圖快速存檔：底下一顆鈕打開資料夾；第二張滑過那顆鈕（上面那區的鈕依序是 ✕、它、整個框）。
         (saved_card(), None),
         (saved_card(), Some(1)),
+        (crate::clicker::blocked_card(), None),
         (Card::Speech { text: "嗯？".into() }, None),
         (Card::Speech { text: "已經連續用電腦 50 分鐘了，起來走走吧".into() }, None),
         (Card::Speech { text: "早安！今天也一起加油吧。昨天睡得好嗎？我做了一個很長很長的夢，夢到一大片橘子園，還有溫泉可以泡，真想再睡一次".into() }, None),
@@ -1096,11 +1097,12 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let mut chip =
         crate::countdown::Countdown::new(&gfx, windows::Win32::Foundation::HWND::default())?;
     for palette in [&theme::LIGHT, &theme::DARK] {
-        use crate::countdown::{CLICKING_TEXT, Chip};
+        use crate::countdown::{CLICKING_TEXT, Chip, PAUSED_TEXT};
         for (text, kind) in [
             ("24:59", Chip::Focus),
             ("03:07", Chip::Break),
             (CLICKING_TEXT, Chip::Clicking),
+            (PAUSED_TEXT, Chip::Paused),
         ] {
             let shown = crate::countdown::Shown {
                 text: text.into(),

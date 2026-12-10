@@ -4,6 +4,9 @@
 //! （Unreal 引擎做的多半是）不看寄給視窗的 `WM_LBUTTONDOWN`，只認這種。按下、放開之間不等，
 //! 「點固定次數」也一口氣點完：遊戲裡連續放東西時就是要這麼快。
 //!
+//! 「一直點」只點按下快捷鍵時正在用的那個視窗：切到別的視窗、或滑鼠移出那個視窗就暫停，回來就繼續
+//! （點擊落在滑鼠所在的位置，只看前景是哪個視窗的話，滑鼠移到另一個螢幕還是會點下去）。
+//!
 //! 點在另一條執行緒上，不卡住桌寵的畫面。
 
 use std::sync::Arc;
@@ -11,10 +14,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use petkit::config::{ClickerButton, ClickerMode, Config};
+use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     mouse_event,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, WindowFromPoint,
 };
 
 /// 等修飾鍵放開時多久看一次。
@@ -41,14 +48,22 @@ impl Plan {
 }
 
 type Sender = dyn Fn(ClickerButton) + Send + Sync;
+/// 視窗代號（`HWND` 的值；`HWND` 本身不能跨執行緒帶）。
+type Window = isize;
 
 pub struct Clicker {
     /// 有一輪正在點：「點固定次數」時再按快捷鍵不疊第二輪，「一直點」時再按 = 停。
     busy: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     repeating: Arc<AtomicBool>,
+    /// 「一直點」離開了要點的那個視窗，先停著。
+    paused: Arc<AtomicBool>,
     send: Arc<Sender>,
     held: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// 現在正在用的視窗（按下快捷鍵時記下來，就是要點的那個）。
+    foreground: Arc<dyn Fn() -> Window + Send + Sync>,
+    /// 現在點下去會不會落在這個視窗上。
+    on: Arc<dyn Fn(Window) -> bool + Send + Sync>,
 }
 
 impl Default for Clicker {
@@ -63,9 +78,17 @@ impl Clicker {
             busy: Arc::new(AtomicBool::new(false)),
             stop: Arc::new(AtomicBool::new(false)),
             repeating: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
             send: Arc::new(send),
             held: Arc::new(modifiers_held),
+            foreground: Arc::new(foreground_window),
+            on: Arc::new(lands_on),
         }
+    }
+
+    /// 有一輪正在點（再按快捷鍵是停，不是開始）。
+    pub fn running(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
     }
 
     /// 按了快捷鍵。
@@ -84,7 +107,9 @@ impl Clicker {
             self.send.clone(),
             self.held.clone(),
         );
-        let repeating = self.repeating.clone();
+        let (repeating, paused, on) =
+            (self.repeating.clone(), self.paused.clone(), self.on.clone());
+        let target = (self.foreground)();
         std::thread::spawn(move || {
             while held() && !stop.load(Ordering::SeqCst) {
                 std::thread::sleep(MODIFIER_POLL);
@@ -102,10 +127,15 @@ impl Clicker {
                     repeating.store(true, Ordering::SeqCst);
                     let gap = Duration::from_secs(1) / plan.rate.max(1);
                     while !stop.load(Ordering::SeqCst) {
-                        send(plan.button);
+                        let here = on(target);
+                        paused.store(!here, Ordering::SeqCst);
+                        if here {
+                            send(plan.button);
+                        }
                         std::thread::sleep(gap);
                     }
                     repeating.store(false, Ordering::SeqCst);
+                    paused.store(false, Ordering::SeqCst);
                 }
             }
             busy.store(false, Ordering::SeqCst);
@@ -120,6 +150,41 @@ impl Clicker {
     /// 正在「一直點」：桌寵頭上要標出來，忘了關的話看得到。
     pub fn repeating(&self) -> bool {
         self.repeating.load(Ordering::SeqCst)
+    }
+
+    /// 「一直點」中但離開了那個視窗，先停著。
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+}
+
+/// 現在在用的視窗（最外層那個：對話框、子視窗都算在它的主視窗上）。
+fn foreground_window() -> Window {
+    unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT).0 as Window }
+}
+
+/// 點下去會落在 `target` 上：它還是前景，而且滑鼠在它上面。按下快捷鍵時沒有前景視窗的話不管。
+fn lands_on(target: Window) -> bool {
+    if target == 0 {
+        return true;
+    }
+    if foreground_window() != target {
+        return false;
+    }
+    let mut at = POINT::default();
+    if unsafe { GetCursorPos(&mut at) }.is_err() {
+        return false;
+    }
+    unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT).0 as Window == target }
+}
+
+/// 連點點不到系統管理員開的視窗時跳的框：底下一顆鈕用系統管理員身分重開柚伴。
+pub fn blocked_card() -> crate::bubble::Card {
+    crate::bubble::Card::Info {
+        title: "這個視窗我點不到耶～".into(),
+        detail: Some("它是用系統管理員身分開的".into()),
+        tone: crate::bubble::Tone::Warning,
+        link: Some("用系統管理員身分重開我".into()),
     }
 }
 
@@ -161,6 +226,8 @@ mod tests {
         let seen = n.clone();
         let clicker = Clicker {
             held: Arc::new(|| false),
+            foreground: Arc::new(|| 0),
+            on: Arc::new(|_| true),
             ..Clicker::with_sender(move |_| {
                 seen.fetch_add(1, Ordering::SeqCst);
                 std::thread::sleep(delay);
@@ -280,6 +347,37 @@ mod tests {
         c.stop();
         wait_idle(&c);
         assert!(!c.repeating());
+    }
+
+    #[test]
+    fn repeat_pauses_away_from_the_window_it_started_on_and_resumes_back_on_it() {
+        const GAME: Window = 42;
+        let (c, n) = counting(Duration::ZERO);
+        let away = Arc::new(AtomicBool::new(false));
+        let is_away = away.clone();
+        let c = Clicker {
+            foreground: Arc::new(|| GAME),
+            on: Arc::new(move |w| w == GAME && !is_away.load(Ordering::SeqCst)),
+            ..c
+        };
+        c.trigger(REPEAT);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(n.load(Ordering::SeqCst) > 0 && !c.paused());
+        away.store(true, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        let before = n.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(n.load(Ordering::SeqCst), before, "no clicks while away");
+        assert!(c.paused() && c.repeating(), "paused, not stopped");
+        away.store(false, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            n.load(Ordering::SeqCst) > before && !c.paused(),
+            "back on it: clicking again"
+        );
+        c.stop();
+        wait_idle(&c);
+        assert!(!c.paused());
     }
 
     #[test]

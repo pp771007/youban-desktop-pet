@@ -16,6 +16,7 @@ mod decide;
 mod decide_note;
 mod decide_paper;
 mod effects;
+mod elevation;
 mod focus_module;
 mod glow;
 mod holiday_sync;
@@ -279,18 +280,20 @@ fn main() {
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(SOAK_DEFAULT_SECS)
             });
-            run_app(soak_secs, other == Some(updater::AFTER_UPDATE_FLAG));
+            run_app(soak_secs, other);
         }
     }
 }
 
-fn run_app(soak_secs: Option<u64>, after_update: bool) {
+fn run_app(soak_secs: Option<u64>, flag: Option<&str>) {
+    let after_update = flag == Some(updater::AFTER_UPDATE_FLAG);
+    let takes_over = after_update || flag == Some(elevation::RELAUNCH_FLAG);
     unsafe {
-        // 只能有一隻在跑：第二次啟動直接結束。更新後的新核心例外：等舊的結束再接手。
+        // 只能有一隻在跑：第二次啟動直接結束。更新後、用系統管理員身分重開的新核心例外：等舊的結束再接手。
         let guard = CreateMutexW(None, true, w!("Local\\YoubanDesktopPet.Core"));
         if GetLastError() == ERROR_ALREADY_EXISTS {
             // 舊核心結束時沒有放開，所以拿到的會是「被放棄」（WAIT_ABANDONED），一樣算接手成功。
-            let taken = after_update
+            let taken = takes_over
                 && guard.as_ref().is_ok_and(|h| {
                     matches!(
                         WaitForSingleObject(*h, AFTER_UPDATE_WAIT_MS),

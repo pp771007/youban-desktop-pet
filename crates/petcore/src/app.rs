@@ -79,6 +79,7 @@ use crate::weather_sync::{self, WM_WEATHER_UPDATED};
 use crate::window_restore::{self, WindowRestore};
 use crate::workspace_module::{self, WorkspaceModule};
 
+mod clicker_glue;
 mod decide_glue;
 mod ime;
 mod pin_glue;
@@ -257,15 +258,18 @@ enum CardClick {
     Settings(&'static str),
     /// 在檔案總管裡打開這個檔案所在的資料夾、選好它。
     Reveal(PathBuf),
+    /// 用系統管理員身分重開柚伴（連點點不到系統管理員開的視窗時）。
+    Elevate,
 }
 
 /// 點這一則的框會做什麼：傳話的框打開傳話紀錄、天氣的框打開天氣頁（停在框講的那一天）、
-/// 截圖存好的框打開存的那張（`snip_saved`），其他的點了沒反應。
+/// 截圖存好的框打開存的那張（`snip_saved`）、連點點不到的框用系統管理員身分重開，其他的點了沒反應。
 fn card_click(q: &card_stack::Item, snip_saved: Option<&Path>) -> Option<CardClick> {
     match q.owner {
         relay_module::ID => Some(CardClick::Settings(SETTINGS_PAGE_RELAY)),
         weather_module::ID => Some(CardClick::Settings(weather_module::settings_page(&q.key))),
         "core" if q.key == SNIP_SAVED_KEY => snip_saved.map(|p| CardClick::Reveal(p.to_owned())),
+        "core" if q.key == clicker_glue::CLICKER_ELEVATE_KEY => Some(CardClick::Elevate),
         _ => None,
     }
 }
@@ -1146,6 +1150,13 @@ fn create_windows() -> Result<Windows> {
     unsafe {
         let _ = ChangeWindowMessageFilterEx(pet, WM_COPYDATA, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(pet, ipc::WM_COMMANDS_DONE, MSGFLT_ALLOW, None);
+        // 檔案總管重開時的廣播也一樣：收不到的話托盤圖示從此不見。
+        let _ = ChangeWindowMessageFilterEx(
+            pet,
+            TASKBAR_CREATED.load(Ordering::Relaxed),
+            MSGFLT_ALLOW,
+            None,
+        );
     }
     Ok(Windows {
         pet,
@@ -1778,6 +1789,7 @@ impl App {
                 match click {
                     Some(CardClick::Settings(page)) => self.open_settings(Some(page)),
                     Some(CardClick::Reveal(path)) => snip_glue::reveal_in_explorer(&path),
+                    Some(CardClick::Elevate) => self.relaunch_elevated(),
                     None => {}
                 }
             }
@@ -2756,10 +2768,17 @@ impl App {
             X: self.pet.x,
             Y: self.pet.y - h,
         };
-        let clicking = self.clicker.repeating().then(|| countdown::Shown {
-            text: countdown::CLICKING_TEXT.into(),
-            kind: countdown::Chip::Clicking,
-            head,
+        let clicking = self.clicker.repeating().then(|| {
+            let (text, kind) = if self.clicker.paused() {
+                (countdown::PAUSED_TEXT, countdown::Chip::Paused)
+            } else {
+                (countdown::CLICKING_TEXT, countdown::Chip::Clicking)
+            };
+            countdown::Shown {
+                text: text.into(),
+                kind,
+                head,
+            }
         });
         let shown = clicking
             .or_else(|| {
