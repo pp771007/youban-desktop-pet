@@ -13,7 +13,7 @@
 //! 選著的：拖著搬、Delete 刪、點粗細、顏色（文字還有樣子）就改它；
 //! 框形的（框、圈、馬賽克、模糊、聚光燈、放大鏡）四角四邊有拉點，拖著改寬高。
 //! Esc、右鍵、點別處放開（在別處按下去就是畫下一筆）。在文字上連點兩下回去改字。
-//! 馬賽克的格子、模糊的程度不分三段，用數字調（工具列的「− 滑桿 + 數字」）。
+//! 馬賽克的格子、模糊的程度不分三段，用數字調（工具列的「− 滑桿 + 數字」）；這兩個可以是方的或橢圓的。
 //! 沒拿工具時什麼標註都選得到；拿著工具時只選得到同一個工具畫的（拿箭頭從框邊開始畫不會抓到框），
 //! 筆和螢光筆不選（筆畫很密，一選就畫不下去）；按著 Ctrl 不選，直接在上面畫。
 //! 搬、刪、改跟畫一樣可以復原（復原記的是整份標註的前一個樣子）。
@@ -150,11 +150,11 @@ const MARKER_DIP: [f32; SIZES] = [10.0, 18.0, 28.0];
 const TEXT_DIP: [f32; SIZES] = [16.0, 22.0, 32.0];
 /// 馬賽克的格子邊長（實體像素）：小到還認得出輪廓，大到整片只剩幾塊顏色。格子至少 2（再小就跟原圖一樣）。
 const MOSAIC_PX: RangeInclusive<i32> = 2..=64;
-const MOSAIC_DEFAULT_PX: i32 = 12;
+const MOSAIC_DEFAULT_PX: i32 = 10;
 /// 模糊：先縮成這麼大一格的小圖、抹勻，再平滑地放大回去（格子越大越糊）。
 /// 最小那格字還勉強認得出來，最大整片糊成色塊。
 const BLUR_PX: RangeInclusive<i32> = 2..=48;
-const BLUR_DEFAULT_PX: i32 = 8;
+const BLUR_DEFAULT_PX: i32 = 10;
 /// − / + 或滾輪一次調多少：現在的數字除以這個、無條件進位（大約一成五）。
 /// 一次只跳 1 的話 12 變 13 肉眼看不出來，按了像沒反應；照比例跳，每一下都看得出變了。
 const AMOUNT_STEP_EVERY: i32 = 6;
@@ -207,6 +207,8 @@ pub struct Style {
     /// 馬賽克的格子、模糊的程度（實體像素，`Kind::amount_range`）。
     pub mosaic: i32,
     pub blur: i32,
+    /// 馬賽克、模糊畫成橢圓（不然是方的）。
+    pub oval: bool,
 }
 
 impl Default for Style {
@@ -218,6 +220,7 @@ impl Default for Style {
             look: TextLook::Plain,
             mosaic: MOSAIC_DEFAULT_PX,
             blur: BLUR_DEFAULT_PX,
+            oval: false,
         }
     }
 }
@@ -282,18 +285,21 @@ pub enum Shape {
         points: Vec<Point>,
         marker: bool,
     },
+    /// `oval`：只留 `a`、`b` 框裡的橢圓那塊（格子照樣算整個框）。
     Mosaic {
         a: (i32, i32),
         b: (i32, i32),
         block: i32,
         cells: Vec<Cell>,
+        oval: bool,
     },
-    /// 只畫在 `a`、`b` 框起來的地方；`grid` 比框大一圈。
+    /// 只畫在 `a`、`b` 框起來的地方（`oval` 是框裡的橢圓）；`grid` 比框大一圈。
     Blur {
         a: (i32, i32),
         b: (i32, i32),
         block: i32,
         grid: Patch,
+        oval: bool,
     },
     /// 顏色是蓋上去的黑（透明度 = 暗的程度）。
     Spotlight {
@@ -484,12 +490,14 @@ impl Annotator {
                 b: at,
                 block: 0,
                 cells: Vec::new(),
+                oval: self.style.oval,
             },
             Kind::Blur => Shape::Blur {
                 a: at,
                 b: at,
                 block: 0,
                 grid: Patch::default(),
+                oval: self.style.oval,
             },
             Kind::Spotlight => Shape::Spotlight { a: p, b: p },
             Kind::Magnify => Shape::Magnify {
@@ -859,6 +867,7 @@ impl Annotator {
                 size: self.style.size,
                 color: Some(self.style.color),
                 look: self.style.look,
+                oval: self.style.oval,
             },
         }
     }
@@ -876,10 +885,15 @@ impl Annotator {
             Shape::Text { look, .. } => *look,
             _ => self.style.look,
         };
+        let oval = match &m.shape {
+            Shape::Mosaic { oval, .. } | Shape::Blur { oval, .. } => *oval,
+            _ => self.style.oval,
+        };
         Shown {
             size: m.size_index(scale),
             color,
             look,
+            oval,
         }
     }
 
@@ -899,6 +913,16 @@ impl Annotator {
         self.edit_selected(|m| {
             if let Shape::Text { look: l, .. } = &mut m.shape {
                 *l = look;
+            }
+        });
+    }
+
+    /// 點了方的／橢圓：選著的是馬賽克、模糊就跟著換。
+    pub fn reshape_selected(&mut self) {
+        let oval = self.style.oval;
+        self.edit_selected(|m| {
+            if let Shape::Mosaic { oval: o, .. } | Shape::Blur { oval: o, .. } = &mut m.shape {
+                *o = oval;
             }
         });
     }
@@ -1043,6 +1067,8 @@ pub struct Shown {
     pub size: usize,
     pub color: Option<usize>,
     pub look: TextLook,
+    /// 馬賽克、模糊是橢圓的。
+    pub oval: bool,
 }
 
 /// 聚光燈的顏色：黑色，暗的程度在透明度（`Mark::set_size`）。
@@ -1197,10 +1223,14 @@ impl Shape {
 /// 馬賽克、模糊、放大鏡照現在的位置重算內容。
 fn refresh(shape: &mut Shape, image: &Image, cache: &mut MosaicCache) {
     match shape {
-        Shape::Mosaic { a, b, block, cells } => {
+        Shape::Mosaic {
+            a, b, block, cells, ..
+        } => {
             *cells = cache.cells(image, &Area::from_corners(*a, *b), *block);
         }
-        Shape::Blur { a, b, block, grid } => {
+        Shape::Blur {
+            a, b, block, grid, ..
+        } => {
             *grid = cache.blur(image, &Area::from_corners(*a, *b), *block);
         }
         Shape::Magnify { a, b, zoom, patch } => {
@@ -1284,6 +1314,19 @@ fn hit(m: &Mark, p: Point, slack: f32) -> bool {
                 .any(|w| segment_distance(p, w[0], w[1]) <= reach),
         },
         Shape::Step { at, .. } => length(p, *at) <= reach,
+        Shape::Mosaic {
+            a, b, oval: true, ..
+        }
+        | Shape::Blur {
+            a, b, oval: true, ..
+        } => {
+            let (a, b) = ((a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32));
+            let (cx, cy) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            let (rx, ry) = (((b.0 - a.0) / 2.0).abs(), ((b.1 - a.1) / 2.0).abs());
+            rx > f32::EPSILON
+                && ry > f32::EPSILON
+                && ((p.0 - cx) / rx).powi(2) + ((p.1 - cy) / ry).powi(2) <= 1.0
+        }
         _ => inside(bounds(m)),
     }
 }
@@ -1517,6 +1560,24 @@ mod tests {
             Shape::Rect { a, b } => Some((a, b)),
             _ => None,
         })
+    }
+
+    #[test]
+    fn an_oval_mosaic_is_picked_only_inside_and_its_shape_can_be_switched_back() {
+        let mut a = picked(Kind::Mosaic);
+        a.style.oval = true;
+        drag(&mut a, (0.0, 0.0), (100.0, 100.0));
+        a.pick(Kind::Mosaic);
+        assert_eq!(a.mark_at((5.0, 5.0), 2.0), None, "the corner is outside");
+        assert!(a.grab_at((50.0, 50.0), 2.0));
+        a.release();
+        assert!(a.shown_style(1.0).oval);
+        a.style.oval = false;
+        a.reshape_selected();
+        assert!(!a.shown_style(1.0).oval);
+        assert_eq!(a.mark_at((5.0, 5.0), 2.0), Some(0), "square again");
+        a.undo();
+        assert_eq!(a.mark_at((5.0, 5.0), 2.0), None);
     }
 
     #[test]

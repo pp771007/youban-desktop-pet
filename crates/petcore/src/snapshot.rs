@@ -326,6 +326,17 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
         bottom: 420,
     };
     let mut marked = Annotator::new(Style::default());
+    // 藍色按鈕上一塊橢圓的馬賽克（邊緣要平滑、橢圓外面不留格子）。
+    // 格子不用預設的 10：按鈕的邊剛好對齊 10 的格線，打完看起來跟原圖一樣。
+    marked.style.oval = true;
+    marked.style.mosaic = 16;
+    marked.pick(Kind::Mosaic);
+    marked.down((292.0, 102.0), s);
+    marked.moved((470.0, 168.0), false);
+    marked.refresh_mosaic(&image, &mut MosaicCache::default());
+    marked.up((470.0, 168.0), false);
+    marked.style.oval = false;
+    marked.style.mosaic = Style::default().mosaic;
     marked.pick(Kind::Arrow);
     marked.down((620.0, 360.0), s);
     marked.moved((700.0, 260.0), false);

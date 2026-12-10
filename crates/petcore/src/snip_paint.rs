@@ -183,7 +183,8 @@ pub enum Tool {
     Color(usize),
     Custom,
     Look(TextLook),
-    /// 第二列（馬賽克、模糊）：調小、滑桿、調大、現在的數字（只能滾滾輪）。
+    /// 第二列（馬賽克、模糊）：方的（`false`）或橢圓（`true`）；調小、滑桿、調大、現在的數字（只能滾滾輪）。
+    Oval(bool),
     Less,
     Slider,
     More,
@@ -205,6 +206,7 @@ impl Tool {
             | Tool::Color(_)
             | Tool::Custom
             | Tool::Look(_)
+            | Tool::Oval(_)
             | Tool::Less
             | Tool::Slider
             | Tool::More
@@ -228,6 +230,8 @@ impl Tool {
             Tool::Size(i) if kind == Some(Kind::Spotlight) => (SPOTLIGHT_SIZE_NAMES[i], None),
             Tool::Size(i) if kind == Some(Kind::Magnify) => (MAGNIFY_SIZE_NAMES[i], None),
             Tool::Size(i) => (SIZE_NAMES[i], None),
+            Tool::Oval(false) => ("方形", None),
+            Tool::Oval(true) => ("橢圓", None),
             Tool::Less if kind == Some(Kind::Blur) => ("淡一點", None),
             Tool::Less => ("格子小一點", None),
             Tool::More if kind == Some(Kind::Blur) => ("糊一點", None),
@@ -265,6 +269,8 @@ impl Tool {
             Tool::Save => Icon::Save,
             Tool::Cancel => Icon::Close,
             Tool::Copy => Icon::Check,
+            Tool::Oval(false) => Icon::Square,
+            Tool::Oval(true) => Icon::Ellipse,
             Tool::Size(_)
             | Tool::Color(_)
             | Tool::Custom
@@ -304,10 +310,13 @@ fn main_groups() -> Vec<Vec<Tool>> {
 }
 
 /// 拿著標註工具時的第二列：粗細、顏色（聚光燈沒有顏色）；文字多一組樣子。
-/// 馬賽克、模糊只有「− 滑桿 + 數字」（沒有顏色）。
+/// 馬賽克、模糊是「− 滑桿 + 數字」與方的／橢圓（沒有顏色）。
 fn style_groups(kind: Kind) -> Vec<Vec<Tool>> {
     if kind.amount_range().is_some() {
-        return vec![vec![Tool::Less, Tool::Slider, Tool::More, Tool::Amount]];
+        return vec![
+            vec![Tool::Less, Tool::Slider, Tool::More, Tool::Amount],
+            vec![Tool::Oval(false), Tool::Oval(true)],
+        ];
     }
     let mut groups = vec![(0..SIZES).map(Tool::Size).collect()];
     if kind == Kind::Text {
@@ -784,6 +793,7 @@ impl SnipPainter {
                     Tool::Mark(k) => ann.tool == Some(k),
                     Tool::Size(i) => shown.size == i,
                     Tool::Look(l) => shown.look == l,
+                    Tool::Oval(o) => shown.oval == o,
                     Tool::Color(i) => shown.color == Some(i),
                     Tool::Custom => shown.color == Some(CUSTOM_COLOR),
                     _ => false,
@@ -1683,7 +1693,10 @@ unsafe fn draw_mark(
                 sink.Close()?;
                 rt.DrawGeometry(&path, brush, w, round);
             }
-            Shape::Mosaic { cells, .. } => {
+            Shape::Mosaic {
+                a, b, cells, oval, ..
+            } => {
+                let layer = oval_layer(rt, factory, *a, *b, *oval)?;
                 for (a, (r, g, b)) in cells {
                     brush.SetColor(&D2D1_COLOR_F {
                         r: f32::from(*r) / 255.0,
@@ -1696,12 +1709,18 @@ unsafe fn draw_mark(
                         brush,
                     );
                 }
+                if layer {
+                    rt.PopLayer();
+                }
             }
-            Shape::Blur { a, b, grid, .. } => {
+            Shape::Blur {
+                a, b, grid, oval, ..
+            } => {
                 if grid.cols <= 0 || grid.rows <= 0 {
                     return Ok(());
                 }
                 let small = patch_bitmap(rt, grid)?;
+                let layer = oval_layer(rt, factory, *a, *b, *oval)?;
                 let clip = Area::from_corners(*a, *b);
                 let k = grid.block as f32;
                 rt.PushAxisAlignedClip(
@@ -1727,6 +1746,9 @@ unsafe fn draw_mark(
                     None,
                 );
                 rt.PopAxisAlignedClip();
+                if layer {
+                    rt.PopLayer();
+                }
             }
             Shape::Text { at, text, look } => {
                 let format = mark_format(dwrite, formats, w)?;
@@ -1882,6 +1904,46 @@ fn rectf(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
         right,
         bottom,
     }
+}
+
+/// 橢圓的馬賽克、模糊：接下來畫的只留 `a`、`b` 框裡的橢圓（邊緣平滑）。`oval` 是 `false` 什麼都不做；
+/// 回傳有沒有推一層，有的話畫完要 `PopLayer`。遮罩要跟畫布同一個工廠做。
+unsafe fn oval_layer(
+    rt: &ID2D1RenderTarget,
+    factory: &ID2D1Factory,
+    a: (i32, i32),
+    b: (i32, i32),
+    oval: bool,
+) -> Result<bool> {
+    if !oval {
+        return Ok(false);
+    }
+    let r = Area::from_corners(a, b);
+    unsafe {
+        let mask: ID2D1Geometry = factory
+            .CreateEllipseGeometry(&D2D1_ELLIPSE {
+                point: Vector2 {
+                    X: (r.left + r.right) as f32 / 2.0,
+                    Y: (r.top + r.bottom) as f32 / 2.0,
+                },
+                radiusX: (r.right - r.left) as f32 / 2.0,
+                radiusY: (r.bottom - r.top) as f32 / 2.0,
+            })?
+            .cast()?;
+        let layer = rt.CreateLayer(None)?;
+        let params = D2D1_LAYER_PARAMETERS {
+            contentBounds: rectf(-f32::MAX, -f32::MAX, f32::MAX, f32::MAX),
+            geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.0,
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS_NONE,
+        };
+        rt.PushLayer(&params, &layer);
+        drop(std::mem::ManuallyDrop::into_inner(params.geometricMask));
+    }
+    Ok(true)
 }
 
 /// 滑桿軌道的兩端（x）：按鈕範圍左右各內縮一個圓鈕半徑，圓鈕走到底也不出界。

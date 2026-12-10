@@ -1143,6 +1143,10 @@ impl Snip {
                 ann.style.size = i;
                 ann.resize_selected(mark_scale, &self.shot.image, &mut self.mosaic);
             }
+            Tool::Oval(oval) => {
+                ann.style.oval = oval;
+                ann.reshape_selected();
+            }
             Tool::Less | Tool::More => {
                 ann.step_amount(tool == Tool::More, &self.shot.image, &mut self.mosaic);
             }
