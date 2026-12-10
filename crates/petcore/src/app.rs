@@ -244,12 +244,25 @@ const SETTINGS_PAGE_PETS: &str = "pets";
 const SETTINGS_PAGE_RELAY: &str = "relay";
 const SETTINGS_PAGE_SNIP: &str = "snip";
 
-/// 點框本身會打開設定的哪一頁（`Shown::opens`）：傳話的框打開傳話紀錄、天氣的框打開天氣頁（停在框講的那一天），
-/// 其他的點了沒反應。
-fn card_page(q: &card_stack::Item) -> Option<&'static str> {
+/// 截圖快速存檔後「存好囉」那個框的 key：點它打開存的那張（`App::snip_saved`）。
+const SNIP_SAVED_KEY: &str = "snip-saved";
+
+/// 點框本身（`Shown::opens`）做什麼。
+#[derive(Debug, Clone, PartialEq)]
+enum CardClick {
+    /// 打開設定的這一頁。
+    Settings(&'static str),
+    /// 在檔案總管裡打開這個檔案所在的資料夾、選好它。
+    Reveal(PathBuf),
+}
+
+/// 點這一則的框會做什麼：傳話的框打開傳話紀錄、天氣的框打開天氣頁（停在框講的那一天）、
+/// 截圖存好的框打開存的那張（`snip_saved`），其他的點了沒反應。
+fn card_click(q: &card_stack::Item, snip_saved: Option<&Path>) -> Option<CardClick> {
     match q.owner {
-        relay_module::ID => Some(SETTINGS_PAGE_RELAY),
-        weather_module::ID => Some(weather_module::settings_page(&q.key)),
+        relay_module::ID => Some(CardClick::Settings(SETTINGS_PAGE_RELAY)),
+        weather_module::ID => Some(CardClick::Settings(weather_module::settings_page(&q.key))),
+        "core" if q.key == SNIP_SAVED_KEY => snip_saved.map(|p| CardClick::Reveal(p.to_owned())),
         _ => None,
     }
 }
@@ -588,6 +601,8 @@ struct App {
     snip_style: crate::snip_mark::Style,
     /// 「幾秒後截圖」到幾點要拍（`snip_glue::tick_snip_later`）。
     snip_at: Option<f64>,
+    /// 最近一次快速存檔存的那張：點「存好囉」的框打開它（`SNIP_SAVED_KEY`）。
+    snip_saved: Option<PathBuf>,
     /// 框選畫面開來給某張釘圖畫重點：那張釘圖（藏著）與現在框著的範圍（畫完放回這裡）。
     editing_pin: Option<(isize, Option<Area>)>,
     /// 釘在螢幕上的圖（`pin_glue`）。
@@ -770,6 +785,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
             ..Default::default()
         },
         snip_at: None,
+        snip_saved: None,
         editing_pin: None,
         pins: Vec::new(),
         menu_pin: None,
@@ -1735,25 +1751,34 @@ impl App {
             Press::More(More::Expand) => self.cards.top_expanded = true,
             Press::More(More::Reminders) => self.open_settings(Some(SETTINGS_PAGE_REMINDERS)),
             Press::Open { top } => {
-                let page = if top {
-                    self.top_page()
+                let click = if top {
+                    self.top_click()
                 } else {
-                    self.cards.front().and_then(card_page)
+                    self.cards.front().and_then(|q| self.card_click(q))
                 };
-                if let Some(page) = page {
-                    self.open_settings(Some(page));
+                match click {
+                    Some(CardClick::Settings(page)) => self.open_settings(Some(page)),
+                    Some(CardClick::Reveal(path)) => snip_glue::reveal_in_explorer(&path),
+                    None => {}
                 }
             }
         }
     }
 
-    /// 上面那區點了打開哪一頁：顯示的每一則都是同一個功能的才算（混了別的功能的清單不知道該開哪頁）；
+    fn card_click(&self, q: &card_stack::Item) -> Option<CardClick> {
+        card_click(q, self.snip_saved.as_deref())
+    }
+
+    /// 上面那區點了做什麼：顯示的每一則都是同一個功能、都點得動的才算（混了別的的清單不知道該開哪個）；
     /// 今天、明天的天氣併在一起時開最前面那則講的那天。
-    fn top_page(&self) -> Option<&'static str> {
+    fn top_click(&self) -> Option<CardClick> {
         let items = self.cards.top_items();
         let first = items.first()?;
-        let page = card_page(first)?;
-        items.iter().all(|q| q.owner == first.owner).then_some(page)
+        let click = self.card_click(first)?;
+        items
+            .iter()
+            .all(|q| q.owner == first.owner && self.card_click(q).is_some())
+            .then_some(click)
     }
 
     /// 某一則按掉了：核心自己的在這裡處理，其他的告訴丟出它的模組。
@@ -1838,6 +1863,9 @@ impl App {
                     || self.cards.front().is_none() && self.cards.top().is_some();
                 if let Some(a) = action {
                     self.card_press(if top { Press::Top(a) } else { Press::Front(a) });
+                } else if v["action"].as_str() == Some("open") {
+                    // 點框本身（`Shown::opens`）。
+                    self.card_press(Press::Open { top });
                 }
             }
             ipc::CMD_SWITCH_PET => {
@@ -3767,13 +3795,13 @@ impl App {
         let shown = |q: &card_stack::Item| Shown {
             id: q.seq,
             card: q.card.clone(),
-            opens: card_page(q).is_some(),
+            opens: self.card_click(q).is_some(),
         };
         // 上面那區可能是好幾則併成的提示清單：全部都打得開同一頁（都是傳話）才能點。
         let top = self.cards.top_card().map(|card| Shown {
             id: self.cards.top().map_or(0, |q| q.seq),
             card,
-            opens: self.top_page().is_some(),
+            opens: self.top_click().is_some(),
         });
         let front = self.cards.front().map(shown);
         if top.is_some() || front.is_some() {
@@ -4186,7 +4214,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clicking_a_relay_or_weather_card_opens_its_settings_page() {
+    fn clicking_a_card_opens_its_page_or_saved_picture() {
         let item = |owner, key: &str| card_stack::Item {
             seq: 1,
             owner,
@@ -4199,19 +4227,26 @@ mod tests {
                 reply: false,
             },
         };
+        let page = |q: &card_stack::Item| card_click(q, None);
         assert_eq!(
-            card_page(&item(relay_module::ID, "#1")),
-            Some(SETTINGS_PAGE_RELAY)
+            page(&item(relay_module::ID, "#1")),
+            Some(CardClick::Settings(SETTINGS_PAGE_RELAY))
         );
         assert_eq!(
-            card_page(&item(weather_module::ID, "today:2026-12-09")),
-            Some("weather")
+            page(&item(weather_module::ID, "today:2026-12-09")),
+            Some(CardClick::Settings("weather"))
         );
         assert_eq!(
-            card_page(&item(weather_module::ID, "tomorrow:2026-12-09")),
-            Some("weather-tomorrow")
+            page(&item(weather_module::ID, "tomorrow:2026-12-09")),
+            Some(CardClick::Settings("weather-tomorrow"))
         );
-        assert_eq!(card_page(&item("core", "x")), None);
+        assert_eq!(page(&item("core", "x")), None);
+        let saved = Path::new(r"C:\截圖\截圖_1.png");
+        assert_eq!(
+            card_click(&item("core", SNIP_SAVED_KEY), Some(saved)),
+            Some(CardClick::Reveal(saved.to_owned()))
+        );
+        assert_eq!(card_click(&item("core", "info"), Some(saved)), None);
     }
 
     #[test]

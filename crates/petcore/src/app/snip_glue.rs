@@ -23,6 +23,22 @@ const HOTKEY_PINS_HIDE: i32 = 3;
 fn snip_file_stem() -> String {
     format!("截圖_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"))
 }
+/// 打開檔案總管、選好這個檔案。
+pub(super) fn reveal_in_explorer(path: &Path) {
+    use std::os::windows::process::CommandExt;
+    // 剛被點的是柚伴：不讓出前景權的話，檔案總管已經開著那個資料夾時只會在工作列上閃。
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    // 檔案總管自己解析命令列，認的寫法是 `/select,"路徑"`：引號要自己放在逗號後面。
+    let spawned = std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn();
+    if let Err(e) = spawned {
+        log!("reveal {} failed: {e}", path.display());
+    }
+}
+
 /// 被別的程式佔走的快捷鍵多久再試一次：那個程式關掉之後柚伴自己接手，設定程式上的紅字跟著消失。
 const HOTKEY_RETRY_SECS: f64 = 10.0;
 /// 按鍵訊息 lParam 的第 30 位元：按下前就已經是按著的（自動重複）。
@@ -499,7 +515,12 @@ impl App {
                     .parent()
                     .and_then(|p| p.file_name())
                     .map(|n| format!("在「{}」資料夾裡", n.to_string_lossy()));
-                self.enqueue_reply("core", "info".into(), Card::success("幫你存好囉～", folder));
+                self.snip_saved = Some(path);
+                self.enqueue_reply(
+                    "core",
+                    SNIP_SAVED_KEY.into(),
+                    Card::success("幫你存好囉～", folder),
+                );
             }
             Err(e) => self.snip_error("存不進去耶～到設定裡換個資料夾試試看", e),
         }
