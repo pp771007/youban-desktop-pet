@@ -231,6 +231,8 @@ const MENU_PIN_THROUGH: u32 = 35;
 /// 桌寵選單：有釘圖讓滑鼠穿過去時，讓它們再接得住滑鼠（穿過去的釘圖自己點不到）。
 const MENU_PINS_CLICKABLE: u32 = 36;
 const MENU_PIN_EDIT: u32 = 37;
+/// 桌寵選單：「截圖」那幾個字，打開截圖的設定頁（馬上截、晚點截是右邊的小按鈕）。
+const MENU_SNIP_SETTINGS: u32 = 38;
 const SNIP_DELAY_SECS: u32 = 3;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
@@ -238,6 +240,7 @@ const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 const SETTINGS_PAGE_ADD_REMINDER: &str = "add-reminder";
 const SETTINGS_PAGE_PETS: &str = "pets";
 const SETTINGS_PAGE_RELAY: &str = "relay";
+const SETTINGS_PAGE_SNIP: &str = "snip";
 
 /// 點框本身會打開設定的哪一頁（`Shown::opens`）：傳話的框打開傳話紀錄、天氣的框打開天氣頁（停在框講的那一天），
 /// 其他的點了沒反應。
@@ -2074,28 +2077,30 @@ impl App {
                 Item::entry(MENU_HIDE_PET, "隱藏桌寵", Icon::EyeOff)
             },
         );
-        entries.insert(
-            2,
-            Item::keyed(
-                MENU_SNIP,
-                "截圖",
-                Icon::Screenshot,
-                self.config.snip_key.map(|k| k.to_string()),
-            ),
+        // 「截圖｜立即｜3 秒後」：點名稱打開設定頁，跟天氣、視窗歸位那幾行一樣。
+        entries.splice(
+            2..2,
+            [
+                Item::keyed(
+                    MENU_SNIP_SETTINGS,
+                    "截圖",
+                    Icon::Screenshot,
+                    self.config.snip_key.map(|k| k.to_string()),
+                ),
+                Item::beside(MENU_SNIP, "立即", Some(Icon::Screenshot)),
+                Item::beside(
+                    MENU_SNIP_LATER,
+                    format!("{SNIP_DELAY_SECS} 秒後"),
+                    Some(Icon::Clock),
+                ),
+            ],
         );
-        entries.insert(
-            3,
-            Item::beside(
-                MENU_SNIP_LATER,
-                format!("{SNIP_DELAY_SECS} 秒後"),
-                Some(Icon::Clock),
-            ),
-        );
+        let after_snip = 5;
         // 釘圖全部藏著時：快捷鍵沒設或忘了是哪個，從這裡也叫得回來。
         let hidden = self.hidden_pins();
         if hidden > 0 {
             entries.insert(
-                4,
+                after_snip,
                 Item::keyed(
                     MENU_SHOW_PINS,
                     format!("叫回釘圖（{hidden} 張）"),
@@ -2107,7 +2112,7 @@ impl App {
         let through = self.pins.iter().filter(|p| p.is_through()).count();
         if through > 0 {
             entries.insert(
-                4 + usize::from(hidden > 0),
+                after_snip + usize::from(hidden > 0),
                 Item::entry(
                     MENU_PINS_CLICKABLE,
                     format!("讓釘圖可以點（{through} 張）"),
@@ -2148,11 +2153,10 @@ impl App {
                 match row {
                     MenuRow::One((id, label, icon)) => features.push(Item::entry(id, label, icon)),
                     MenuRow::Choices {
-                        label,
-                        icon,
+                        item: (id, label, icon),
                         choices,
                     } => {
-                        features.push(Entry::Label { text: label, icon });
+                        features.push(Item::entry(id, label, icon));
                         features.extend(
                             choices
                                 .into_iter()
@@ -2259,6 +2263,7 @@ impl App {
             MENU_BALL => self.spawn_toy(true),
             MENU_DECIDE => self.open_decide(),
             MENU_SNIP => self.open_snip(),
+            MENU_SNIP_SETTINGS => self.open_settings(Some(SETTINGS_PAGE_SNIP)),
             MENU_SNIP_LATER => self.snip_later(),
             MENU_HIDE_PET => self.set_user_hidden(true),
             MENU_SHOW_PET => self.set_user_hidden(false),

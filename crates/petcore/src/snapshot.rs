@@ -1017,6 +1017,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Item::entry(20, "隱藏桌寵", Icon::EyeOff),
         // 能點的一行後面接小按鈕：快捷鍵要靠在小按鈕左邊。
         Item::keyed(25, "截圖", Icon::Screenshot, Some("Ctrl+Shift+A".into())),
+        Item::beside(27, "立即", Some(Icon::Screenshot)),
         Item::beside(26, "3 秒後", Some(Icon::Clock)),
         Entry::Item(switch.clone()),
         Entry::Item(Item {
@@ -1032,16 +1033,10 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Entry::Separator,
         Item::entry(4, "開始專注 25 分鐘", Icon::Clock),
         Item::entry(5, "新增提醒…", Icon::Bell),
-        Entry::Label {
-            text: "天氣".into(),
-            icon: Icon::CloudSun,
-        },
+        Item::entry(28, "天氣", Icon::CloudSun),
         Item::beside(22, "今天", Some(Icon::CloudRain)),
         Item::beside(23, "明天", Some(Icon::Sun)),
-        Entry::Label {
-            text: "視窗歸位".into(),
-            icon: Icon::AppWindow,
-        },
+        Item::entry(29, "視窗歸位", Icon::AppWindow),
         Item::beside(6, "記住", Some(Icon::WindowPin)),
         Item::beside(7, "恢復", Some(Icon::WindowReturn)),
         Item::entry(24, "傳話紀錄（2）", Icon::History),
@@ -1054,6 +1049,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Entry::Header("小柚・陪你第 12 天".into()),
         Item::entry(21, "顯示桌寵", Icon::Eye),
         Item::keyed(25, "截圖", Icon::Screenshot, Some("F1".into())),
+        Item::beside(27, "立即", Some(Icon::Screenshot)),
+        Item::beside(26, "3 秒後", Some(Icon::Clock)),
         Entry::Item(switch.clone()),
         Entry::Separator,
         Item::entry(8, "設定…", Icon::Settings),
@@ -1099,12 +1096,14 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     menus.load_pictures(&wic, &children, s);
     for palette in [&theme::LIGHT, &theme::DARK] {
         for (entries, hover) in [
-            (main.clone(), Some(4)),
-            (main.clone(), Some(10)),
+            (main.clone(), Some(5)),
+            (main.clone(), Some(11)),
             // 字前面有圖示的小按鈕（視窗歸位的「記住」）滑過的樣子。
-            (main.clone(), Some(13)),
+            (main.clone(), Some(14)),
             // 能點的一行（截圖）後面的小按鈕滑過：只亮小按鈕，那一行不亮。
             (main.clone(), Some(3)),
+            // 滑過能點的名稱（天氣）：整行亮、小按鈕照舊只有外框。
+            (main.clone(), Some(10)),
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
             (hidden.clone(), Some(1)),

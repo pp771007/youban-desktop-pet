@@ -25,7 +25,7 @@ use windows::core::{BOOL, PWSTR};
 
 use crate::icons::Icon;
 use crate::log;
-use crate::modules::{Ctx, MenuRow, Module, ModuleEvent};
+use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request};
 use crate::platforms::{class_name, is_click_through};
 
 /// 螢幕接上時 WM_DISPLAYCHANGE 會在約 1 秒內連發，Windows 也會在那之後約 1 秒內停止搬視窗；
@@ -37,6 +37,9 @@ const AUTO_RECORD_EVERY: Duration = Duration::from_secs(60);
 const ANNOUNCE_TITLE_MAX_CHARS: usize = 12;
 const MENU_SAVE: u32 = 1;
 const MENU_RESTORE: u32 = 2;
+/// 選單上「視窗歸位」那幾個字：打開這個功能的設定頁。
+const MENU_SETTINGS: u32 = 3;
+const SETTINGS_PAGE: &str = "windows";
 use petkit::ipc::{
     CMD_EDIT_WINDOW as CMD_EDIT, CMD_RESTORE_LAYOUT as CMD_RESTORE, CMD_SAVE_LAYOUT as CMD_SAVE,
 };
@@ -442,6 +445,9 @@ impl Module for WindowRestore {
             ModuleEvent::DisplayChanged => self.display_changed = Some(Instant::now()),
             ModuleEvent::Menu(MENU_SAVE) => self.report_save(ctx),
             ModuleEvent::Menu(MENU_RESTORE) => self.report_restore(ctx, true),
+            ModuleEvent::Menu(MENU_SETTINGS) => ctx.out.push(Request::OpenSettings {
+                page: SETTINGS_PAGE,
+            }),
             ModuleEvent::Command(v) => match v["cmd"].as_str() {
                 Some(CMD_SAVE) => self.report_save(ctx),
                 Some(CMD_RESTORE) => self.report_restore(ctx, true),
@@ -455,8 +461,7 @@ impl Module for WindowRestore {
     /// 名稱跟設定程式那一頁的標題一樣，按鈕對上那一頁的「記住目前位置」「恢復位置」。
     fn menu(&self, _now: chrono::NaiveDateTime, _config: &petkit::config::Config) -> Vec<MenuRow> {
         vec![MenuRow::Choices {
-            label: "視窗歸位".into(),
-            icon: Icon::AppWindow,
+            item: (MENU_SETTINGS, "視窗歸位".into(), Icon::AppWindow),
             choices: vec![
                 (MENU_SAVE, "記住".into(), Some(Icon::WindowPin)),
                 (MENU_RESTORE, "恢復".into(), Some(Icon::WindowReturn)),

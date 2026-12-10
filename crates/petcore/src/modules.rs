@@ -162,10 +162,10 @@ pub type MenuItem = (u32, String, Icon);
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuRow {
     One(MenuItem),
-    /// 左邊一個點不了的名稱，右邊幾個小按鈕：「天氣｜今天｜明天」。
+    /// 左邊是功能的名稱，右邊幾個小按鈕：「天氣｜今天｜明天」。點名稱打開這個功能的設定頁
+    /// （模組自己收 `item` 的編號，送 `Request::OpenSettings`）。
     Choices {
-        label: String,
-        icon: Icon,
+        item: MenuItem,
         /// (編號, 按鈕上的字, 字前面的圖示)。
         choices: Vec<(u32, String, Option<Icon>)>,
     },
@@ -181,12 +181,10 @@ impl MenuRow {
         match self {
             Self::One((id, label, icon)) => Self::One((f(id), label, icon)),
             Self::Choices {
-                label,
-                icon,
+                item: (id, label, icon),
                 choices,
             } => Self::Choices {
-                label,
-                icon,
+                item: (f(id), label, icon),
                 choices: choices
                     .into_iter()
                     .map(|(id, l, i)| (f(id), l, i))

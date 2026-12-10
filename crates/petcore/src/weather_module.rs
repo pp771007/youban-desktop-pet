@@ -16,12 +16,17 @@ use serde::{Deserialize, Serialize};
 use crate::bubble::{Card, CardAction, HOURS_PER_DAY, HourlyRain, Tone};
 use crate::icons::Icon;
 use crate::log;
-use crate::modules::{Ctx, MenuRow, Module, ModuleEvent};
+use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request};
 
 pub const ID: &str = "weather";
 
 const MENU_TODAY: u32 = 1;
 const MENU_TOMORROW: u32 = 2;
+/// 選單上「天氣」那幾個字：打開天氣的設定頁。
+const MENU_SETTINGS: u32 = 3;
+/// 設定程式的天氣頁；`-tomorrow` 的停在明天（`ui/app.js` 的 `WEATHER_TOMORROW_PAGE`）。
+const SETTINGS_PAGE: &str = "weather";
+const SETTINGS_PAGE_TOMORROW: &str = "weather-tomorrow";
 /// 快取多新就直接拿來講。
 const FRESH: TimeDelta = TimeDelta::minutes(60);
 /// 平常多久更新一次（閒聊和頭上的特效要知道「現在」的天氣）。
@@ -63,9 +68,9 @@ impl Day {
 /// 抓不到天氣的框（授權碼、網路）也開天氣頁，那裡看得到原因、改得了授權碼。
 pub fn settings_page(key: &str) -> &'static str {
     if key.starts_with(Day::Tomorrow.key_prefix()) {
-        "weather-tomorrow"
+        SETTINGS_PAGE_TOMORROW
     } else {
-        "weather"
+        SETTINGS_PAGE
     }
 }
 
@@ -541,6 +546,9 @@ impl Module for WeatherModule {
             ModuleEvent::WeatherUpdated => self.fetched(ctx),
             ModuleEvent::Menu(MENU_TODAY) => self.ask(Day::Today, ctx),
             ModuleEvent::Menu(MENU_TOMORROW) => self.ask(Day::Tomorrow, ctx),
+            ModuleEvent::Menu(MENU_SETTINGS) => ctx.out.push(Request::OpenSettings {
+                page: SETTINGS_PAGE,
+            }),
             ModuleEvent::Card {
                 key,
                 action: CardAction::Snooze(minutes),
@@ -580,8 +588,7 @@ impl Module for WeatherModule {
             return Vec::new();
         }
         vec![MenuRow::Choices {
-            label: "天氣".to_owned(),
-            icon: WEATHER_ICON,
+            item: (MENU_SETTINGS, "天氣".to_owned(), WEATHER_ICON),
             choices: vec![
                 (
                     MENU_TODAY,
@@ -608,7 +615,6 @@ impl Module for WeatherModule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::Request;
     use petkit::weather::{Hour, Source};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -988,10 +994,30 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_title_opens_the_weather_settings() {
+        let c = config();
+        let p = paths();
+        let mut m = WeatherModule::new(reopen(&p), &c, at(1, 7, 0));
+        let id = match m.menu(at(1, 7, 0), &c).pop() {
+            Some(MenuRow::Choices { item: (id, ..), .. }) => id,
+            _ => panic!("weather menu row missing"),
+        };
+        assert_eq!(
+            event(&mut m, &c, at(1, 7, 0), ModuleEvent::Menu(id)),
+            [Request::OpenSettings {
+                page: SETTINGS_PAGE
+            }]
+        );
+    }
+
+    #[test]
     fn menu_buttons_show_each_days_weather() {
         let c = config();
         let icons = |m: &WeatherModule| match m.menu(at(1, 7, 0), &c).pop() {
-            Some(MenuRow::Choices { icon, choices, .. }) => (
+            Some(MenuRow::Choices {
+                item: (_, _, icon),
+                choices,
+            }) => (
                 icon,
                 choices.into_iter().map(|(_, _, i)| i).collect::<Vec<_>>(),
             ),
