@@ -74,7 +74,7 @@ pub struct Item {
     pub checked: bool,
     /// 第二層；有的話右邊畫箭頭，滑鼠移上去就展開。
     pub children: Vec<Entry>,
-    /// 前面那個 `Label` 那一行右邊的小按鈕（字前面可以有 `icon`、沒有下一層）。
+    /// 前面那一行（`Label`，或沒有下一層的一般項目）右邊的小按鈕（字前面可以有 `icon`、沒有下一層）。
     pub beside: bool,
     /// 靠右淡淡寫的快捷鍵（「F1」「Ctrl+Shift+A」）；選單照它的長度變寬，組合鍵也放得下。
     pub key: Option<String>,
@@ -100,7 +100,7 @@ impl Item {
         })
     }
 
-    /// 前面那個 `Label` 那一行右邊的小按鈕。
+    /// 前面那一行右邊的小按鈕。
     pub fn beside(id: u32, label: impl Into<String>, icon: Option<Icon>) -> Entry {
         Entry::Item(Self {
             id,
@@ -117,6 +117,15 @@ impl Item {
 
 fn is_beside(entry: &Entry) -> bool {
     matches!(entry, Entry::Item(Item { beside: true, .. }))
+}
+
+/// 這一行右邊接得了小按鈕：點不了的名稱，或沒有下一層的一般項目（右邊沒有箭頭佔位置）。
+fn has_chips(entry: &Entry) -> bool {
+    match entry {
+        Entry::Label { .. } => true,
+        Entry::Item(item) => !item.beside && item.children.is_empty(),
+        Entry::Header(_) | Entry::Separator => false,
+    }
 }
 
 /// 小按鈕的字前面要多留多寬給圖示（含圖示跟字中間的空）；沒有圖示是 0。
@@ -331,8 +340,11 @@ impl MenuPainter {
         let chips_w =
             |n: usize| side + n as f32 * chip_w + n.saturating_sub(1) as f32 * chip_gap + chip_gap;
         for (i, e) in entries.iter().enumerate() {
-            if matches!(e, Entry::Label { .. }) {
-                needs[i] += chips_w(chips_after(i));
+            if has_chips(e) {
+                let n = chips_after(i);
+                if n > 0 {
+                    needs[i] += chips_w(n);
+                }
             }
         }
         let has_close = matches!(entries.first(), Some(Entry::Header(_)));
@@ -388,7 +400,8 @@ impl MenuPainter {
                 right: left + width,
                 bottom: y + h,
             };
-            chips = matches!(e, Entry::Label { .. }).then(|| (rect, 0, chips_after(i)));
+            let n = chips_after(i);
+            chips = (has_chips(e) && n > 0).then_some((rect, 0, n));
             let text = text.map(|(layout, _, th)| {
                 let x = if matches!(e, Entry::Header(_)) {
                     left + side
@@ -403,9 +416,14 @@ impl MenuPainter {
                 };
                 (layout, Vector2 { X: x, Y: ty })
             });
+            // 快捷鍵靠右；後面接著小按鈕就靠在小按鈕左邊。
+            let key_right = match chips {
+                Some((_, _, n)) => rect.right - chips_w(n),
+                None => rect.right - side,
+            };
             let key = key.map(|(layout, kw, kh)| {
                 let at = Vector2 {
-                    X: rect.right - side - kw,
+                    X: key_right - kw,
                     Y: y + (h - kh) / 2.0,
                 };
                 (layout, at)
@@ -438,9 +456,9 @@ impl MenuPainter {
         Ok((w, h))
     }
 
-    /// 視窗內座標落在哪一個能點的項目上。
+    /// 視窗內座標落在哪一個能點的項目上（小按鈕在它那一行的範圍裡、排在後面：從後面找先找到它）。
     fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        self.rows.iter().zip(&self.entries).position(|(r, e)| {
+        self.rows.iter().zip(&self.entries).rposition(|(r, e)| {
             matches!(e, Entry::Item(_))
                 && x >= r.rect.left
                 && x < r.rect.right
@@ -749,13 +767,17 @@ impl MenuPainter {
     }
 }
 
-/// 這一格所在那一行的第一格：小按鈕是那排的第一個，一般項目就是自己。
+/// 這一格所在那一行的第一格：一般項目就是自己；小按鈕是那行本身（能點的話），不然是那排的第一個。
 fn row_start(entries: &[Entry], i: usize) -> usize {
     let mut j = i;
     while j > 0 && is_beside(&entries[j]) && is_beside(&entries[j - 1]) {
         j -= 1;
     }
-    j
+    if j > 0 && is_beside(&entries[j]) && matches!(entries[j - 1], Entry::Item(_)) {
+        j - 1
+    } else {
+        j
+    }
 }
 
 /// 能點的項目裡，從 `from` 往上或往下一行（鍵盤）：有小按鈕的那行停在第一個小按鈕。
@@ -774,17 +796,18 @@ fn step(entries: &[Entry], from: Option<usize>, down: bool) -> Option<usize> {
     items.get(next).copied()
 }
 
-/// 同一排小按鈕的左邊或右邊那個（左右鍵）。
+/// 同一行左邊或右邊那格（左右鍵）：小按鈕之間，以及能點的那一行和它右邊第一個小按鈕之間。
 fn across(entries: &[Entry], from: usize, right: bool) -> Option<usize> {
-    if !is_beside(entries.get(from)?) {
-        return None;
-    }
     let to = if right {
         from + 1
     } else {
         from.checked_sub(1)?
     };
-    entries.get(to).is_some_and(is_beside).then_some(to)
+    let (here, there) = (entries.get(from)?, entries.get(to)?);
+    let ok = (is_beside(here) && is_beside(there))
+        || (right && is_beside(there) && matches!(here, Entry::Item(_)))
+        || (!right && is_beside(here) && matches!(there, Entry::Item(_)));
+    ok.then_some(to)
 }
 
 /// 右邊要畫什麼：有下一層畫箭頭；用小圖的那種打勾畫在右邊（左邊被小圖佔了）。(圖示, 用強調色)
@@ -1345,5 +1368,27 @@ mod tests {
             "the left end does not jump to the row above"
         );
         assert_eq!(across(&e, 1, true), None, "a plain row has no chips");
+    }
+
+    #[test]
+    fn a_clickable_row_can_have_a_chip_that_the_mouse_and_keys_reach() {
+        let gfx = Gfx::new().unwrap();
+        let mut menu = MenuPainter::new(&gfx).unwrap();
+        let e = vec![
+            Item::keyed(1, "截圖", Icon::Screenshot, Some("F1".into())),
+            Item::beside(2, "3 秒後", Some(Icon::Clock)),
+            Item::entry(3, "結束", Icon::Power),
+        ];
+        menu.layout(e.clone(), 1.0).unwrap();
+        let (row, chip) = (menu.rows[0].rect, menu.rows[1].rect);
+        let mid = |r: D2D_RECT_F| ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+        assert_eq!(menu.hit(mid(chip).0, mid(chip).1), Some(1));
+        assert_eq!(menu.hit(row.left + 4.0, mid(row).1), Some(0));
+        let (_, key_at) = menu.rows[0].key.as_ref().unwrap();
+        assert!(key_at.X < chip.left, "the key sits left of the chip");
+        assert_eq!(step(&e, Some(0), true), Some(2), "down skips the chip");
+        assert_eq!(step(&e, Some(1), true), Some(2));
+        assert_eq!(across(&e, 0, true), Some(1));
+        assert_eq!(across(&e, 1, false), Some(0));
     }
 }

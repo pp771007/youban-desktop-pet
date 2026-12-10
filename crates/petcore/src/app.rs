@@ -2085,10 +2085,10 @@ impl App {
         );
         entries.insert(
             3,
-            Item::entry(
+            Item::beside(
                 MENU_SNIP_LATER,
-                format!("{SNIP_DELAY_SECS} 秒後截圖"),
-                Icon::Clock,
+                format!("{SNIP_DELAY_SECS} 秒後"),
+                Some(Icon::Clock),
             ),
         );
         // 釘圖全部藏著時：快捷鍵沒設或忘了是哪個，從這裡也叫得回來。

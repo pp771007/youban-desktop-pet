@@ -1015,7 +1015,9 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let main = vec![
         Entry::Header("小柚・陪你第 12 天".into()),
         Item::entry(20, "隱藏桌寵", Icon::EyeOff),
+        // 能點的一行後面接小按鈕：快捷鍵要靠在小按鈕左邊。
         Item::keyed(25, "截圖", Icon::Screenshot, Some("Ctrl+Shift+A".into())),
+        Item::beside(26, "3 秒後", Some(Icon::Clock)),
         Entry::Item(switch.clone()),
         Entry::Item(Item {
             id: 3,
@@ -1097,10 +1099,12 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     menus.load_pictures(&wic, &children, s);
     for palette in [&theme::LIGHT, &theme::DARK] {
         for (entries, hover) in [
-            (main.clone(), Some(3)),
-            (main.clone(), Some(9)),
+            (main.clone(), Some(4)),
+            (main.clone(), Some(10)),
             // 字前面有圖示的小按鈕（視窗歸位的「記住」）滑過的樣子。
-            (main.clone(), Some(11)),
+            (main.clone(), Some(13)),
+            // 能點的一行（截圖）後面的小按鈕滑過：只亮小按鈕，那一行不亮。
+            (main.clone(), Some(3)),
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
             (hidden.clone(), Some(1)),
