@@ -153,16 +153,18 @@ impl App {
         }
         self.hotkeys = Some(wanted);
         let mut missing = Vec::new();
+        let mut hooked = Vec::new();
         for (id, key) in wanted {
             unsafe {
                 let _ = UnregisterHotKey(Some(self.hwnd), id);
             }
-            if let Some(key) = key
-                && !self.register_hotkey(id, key)
-            {
-                missing.push((id, key));
+            match key {
+                Some(key) if crate::key_hook::needs_hook(&key) => hooked.push((id, key)),
+                Some(key) if !self.register_hotkey(id, key) => missing.push((id, key)),
+                _ => {}
             }
         }
+        crate::key_hook::set(self.hwnd, hooked);
         self.set_missing_hotkeys(missing);
     }
 

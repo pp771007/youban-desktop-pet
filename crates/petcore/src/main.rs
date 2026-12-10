@@ -19,6 +19,7 @@ mod focus_module;
 mod glow;
 mod holiday_sync;
 mod icons;
+mod key_hook;
 mod logger;
 mod memwatch;
 mod modules;
