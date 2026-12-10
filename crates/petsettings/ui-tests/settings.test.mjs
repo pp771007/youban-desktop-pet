@@ -1063,9 +1063,9 @@ for (const scheme of ['light', 'dark']) {
     await press({ kind: 'key', text: 'Q' });
     check((await page.getByRole('alert').innerText()).includes('跟打字撞到'), 'a plain letter is refused because it clashes with typing');
     await press({ kind: 'key', text: 'F3' });
-    check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await page.getByRole('alert').innerText()).includes('跟另一個快捷鍵一樣'), 'the pin hotkey cannot be reused for the snip hotkey');
+    check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await page.getByRole('alert').innerText()) === '跟「釘圖快捷鍵」一樣了，換一組試試', 'the pin hotkey cannot be reused for the snip hotkey, and it says which one');
     await press({ kind: 'key', text: 'Shift+F3' });
-    check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await page.getByRole('alert').innerText()).includes('跟另一個快捷鍵一樣'), 'the hide-pins hotkey cannot be reused either');
+    check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await page.getByRole('alert').innerText()).includes('藏起全部釘圖'), 'the hide-pins hotkey cannot be reused either');
     // Esc = 不錄了，原本的留著；點別的地方也是
     await press({ kind: 'cancel' });
     check(await page.evaluate(() => window.__mock.config.snipKey) === 'Ctrl+Shift+A' && (await hotkeyButton.innerText()).replace(/\s/g, '') === 'CtrlShiftA', 'Esc stops recording and keeps the old key');
@@ -1125,7 +1125,7 @@ for (const scheme of ['light', 'dark']) {
     await clickerKey.click();
     await page.evaluate(() => window.__mock.emit('hotkey-recorded', { kind: 'key', text: 'F3' }));
     await page.waitForFunction(() => !state.recording);
-    check(await page.evaluate(() => window.__mock.config.clickerKey) === 'F4' && (await page.getByRole('alert').innerText()).includes('跟另一個快捷鍵一樣'), 'the clicker cannot take a snip hotkey');
+    check(await page.evaluate(() => window.__mock.config.clickerKey) === 'F4' && (await page.getByRole('alert').innerText()) === '跟「截圖」頁的「釘圖快捷鍵」一樣了，換一組試試', 'the clicker cannot take a snip hotkey, and it names the page');
     await page.evaluate(() => { state.hotkeyError = {}; state.config.clickerMode = 'burst'; state.config.clickerCount = 10; state.config.clickerButton = 'left'; render(); });
   }
   if (shotDir) {

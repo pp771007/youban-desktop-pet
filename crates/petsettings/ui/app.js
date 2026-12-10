@@ -137,6 +137,8 @@ const state = {
   recording: null,
   /** 剛錄到、不能用的原因（欄位名 → `HOTKEY_ERRORS` 的鍵）。 */
   hotkeyError: {},
+  /** 錄到的組合跟柚伴哪一個快捷鍵撞了（欄位名 → 撞到的那個欄位名）。 */
+  hotkeyClash: {},
 };
 
 // ---------- 小工具 ----------
@@ -2423,12 +2425,18 @@ async function checkUpdate() {
 
 const HOTKEY_ERRORS = {
   taken: '被別的程式用走了，換一組試試',
-  own: '跟另一個快捷鍵一樣了，換一組試試',
   typing: '單按字母、數字會跟打字撞到，加上 Ctrl、Alt 或 Win',
   bad: '這個鍵不能當快捷鍵，換一個試試',
 };
-/** 柚伴的快捷鍵（設定檔欄位名）：彼此不能一樣。 */
-const HOTKEY_KEYS = ['snipKey', 'pinKey', 'pinsHideKey', 'clickerKey'];
+/** 柚伴的快捷鍵：設定檔欄位名 → [在哪個功能的頁面（`FEATURES` 的 key）, 名字]。彼此不能一樣，撞到時講出撞到哪一個。 */
+const HOTKEYS = { snipKey: ['snip', '截圖快捷鍵'], pinKey: ['snip', '釘圖快捷鍵'], pinsHideKey: ['snip', '藏起全部釘圖'], clickerKey: ['clicker', '連點快捷鍵'] };
+const HOTKEY_KEYS = Object.keys(HOTKEYS);
+/** 跟 `other` 撞了：同一頁只講名字，別頁的連頁名一起講（關著的功能的鍵也算，打開時才不會撞）。 */
+function clashText(key, other) {
+  const [page, name] = HOTKEYS[other];
+  const where = page === HOTKEYS[key][0] ? '' : `「${FEATURES.find(([k]) => k === page)[1]}」頁的`;
+  return `跟${where}「${name}」一樣了，換一組試試`;
+}
 async function refreshHotkeyStatus() {
   state.hotkeyStatus = await invoke('hotkey_status');
 }
@@ -2472,8 +2480,11 @@ async function onHotkeyRecorded({ kind, text }) {
   const key = state.recording;
   if (!key) return;
   if (kind === 'bad') state.hotkeyError[key] = 'bad';
-  const taken = HOTKEY_KEYS.some((k) => k !== key && state.config[k] === text);
-  if (kind === 'key' && taken) state.hotkeyError[key] = 'own';
+  const taken = HOTKEY_KEYS.find((k) => k !== key && state.config[k] === text);
+  if (kind === 'key' && taken) {
+    state.hotkeyError[key] = 'own';
+    state.hotkeyClash[key] = taken;
+  }
   if (kind === 'key' && !taken && text !== state.config[key]) {
     try {
       state.config[key] = await invoke('check_hotkey', { text });
@@ -2486,7 +2497,8 @@ async function onHotkeyRecorded({ kind, text }) {
 }
 
 /** 快捷鍵那一列：點那格開始錄，旁邊「清除」= 不用快捷鍵；不能用的原因直接寫在標題底下（取代說明）。 */
-function hotkeyRow(key, title, desc) {
+function hotkeyRow(key, desc) {
+  const title = HOTKEYS[key][1];
   const value = state.config[key];
   const recording = state.recording === key;
   const error = state.hotkeyError[key] ?? (value && state.hotkeyStatus.includes(value) ? 'taken' : null);
@@ -2494,7 +2506,8 @@ function hotkeyRow(key, title, desc) {
   const control = h('div', { class: 'row' },
     h('button', { class: `btn btn-secondary hotkey${recording ? ' recording' : ''}${error ? ' invalid' : ''}`, 'aria-label': title, onclick: () => (recording ? cancelRecording() : startRecording(key)) }, caps),
     value && !recording ? h('button', { class: 'btn btn-ghost btn-small', onclick: () => setHotkey(key, null) }, icon('x'), '清除') : null);
-  return settingRow(title, control, error ? h('span', { class: 'setting-error', role: 'alert' }, HOTKEY_ERRORS[error]) : desc);
+  const errorText = error === 'own' ? clashText(key, state.hotkeyClash[key]) : HOTKEY_ERRORS[error];
+  return settingRow(title, control, error ? h('span', { class: 'setting-error', role: 'alert' }, errorText) : desc);
 }
 
 function renderSnip(page) {
@@ -2503,9 +2516,9 @@ function renderSnip(page) {
     featureTitle('snip'),
     h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => invoke('send_core', { command: { cmd: 'snip' } }) }, icon('screenshot'), '截圖')));
   page.append(subSection('快捷鍵', h('div', { class: 'card' },
-    hotkeyRow('snipKey', '截圖快捷鍵'),
-    hotkeyRow('pinKey', '釘圖快捷鍵', '截好的或剪貼簿的圖釘在最上層'),
-    hotkeyRow('pinsHideKey', '藏起全部釘圖', '再按一次叫回來'))));
+    hotkeyRow('snipKey'),
+    hotkeyRow('pinKey', '截好的或剪貼簿的圖釘在最上層'),
+    hotkeyRow('pinsHideKey', '再按一次叫回來'))));
   page.append(subSection('截進去的東西', h('div', { class: 'card' },
     settingRow('桌寵也截進去', configSwitch('snipPet', '桌寵也截進去')),
     settingRow('滑鼠游標也截進去', configSwitch('snipCursor', '滑鼠游標也截進去')))));
@@ -2551,7 +2564,7 @@ function renderClicker(page) {
   };
   page.append(h('div', { class: 'page-head' }, featureTitle('clicker')));
   page.append(subSection('快捷鍵', h('div', { class: 'card' },
-    hotkeyRow('clickerKey', '連點快捷鍵', '在滑鼠游標的位置點'))));
+    hotkeyRow('clickerKey', '在滑鼠游標的位置點'))));
   page.append(subSection('點法', h('div', { class: 'card' },
     settingRow('點哪一鍵', segmented(CLICKER_BUTTONS, c.clickerButton, (v) => set('clickerButton', v))),
     settingRow('按一下快捷鍵', segmented(CLICKER_MODES, c.clickerMode, (v) => set('clickerMode', v))),
