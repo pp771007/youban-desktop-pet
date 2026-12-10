@@ -98,7 +98,7 @@ const FONT_DIP: f32 = 12.0;
 const LOCALE: &str = "zh-tw";
 /// 放大鏡底下的提示：按鍵畫成鍵帽（滾輪畫成滑鼠），後面跟著做什麼。
 const COLOR_HINT: (Cue, &str) = (Cue::Key("C"), "複製色碼");
-const FORMAT_HINT: (Cue, &str) = (Cue::Key("Shift"), "換寫法");
+const FORMAT_HINT: (Cue, &str) = (Cue::Key("Tab"), "換寫法");
 const LAYERS_HINT: (Cue, &str) = (Cue::Wheel, "大一層／小一層");
 const RECALL_HINT: (Cue, &str) = (Cue::Key(","), "之前的範圍");
 /// 提示的字與鍵帽外框用淺灰：跟座標、色碼分得出主次。圖示上色只吃 RGB，所以不用透明度做淡。

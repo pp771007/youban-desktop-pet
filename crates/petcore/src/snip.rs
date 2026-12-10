@@ -4,7 +4,7 @@
 //!   滾輪往外一層層換到整個視窗、整個螢幕。點一下選那一塊；也可以自己拖一塊（拖到一半按著空白鍵整塊搬）。
 //!   Ctrl+A 選滑鼠所在的整個螢幕，再按一次選全部螢幕。
 //! - 選好之後拉八個把手調大小、拖中間移動，方向鍵一次移 1 像素（Shift＋方向鍵改大小）。
-//! - 還沒選好時旁邊有放大鏡，看得到座標與那一點的顏色（C 複製色碼、Shift 換寫法）。
+//! - 還沒選好時旁邊有放大鏡，看得到座標與那一點的顏色（C 複製色碼、Tab 換寫法）。
 //! - Enter／雙擊／Ctrl+C 複製，Ctrl+S 存檔，釘圖快捷鍵把選好的那塊原地釘在螢幕上（`pin`）；
 //!   右鍵：選好了是重選，還沒選是取消；Esc 取消。
 //! - 選好之後可以在上面標註（`snip_mark`）：Ctrl+Z 復原、Ctrl+Y 重做；複製、存檔、釘起來的都是標註過的圖。
@@ -39,6 +39,7 @@ const GRIP_REACH_DIP: f32 = 6.0;
 const BASE_DPI: f32 = 96.0;
 
 const VK_BACK: u16 = 0x08;
+const VK_TAB: u16 = 0x09;
 const VK_DELETE: u16 = 0x2E;
 /// 點標註時線條外面多少（DIP）還算點到。
 const MARK_SLACK_DIP: f32 = 4.0;
@@ -1095,7 +1096,7 @@ impl Snip {
                 None
             }
             SnipInput::Key {
-                vk: VK_SHIFT,
+                vk: VK_TAB,
                 repeat: false,
                 ..
             } if self.selector.wants_magnifier() => {
