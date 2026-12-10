@@ -84,6 +84,7 @@ pub enum Icon {
     Step,
     Spotlight,
     Magnify,
+    Plus,
 }
 
 impl Icon {
@@ -151,6 +152,7 @@ impl Icon {
             Icon::Step => include_str!("../../petsettings/ui/icons/step.svg"),
             Icon::Spotlight => include_str!("../../petsettings/ui/icons/spotlight.svg"),
             Icon::Magnify => include_str!("../../petsettings/ui/icons/magnify.svg"),
+            Icon::Plus => include_str!("../../petsettings/ui/icons/plus.svg"),
         }
     }
 }

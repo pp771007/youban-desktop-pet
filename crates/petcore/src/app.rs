@@ -233,6 +233,8 @@ const MENU_PINS_CLICKABLE: u32 = 36;
 const MENU_PIN_EDIT: u32 = 37;
 /// 桌寵選單：「截圖」那幾個字，打開截圖的設定頁（馬上截、晚點截是右邊的小按鈕）。
 const MENU_SNIP_SETTINGS: u32 = 38;
+/// 桌寵選單：「提醒」那幾個字，打開提醒頁（新增是右邊的小按鈕 `MENU_ADD_REMINDER`）。
+const MENU_REMINDERS: u32 = 39;
 const SNIP_DELAY_SECS: u32 = 3;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
@@ -2139,7 +2141,8 @@ impl App {
         let mut features = Vec::new();
         for group in self.modules.menu(local_now(), &self.config) {
             if group.module == reminder_module::ID {
-                features.push(Item::entry(MENU_ADD_REMINDER, "新增提醒…", Icon::Bell));
+                features.push(Item::entry(MENU_REMINDERS, "提醒", Icon::Bell));
+                features.push(Item::beside(MENU_ADD_REMINDER, "新增", Some(Icon::Plus)));
             }
             if group.module == relay_module::ID {
                 let unread = RelayLog::load(&paths::relay_log_file()).map_or(0, |l| l.unread());
@@ -2256,6 +2259,7 @@ impl App {
         match id {
             MENU_EXIT => self.exit(),
             MENU_ADD_REMINDER => self.open_settings(Some(SETTINGS_PAGE_ADD_REMINDER)),
+            MENU_REMINDERS => self.open_settings(Some(SETTINGS_PAGE_REMINDERS)),
             MENU_RELAY_LOG => self.open_settings(Some(SETTINGS_PAGE_RELAY)),
             MENU_SETTINGS => self.open_settings(None),
             MENU_PET_SETTINGS => self.open_settings(Some(SETTINGS_PAGE_PETS)),
