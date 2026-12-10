@@ -637,6 +637,8 @@ pub struct Snip {
     palette: Palette,
     /// 螢幕們（視窗內座標）：工具列、放大鏡不跨出滑鼠所在的那個螢幕。
     monitors: Vec<Area>,
+    /// 跟 `monitors` 一一對應，扣掉工作列的範圍：工具列排在這裡面。
+    works: Vec<Area>,
     /// 色碼寫成 #RRGGBB（`true`）或 RGB(r, g, b)。
     hex: bool,
     hover_tool: Option<Tool>,
@@ -678,7 +680,8 @@ pub fn caret() -> (i32, i32, i32) {
 }
 
 impl Snip {
-    /// `targets`（視窗，上層的在前面）、`monitors`、`history` 是虛擬桌面座標，這裡換成視窗內座標。
+    /// `targets`（視窗，上層的在前面）、`screens`（螢幕、扣掉工作列的範圍）、`history` 是虛擬桌面座標，
+    /// 這裡換成視窗內座標。
     /// 視窗裡的小區塊之後由 `snip_uia` 在背景補進來（`found`）。`style` 是上次標註用的顏色粗細。
     #[allow(clippy::too_many_arguments)]
     pub fn open(
@@ -686,11 +689,12 @@ impl Snip {
         class: PCWSTR,
         shot: Shot,
         targets: Vec<Area>,
-        monitors: Vec<Area>,
+        screens: Vec<(Area, Area)>,
         palette: Palette,
         style: Style,
         history: Vec<Area>,
     ) -> Result<Self> {
+        let monitors: Vec<Area> = screens.iter().map(|s| s.0).collect();
         let (ox, oy) = (shot.origin.x, shot.origin.y);
         let local = |a: &Area| Area {
             left: a.left - ox,
@@ -742,6 +746,7 @@ impl Snip {
             target: None,
             palette,
             monitors: monitors.iter().map(local).collect(),
+            works: screens.iter().map(|s| local(&s.1)).collect(),
             hex: true,
             hover_tool: None,
             pressed_tool: None,
@@ -1303,9 +1308,16 @@ impl Snip {
         let Some(sel) = self.selector.shown() else {
             return Vec::new();
         };
-        let monitor = self.monitor_of(sel.right - 1, sel.bottom - 1);
-        let scale = self.scale_at(sel.right - 1, sel.bottom - 1);
-        crate::snip_paint::toolbar_layout(&sel, &monitor, scale, self.annotator.style_kind())
+        // 排在扣掉工作列的範圍裡：工作列也在最上層，框滿整個螢幕時塞進框裡的工具列會被它蓋住。
+        let (x, y) = (sel.right - 1, sel.bottom - 1);
+        let work = self
+            .monitors
+            .iter()
+            .position(|m| contains(m, x, y))
+            .and_then(|i| self.works.get(i).copied())
+            .unwrap_or_else(|| self.monitor_of(x, y));
+        let scale = self.scale_at(x, y);
+        crate::snip_paint::toolbar_layout(&sel, &work, scale, self.annotator.style_kind())
     }
 
     /// 滑桿拖到 `x`：馬賽克、模糊的數字跟著換（工具列的縮放比例照框的右下角，同 `toolbar`）。

@@ -299,7 +299,7 @@ impl App {
                 SNIP_CLASS,
                 shot,
                 targets.iter().map(|t| t.1).collect(),
-                snip_io::monitors(),
+                snip_io::screens(),
                 self.palette,
                 self.snip_style,
                 self.snip_history.clone(),

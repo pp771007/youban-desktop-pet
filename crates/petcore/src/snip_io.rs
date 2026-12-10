@@ -355,18 +355,33 @@ pub fn pull_onto_screen(a: Area, monitors: &[Area]) -> Area {
 }
 
 pub fn monitors() -> Vec<Area> {
-    unsafe extern "system" fn collect(_: HMONITOR, _: HDC, r: *mut RECT, data: LPARAM) -> BOOL {
-        let out = unsafe { &mut *(data.0 as *mut Vec<Area>) };
-        let r = unsafe { *r };
-        out.push(Area {
+    screens().into_iter().map(|(m, _)| m).collect()
+}
+
+/// 每個螢幕的範圍與扣掉工作列的範圍（虛擬桌面的實體像素）。
+pub fn screens() -> Vec<(Area, Area)> {
+    unsafe extern "system" fn collect(h: HMONITOR, _: HDC, r: *mut RECT, data: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(data.0 as *mut Vec<(Area, Area)>) };
+        let area = |r: RECT| Area {
             left: r.left,
             top: r.top,
             right: r.right,
             bottom: r.bottom,
-        });
+        };
+        let whole = unsafe { *r };
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let work = if unsafe { GetMonitorInfoW(h, &mut info) }.as_bool() {
+            info.rcWork
+        } else {
+            whole
+        };
+        out.push((area(whole), area(work)));
         true.into()
     }
-    let mut out: Vec<Area> = Vec::new();
+    let mut out: Vec<(Area, Area)> = Vec::new();
     unsafe {
         let _ = EnumDisplayMonitors(
             None,
