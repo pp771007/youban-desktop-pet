@@ -2,6 +2,8 @@
 name = "petsettings"
 version.workspace = true
 edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 # 玩家看到的執行檔名。要跟 `petkit::paths::SETTINGS_EXE` 一致。
 [[bin]]
