@@ -57,6 +57,10 @@ const SLIDER_DIP: f32 = 128.0;
 const SLIDER_TRACK_DIP: f32 = 4.0;
 const SLIDER_KNOB_DIP: f32 = 7.0;
 const SLIDER_KNOB_RING_DIP: f32 = 2.0;
+/// 移動工具列的把手：多寬；上面兩直排、三橫排的小點的半徑與間距。
+const MOVE_DIP: f32 = 16.0;
+const MOVE_DOT_DIP: f32 = 1.5;
+const MOVE_DOT_GAP_DIP: f32 = 5.0;
 /// 軌道沒填色那段：同色塊外框，跟工具列底色至少 3:1（不然淺色主題上看不出滑桿有多長）。
 const SLIDER_TRACK_ALPHA: f32 = SWATCH_EDGE_ALPHA;
 /// 顏色是圓形色塊（選中的外面多一圈）；細框讓白色、黑色在哪種底上都看得出來。
@@ -171,6 +175,8 @@ const WHITE: D2D1_COLOR_F = D2D1_COLOR_F {
 /// 工具列上的按鈕。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tool {
+    /// 第一列最左邊的把手：拖著整組工具列搬走（不是按鈕，按了沒事）。
+    Move,
     Mark(Kind),
     Undo,
     Redo,
@@ -199,7 +205,8 @@ impl Tool {
             Tool::Save => Some(Action::Save),
             Tool::Cancel => Some(Action::Cancel),
             Tool::Copy => Some(Action::Copy),
-            Tool::Mark(_)
+            Tool::Move
+            | Tool::Mark(_)
             | Tool::Undo
             | Tool::Redo
             | Tool::Size(_)
@@ -217,6 +224,7 @@ impl Tool {
     /// 滑過去浮出的名稱與按鍵（沒有按鍵就只有名稱）。`kind` 是手上的工具（粗細的名稱跟著它）。
     fn tip(self, pin_key: Option<&str>, kind: Option<Kind>) -> (&'static str, Option<String>) {
         match self {
+            Tool::Move => ("拖著移動工具列", None),
             Tool::Mark(k) => (kind_name(k), Some(k.key().to_string())),
             Tool::Undo => ("復原", Some("Ctrl+Z".into())),
             Tool::Redo => ("重做", Some("Ctrl+Y".into())),
@@ -271,7 +279,8 @@ impl Tool {
             Tool::Copy => Icon::Check,
             Tool::Oval(false) => Icon::Square,
             Tool::Oval(true) => Icon::Ellipse,
-            Tool::Size(_)
+            Tool::Move
+            | Tool::Size(_)
             | Tool::Color(_)
             | Tool::Custom
             | Tool::Look(_)
@@ -303,6 +312,7 @@ fn kind_name(kind: Kind) -> &'static str {
 /// 第一列分三組：標註工具、復原重做、收尾。
 fn main_groups() -> Vec<Vec<Tool>> {
     vec![
+        vec![Tool::Move],
         KINDS.iter().map(|&k| Tool::Mark(k)).collect(),
         vec![Tool::Undo, Tool::Redo],
         vec![Tool::Pin, Tool::Save, Tool::Cancel, Tool::Copy],
@@ -341,13 +351,11 @@ pub struct Row {
 fn row(groups: &[Vec<Tool>], right: f32, top: f32, monitor: &Area, s: f32) -> Row {
     let (button, gap, pad) = (BUTTON_DIP * s, BUTTON_GAP_DIP * s, TOOLBAR_PAD_DIP * s);
     let group_gap = GROUP_GAP_DIP * s;
-    // 滑桿比按鈕長，其他都一樣寬。
-    let wide = |tool: Tool| {
-        if tool == Tool::Slider {
-            SLIDER_DIP * s
-        } else {
-            button
-        }
+    // 滑桿比按鈕長、把手比按鈕窄，其他都一樣寬。
+    let wide = |tool: Tool| match tool {
+        Tool::Slider => SLIDER_DIP * s,
+        Tool::Move => MOVE_DIP * s,
+        _ => button,
     };
     let n: usize = groups.iter().map(Vec::len).sum();
     let width = groups.iter().flatten().map(|&t| wide(t)).sum::<f32>()
@@ -378,6 +386,39 @@ fn row(groups: &[Vec<Tool>], right: f32, top: f32, monitor: &Area, s: f32) -> Ro
         buttons,
         dividers,
     }
+}
+
+/// 拖過的工具列：整組平移 `(dx, dy)`，但不出 `work`；回傳實際移了多少。
+pub fn shift_rows(rows: &mut [Row], (dx, dy): (f32, f32), work: &Area) -> (f32, f32) {
+    let Some(first) = rows.first() else {
+        return (0.0, 0.0);
+    };
+    let mut b = first.panel;
+    for r in &rows[1..] {
+        b.left = b.left.min(r.panel.left);
+        b.top = b.top.min(r.panel.top);
+        b.right = b.right.max(r.panel.right);
+        b.bottom = b.bottom.max(r.panel.bottom);
+    }
+    let fit = |d: f32, lo: f32, hi: f32| d.min(hi).max(lo);
+    let dx = fit(dx, work.left as f32 - b.left, work.right as f32 - b.right);
+    let dy = fit(dy, work.top as f32 - b.top, work.bottom as f32 - b.bottom);
+    let shift = |r: &mut D2D_RECT_F| {
+        r.left += dx;
+        r.right += dx;
+        r.top += dy;
+        r.bottom += dy;
+    };
+    for row in rows {
+        shift(&mut row.panel);
+        for (_, r) in &mut row.buttons {
+            shift(r);
+        }
+        for x in &mut row.dividers {
+            *x += dx;
+        }
+    }
+    (dx, dy)
 }
 
 /// 工具列擺在哪：框的右下方外面；下面放不下就放上面，上面也放不下就放框裡面的右下角。
@@ -831,6 +872,25 @@ impl SnipPainter {
                         rt.FillRoundedRectangle(&round(r, theme::RADIUS_SM * s), &brush);
                     }
                     match tool {
+                        Tool::Move => {
+                            brush.SetColor(&p.text_muted.d2d());
+                            let g = MOVE_DOT_GAP_DIP * s;
+                            for i in [-0.5, 0.5] {
+                                for j in [-1.0, 0.0, 1.0] {
+                                    rt.FillEllipse(
+                                        &D2D1_ELLIPSE {
+                                            point: Vector2 {
+                                                X: cx + i * g,
+                                                Y: cy + j * g,
+                                            },
+                                            radiusX: MOVE_DOT_DIP * s,
+                                            radiusY: MOVE_DOT_DIP * s,
+                                        },
+                                        &brush,
+                                    );
+                                }
+                            }
+                        }
                         Tool::Less | Tool::More => {
                             let color = if disabled { p.text_disabled } else { ink };
                             brush.SetColor(&color.d2d());
@@ -1987,6 +2047,34 @@ unsafe fn grip_handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dragged_toolbar_moves_as_a_whole_and_stays_on_the_screen() {
+        let work = Area {
+            left: 0,
+            top: 0,
+            right: 1600,
+            bottom: 900,
+        };
+        let sel = Area {
+            left: 200,
+            top: 200,
+            right: 900,
+            bottom: 500,
+        };
+        let mut rows = toolbar_layout(&sel, &work, 1.0, Some(Kind::Rect));
+        let before: Vec<f32> = rows.iter().map(|r| r.panel.left).collect();
+        assert_eq!(shift_rows(&mut rows, (50.0, -30.0), &work), (50.0, -30.0));
+        let after: Vec<f32> = rows.iter().map(|r| r.panel.left).collect();
+        assert_eq!(after, before.iter().map(|x| x + 50.0).collect::<Vec<_>>());
+        let (dx, dy) = shift_rows(&mut rows, (-5000.0, 5000.0), &work);
+        assert!(dx < 0.0 && dy > 0.0);
+        for r in &rows {
+            assert!(r.panel.left >= 0.0 && r.panel.bottom <= 900.0);
+        }
+        assert!(rows.iter().any(|r| r.panel.left == 0.0));
+        assert!(rows.iter().any(|r| r.panel.bottom == 900.0));
+    }
 
     #[test]
     fn the_slider_spans_the_whole_range_and_clamps_outside_the_track() {

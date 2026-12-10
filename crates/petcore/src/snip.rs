@@ -645,6 +645,10 @@ pub struct Snip {
     pressed_tool: Option<Tool>,
     /// 游標停在選著的標註的哪個拉點上。
     hover_grip: Option<Grip>,
+    /// 工具列被拖到哪：拖的時候是對哪個框（框改了就回到框旁邊）、平移多少。
+    toolbar_moved: Option<(Area, (f32, f32))>,
+    /// 正在拖工具列：按下去的位置、那時已經平移多少。
+    toolbar_drag: Option<((i32, i32), (f32, f32))>,
     annotator: Annotator,
     mosaic: MosaicCache,
     /// 最近複製、存檔、釘起來的範圍（視窗內座標，新的在前）：逗號往前翻、句號往回翻。
@@ -751,6 +755,8 @@ impl Snip {
             hover_tool: None,
             pressed_tool: None,
             hover_grip: None,
+            toolbar_moved: None,
+            toolbar_drag: None,
             annotator: Annotator::new(style),
             mosaic: MosaicCache::default(),
             history: history.iter().map(local).collect(),
@@ -894,6 +900,8 @@ impl Snip {
                 self.annotator.hover(under);
                 if self.pressed_tool == Some(Tool::Slider) {
                     self.slide_to(x);
+                } else if self.pressed_tool == Some(Tool::Move) {
+                    self.drag_toolbar(x, y);
                 } else if self.annotator.grabbing() {
                     self.annotator.drag_to((x as f32, y as f32));
                     self.annotator
@@ -958,6 +966,13 @@ impl Snip {
                             SetCapture(self.hwnd);
                         }
                     }
+                    // 按在把手上：拖著整組工具列走。
+                    Some(Tool::Move) => {
+                        self.toolbar_drag = Some(((x, y), self.toolbar_offset()));
+                        unsafe {
+                            SetCapture(self.hwnd);
+                        }
+                    }
                     Some(_) => {}
                     None => {
                         self.annotator.deselect();
@@ -976,6 +991,11 @@ impl Snip {
                 match self.pressed_tool.take() {
                     Some(Tool::Slider) => {
                         self.slide_to(x);
+                        None
+                    }
+                    Some(Tool::Move) => {
+                        self.drag_toolbar(x, y);
+                        self.toolbar_drag = None;
                         None
                     }
                     Some(tool) if self.tool_at(x, y) == Some(tool) => self.press(tool),
@@ -1155,7 +1175,7 @@ impl Snip {
             Tool::Less | Tool::More => {
                 ann.step_amount(tool == Tool::More, &self.shot.image, &mut self.mosaic);
             }
-            Tool::Amount | Tool::Slider => {}
+            Tool::Move | Tool::Amount | Tool::Slider => {}
             Tool::Color(i) => {
                 ann.style.color = i;
                 ann.recolor_selected();
@@ -1262,6 +1282,8 @@ impl Snip {
         let shape = if self.hover_tool == Some(Tool::Amount) {
             // 數字本身不能按，只能滾。
             IDC_ARROW
+        } else if self.hover_tool == Some(Tool::Move) || self.pressed_tool == Some(Tool::Move) {
+            IDC_SIZEALL
         } else if self.hover_tool.is_some() {
             IDC_HAND
         } else if let Some(g) = grip {
@@ -1300,14 +1322,46 @@ impl Snip {
         })
     }
 
-    /// 工具列擺在哪裡（選好了才有）。
+    /// 工具列擺在哪裡（選好了才有；拖過就照拖到的位置）。
     fn toolbar(&self) -> Vec<Row> {
-        if !self.selector.has_selection() {
-            return Vec::new();
-        }
-        let Some(sel) = self.selector.shown() else {
+        let Some((sel, work, mut rows)) = self.toolbar_at_frame() else {
             return Vec::new();
         };
+        if let Some((moved_for, offset)) = self.toolbar_moved
+            && moved_for == sel
+        {
+            crate::snip_paint::shift_rows(&mut rows, offset, &work);
+        }
+        rows
+    }
+
+    /// 現在的框拖過工具列的話，平移了多少。
+    fn toolbar_offset(&self) -> (f32, f32) {
+        match (self.toolbar_moved, self.selector.shown()) {
+            (Some((moved_for, offset)), Some(sel)) if moved_for == sel => offset,
+            _ => (0.0, 0.0),
+        }
+    }
+
+    /// 拖著把手到 `(x, y)`：整組工具列跟著走（不出螢幕扣掉工作列的範圍）。
+    fn drag_toolbar(&mut self, x: i32, y: i32) {
+        let Some(((x0, y0), from)) = self.toolbar_drag else {
+            return;
+        };
+        let Some((sel, work, mut rows)) = self.toolbar_at_frame() else {
+            return;
+        };
+        let want = (from.0 + (x - x0) as f32, from.1 + (y - y0) as f32);
+        let got = crate::snip_paint::shift_rows(&mut rows, want, &work);
+        self.toolbar_moved = Some((sel, got));
+    }
+
+    /// 工具列排在框旁邊的位置（還沒拖過的樣子），連同框與它所在螢幕扣掉工作列的範圍。
+    fn toolbar_at_frame(&self) -> Option<(Area, Area, Vec<Row>)> {
+        if !self.selector.has_selection() {
+            return None;
+        }
+        let sel = self.selector.shown()?;
         // 排在扣掉工作列的範圍裡：工作列也在最上層，框滿整個螢幕時塞進框裡的工具列會被它蓋住。
         let (x, y) = (sel.right - 1, sel.bottom - 1);
         let work = self
@@ -1317,7 +1371,9 @@ impl Snip {
             .and_then(|i| self.works.get(i).copied())
             .unwrap_or_else(|| self.monitor_of(x, y));
         let scale = self.scale_at(x, y);
-        crate::snip_paint::toolbar_layout(&sel, &work, scale, self.annotator.style_kind())
+        let rows =
+            crate::snip_paint::toolbar_layout(&sel, &work, scale, self.annotator.style_kind());
+        Some((sel, work, rows))
     }
 
     /// 滑桿拖到 `x`：馬賽克、模糊的數字跟著換（工具列的縮放比例照框的右下角，同 `toolbar`）。
