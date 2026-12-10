@@ -170,6 +170,9 @@ pub struct Features {
     pub weather: bool,
     /// 預設關：會開程式、搬視窗。
     pub workspaces: bool,
+    /// 截圖（連同釘圖）。做在核心裡、不是模組：關掉 = 放掉它的快捷鍵、右鍵選單不放它；
+    /// 已經釘在畫面上的圖不收。
+    pub snip: bool,
 }
 
 impl Default for Features {
@@ -181,6 +184,7 @@ impl Default for Features {
             relay: true,
             weather: false,
             workspaces: false,
+            snip: true,
         }
     }
 }
@@ -447,6 +451,7 @@ mod tests {
                 relay: true,
                 weather: false,
                 workspaces: false,
+                snip: true,
             }
         );
         let c: Config = serde_json::from_str(r#"{ "roam": "nearby" }"#).unwrap();

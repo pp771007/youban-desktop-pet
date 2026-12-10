@@ -53,7 +53,7 @@ const UPDATE_BUSY = ['checking', 'downloading'];
 const DEFAULT_PAGE = 'pets';
 const LAST_PAGE_KEY = 'lastPage';
 /** 功能開關：設定檔 features 的欄位 → 名稱與它的頁面（側邊欄「功能」那一組）。 */
-const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['workspaces', '工作區', 'workspaces'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather']];
+const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['workspaces', '工作區', 'workspaces'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather'], ['snip', '截圖', 'snip']];
 /** 天氣的資料來源（`petkit::weather::Source`）；名稱也是頁尾標出處用的。 */
 const WEATHER_SOURCES = [['openMeteo', 'Open-Meteo'], ['cwa', '中央氣象署']];
 /** 天氣的分類（`petkit::weather::Sky`）→ 圖示與名稱；圖示跟桌寵框上的同一套（`weather_module::sky_icon`）。 */
@@ -2495,8 +2495,9 @@ function hotkeyRow(key, title, desc) {
 }
 
 function renderSnip(page) {
+  if (featureOff(page, 'snip')) return;
   page.append(h('div', { class: 'page-head' },
-    h('h1', {}, '截圖'),
+    featureTitle('snip'),
     h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => invoke('send_core', { command: { cmd: 'snip' } }) }, icon('screenshot'), '截圖')));
   page.append(subSection('快捷鍵', h('div', { class: 'card' },
     hotkeyRow('snipKey', '截圖快捷鍵'),

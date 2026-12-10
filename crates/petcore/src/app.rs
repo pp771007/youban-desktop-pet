@@ -2078,25 +2078,28 @@ impl App {
             },
         );
         // 「截圖｜立即｜3 秒後」：點名稱打開設定頁，跟天氣、視窗歸位那幾行一樣。
-        entries.splice(
-            2..2,
-            [
-                Item::keyed(
-                    MENU_SNIP_SETTINGS,
-                    "截圖",
-                    Icon::Screenshot,
-                    self.config.snip_key.map(|k| k.to_string()),
-                ),
-                Item::beside(MENU_SNIP, "立即", Some(Icon::Screenshot)),
-                Item::beside(
-                    MENU_SNIP_LATER,
-                    format!("{SNIP_DELAY_SECS} 秒後"),
-                    Some(Icon::Clock),
-                ),
-            ],
-        );
-        let after_snip = 5;
+        let snip_row = [
+            Item::keyed(
+                MENU_SNIP_SETTINGS,
+                "截圖",
+                Icon::Screenshot,
+                self.config.snip_key.map(|k| k.to_string()),
+            ),
+            Item::beside(MENU_SNIP, "立即", Some(Icon::Screenshot)),
+            Item::beside(
+                MENU_SNIP_LATER,
+                format!("{SNIP_DELAY_SECS} 秒後"),
+                Some(Icon::Clock),
+            ),
+        ];
+        let after_snip = if self.config.features.snip {
+            entries.splice(2..2, snip_row);
+            5
+        } else {
+            2
+        };
         // 釘圖全部藏著時：快捷鍵沒設或忘了是哪個，從這裡也叫得回來。
+        // 截圖關掉時也留著：藏起釘圖的快捷鍵跟著放掉了，只剩這裡叫得回來。
         let hidden = self.hidden_pins();
         if hidden > 0 {
             entries.insert(
@@ -2105,7 +2108,8 @@ impl App {
                     MENU_SHOW_PINS,
                     format!("叫回釘圖（{hidden} 張）"),
                     Icon::Eye,
-                    self.config.pins_hide_key.map(|k| k.to_string()),
+                    self.live_hotkey(self.config.pins_hide_key)
+                        .map(|k| k.to_string()),
                 ),
             );
         }

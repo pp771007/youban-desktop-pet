@@ -430,7 +430,8 @@ impl App {
             MENU_PIN_HIDE_ALL,
             "全部藏起來",
             Icon::EyeOff,
-            self.config.pins_hide_key.map(|k| k.to_string()),
+            self.live_hotkey(self.config.pins_hide_key)
+                .map(|k| k.to_string()),
         ));
         if self.pins.len() > 1 {
             entries.push(Item::entry(

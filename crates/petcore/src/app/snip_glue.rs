@@ -117,11 +117,20 @@ extern "system" fn snip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
 
 impl App {
     /// 照設定註冊截圖的全域快捷鍵（設定改了就重來），結果寫給設定程式看（被別的程式佔走的標出來）。
+    /// 設定裡的截圖／釘圖快捷鍵實際有沒有在用：截圖關著時一個都不登記（組合鍵讓給別的程式），
+    /// 選單上也就不標。
+    pub(super) fn live_hotkey(&self, key: Option<Hotkey>) -> Option<Hotkey> {
+        key.filter(|_| self.config.features.snip)
+    }
+
     pub(super) fn sync_hotkeys(&mut self) {
         let wanted = [
-            (HOTKEY_SNIP, self.config.snip_key),
-            (HOTKEY_PIN, self.config.pin_key),
-            (HOTKEY_PINS_HIDE, self.config.pins_hide_key),
+            (HOTKEY_SNIP, self.live_hotkey(self.config.snip_key)),
+            (HOTKEY_PIN, self.live_hotkey(self.config.pin_key)),
+            (
+                HOTKEY_PINS_HIDE,
+                self.live_hotkey(self.config.pins_hide_key),
+            ),
         ];
         if self.hotkeys == Some(wanted) {
             return;
