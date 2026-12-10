@@ -3,18 +3,21 @@
 
 use chrono::{Duration, NaiveDateTime};
 use petkit::config::Config;
-use petkit::focus_status::{FocusStatus, start_label};
+use petkit::focus_status::FocusStatus;
 use petkit::ipc::{CMD_FOCUS_START, CMD_FOCUS_STOP};
 use petkit::reminders::Style;
 
 use crate::bubble::{Card, CardAction};
 use crate::icons::Icon;
-use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Session};
+use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request, Session};
 
 /// 模組代號（設定的功能開關、卡片歸屬都用它）。
 pub const ID: &str = "focus";
 const MENU_START: u32 = 1;
 const MENU_STOP: u32 = 2;
+/// 選單上「專注」那幾個字：打開專注的設定頁。
+const MENU_SETTINGS: u32 = 3;
+const SETTINGS_PAGE: &str = "focus";
 const CARD_KEY: &str = "focus";
 const TIME_FORMAT: &str = "%H:%M";
 
@@ -238,6 +241,9 @@ impl Module for FocusModule {
         match event {
             ModuleEvent::Menu(MENU_START) => self.start(ctx),
             ModuleEvent::Menu(MENU_STOP) => self.stop(ctx),
+            ModuleEvent::Menu(MENU_SETTINGS) => ctx.out.push(Request::OpenSettings {
+                page: SETTINGS_PAGE,
+            }),
             ModuleEvent::Command(v) => match v["cmd"].as_str() {
                 Some(CMD_FOCUS_START) if self.phase == Phase::Idle => self.start(ctx),
                 Some(CMD_FOCUS_STOP) => self.stop(ctx),
@@ -265,10 +271,21 @@ impl Module for FocusModule {
     }
 
     fn menu(&self, now: NaiveDateTime, config: &Config) -> Vec<MenuRow> {
-        vec![MenuRow::One(match self.status() {
-            None => (MENU_START, start_label(config.focus_minutes), Icon::Clock),
-            Some(s) => (MENU_STOP, s.stop_label(now), Icon::Stop),
-        })]
+        // 「專注（25 分）｜開始」；專注中「專注（還剩 12 分）｜停止」。
+        let (title, choice) = match self.status() {
+            None => (
+                format!("專注（{} 分）", config.focus_minutes),
+                (MENU_START, "開始".to_owned(), Some(Icon::Clock)),
+            ),
+            Some(s) => (
+                format!("專注（{}）", s.left_label(now)),
+                (MENU_STOP, "停止".to_owned(), Some(Icon::Stop)),
+            ),
+        };
+        vec![MenuRow::Choices {
+            item: (MENU_SETTINGS, title, Icon::Tomato),
+            choices: vec![choice],
+        }]
     }
 
     fn session(&self, now: NaiveDateTime) -> Option<Session> {
@@ -292,7 +309,6 @@ impl Module for FocusModule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::Request;
     use chrono::NaiveDate;
 
     fn at(h: u32, m: u32) -> NaiveDateTime {
@@ -319,6 +335,31 @@ mod tests {
             None => f.tick(&mut ctx),
         }
         out
+    }
+
+    #[test]
+    fn the_menu_row_starts_or_stops_and_its_title_opens_the_focus_settings() {
+        let config = Config {
+            focus_minutes: 25,
+            ..Config::default()
+        };
+        let mut f = FocusModule::default();
+        let now = at(9, 0);
+        let row = |f: &FocusModule| match f.menu(now, &config).pop() {
+            Some(MenuRow::Choices { item, choices }) => (item.0, item.1, choices[0].0),
+            _ => panic!("focus menu row missing"),
+        };
+        let (title_id, title, choice) = row(&f);
+        assert_eq!((title.as_str(), choice), ("專注（25 分）", MENU_START));
+        assert_eq!(
+            step(&mut f, &config, now, Some(ModuleEvent::Menu(title_id))),
+            [Request::OpenSettings {
+                page: SETTINGS_PAGE
+            }]
+        );
+        step(&mut f, &config, now, Some(ModuleEvent::Menu(choice)));
+        let (_, title, choice) = row(&f);
+        assert_eq!((title.as_str(), choice), ("專注（還剩 25 分）", MENU_STOP));
     }
 
     fn card_titles(reqs: &[Request]) -> Vec<String> {

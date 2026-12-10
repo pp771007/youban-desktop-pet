@@ -1031,7 +1031,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             key: None,
         }),
         Entry::Separator,
-        Item::entry(4, "開始專注 25 分鐘", Icon::Clock),
+        Item::entry(31, "專注（25 分）", Icon::Tomato),
+        Item::beside(4, "開始", Some(Icon::Clock)),
         Item::entry(30, "提醒", Icon::Bell),
         Item::beside(5, "新增", Some(Icon::Plus)),
         Item::entry(28, "天氣", Icon::CloudSun),
@@ -1098,13 +1099,13 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     for palette in [&theme::LIGHT, &theme::DARK] {
         for (entries, hover) in [
             (main.clone(), Some(5)),
-            (main.clone(), Some(12)),
+            (main.clone(), Some(13)),
             // 字前面有圖示的小按鈕（視窗歸位的「記住」）滑過的樣子。
-            (main.clone(), Some(15)),
+            (main.clone(), Some(16)),
             // 能點的一行（截圖）後面的小按鈕滑過：只亮小按鈕，那一行不亮。
             (main.clone(), Some(3)),
             // 滑過能點的名稱（天氣）：整行亮、小按鈕照舊只有外框。
-            (main.clone(), Some(11)),
+            (main.clone(), Some(12)),
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
             (hidden.clone(), Some(1)),

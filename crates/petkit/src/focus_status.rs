@@ -1,6 +1,6 @@
-//! 專注進行到哪：核心寫、設定程式讀（設定的專注頁要跟右鍵選單一樣顯示「停止專注」）；
+//! 專注進行到哪：核心寫、設定程式讀（設定的專注頁要顯示「停止專注（還剩幾分）」）；
 //! 核心重開時也從這裡接著倒數。
-//! 選單與設定的按鈕文字都從這裡出，兩邊才不會各寫各的。
+//! 選單與設定都要講的「還剩幾分」從這裡出，兩邊才不會各寫各的。
 
 use std::{fs, io, path::Path};
 
@@ -61,15 +61,16 @@ impl FocusStatus {
         (self.secs_left(now) + 59) / 60
     }
 
-    pub fn stop_label(&self, now: NaiveDateTime) -> String {
+    /// 「還剩 12 分」，休息中是「休息還剩 3 分」。
+    pub fn left_label(&self, now: NaiveDateTime) -> String {
         format!(
-            "停止專注（{}還剩 {} 分）",
+            "{}還剩 {} 分",
             if self.focusing { "" } else { "休息" },
             self.minutes_left(now)
         )
     }
-}
 
-pub fn start_label(focus_minutes: u32) -> String {
-    format!("開始專注（{focus_minutes} 分）")
+    pub fn stop_label(&self, now: NaiveDateTime) -> String {
+        format!("停止專注（{}）", self.left_label(now))
+    }
 }

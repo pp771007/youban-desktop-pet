@@ -1965,7 +1965,7 @@ function renderFocus(page) {
   ]));
 }
 
-/** 沒在專注是「開始專注」，專注／休息中跟右鍵選單一樣是「停止專注（還剩幾分）」。 */
+/** 沒在專注是「開始專注」，專注／休息中是「停止專注（還剩幾分）」（還剩幾分跟右鍵選單同一份）。 */
 function focusButton() {
   const send = async (cmd) => { await invoke('send_core', { command: { cmd } }); await refreshFocus(); };
   return state.focusStopLabel
