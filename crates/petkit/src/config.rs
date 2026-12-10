@@ -373,7 +373,32 @@ fn hm((h, m): (u32, u32)) -> NaiveTime {
 impl Config {
     /// 檔案不存在 → 預設值；檔案壞掉 → 回傳錯誤，讓呼叫端決定（不要默默蓋掉使用者的設定）。
     pub fn load(path: &Path) -> io::Result<Self> {
-        load_json(path)
+        let mut c: Self = load_json(path)?;
+        c.drop_repeated_hotkeys();
+        Ok(c)
+    }
+
+    /// 柚伴自己的快捷鍵，照登記的順序（同一組鍵只登記得到第一個）。
+    fn hotkeys_mut(&mut self) -> [&mut Option<Hotkey>; 4] {
+        [
+            &mut self.snip_key,
+            &mut self.pin_key,
+            &mut self.pins_hide_key,
+            &mut self.clicker_key,
+        ]
+    }
+
+    /// 同一組鍵出現兩次，後面那個改成不用快捷鍵：新功能的預設鍵補進舊設定檔時，
+    /// 可能剛好是使用者給別的功能設的鍵（設定程式本身不讓人設成一樣）。
+    fn drop_repeated_hotkeys(&mut self) {
+        let mut seen = Vec::new();
+        for key in self.hotkeys_mut() {
+            match *key {
+                Some(k) if seen.contains(&k) => *key = None,
+                Some(k) => seen.push(k),
+                None => {}
+            }
+        }
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -521,6 +546,19 @@ mod tests {
             c.roam,
             Roam::Screen,
             "the removed 'nearby' choice reads as the whole screen"
+        );
+    }
+
+    #[test]
+    fn an_old_file_whose_snip_key_is_f2_does_not_hand_f2_to_the_clicker_too() {
+        let path = std::env::temp_dir().join(format!("petkit-dup-{}.json", std::process::id()));
+        fs::write(&path, r#"{ "snipKey": "F2" }"#).unwrap();
+        let c = Config::load(&path).unwrap();
+        let _ = fs::remove_file(path);
+        assert_eq!(c.snip_key, Hotkey::parse("F2"));
+        assert_eq!(
+            c.clicker_key, None,
+            "the clicker's default F2 is already the snip key"
         );
     }
 

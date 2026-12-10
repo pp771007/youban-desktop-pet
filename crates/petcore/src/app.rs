@@ -3614,11 +3614,7 @@ impl App {
         if old.color_scheme != self.config.color_scheme {
             self.refresh_palette();
         }
-        // 正在「一直點」時關掉功能或改了點法：停下來，免得照舊的設定點個不停。
-        if !self.config.features.clicker
-            || crate::clicker::Plan::from_config(&old)
-                != crate::clicker::Plan::from_config(&self.config)
-        {
+        if crate::clicker::must_stop(&old, &self.config) {
             self.clicker.stop();
         }
         self.sync_hotkeys();
