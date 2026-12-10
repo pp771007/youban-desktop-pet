@@ -9,10 +9,11 @@
 //! 放大鏡：拉出一個圓，裡面是圓心附近放大的樣子。步驟編號：點一下放一個 1、2、3…（拖著可以挪位置）。
 //! 文字：點一下開始打（輸入法組字中的字畫在原地），Enter、Esc 或點別的地方打完；只有一行。
 //!
-//! 點到畫好的標註就選起來（游標停上去先圍一圈虛線）：拖著搬、Delete 刪、點粗細、顏色（文字還有樣子）就改它；
+//! 剛畫好的標註直接是選著的；之前畫的點一下選起來（游標停上去先圍一圈虛線）。
+//! 選著的：拖著搬、Delete 刪、點粗細、顏色（文字還有樣子）就改它；
 //! 框形的（框、圈、馬賽克、模糊、聚光燈、放大鏡）四角四邊有拉點，拖著改寬高。
-//! Esc、右鍵、點別處放開。在文字上連點兩下回去改字。
-//! 馬賽克的格子、模糊的程度不分三段，用數字調（工具列的 − 數字 +）。
+//! Esc、右鍵、點別處放開（在別處按下去就是畫下一筆）。在文字上連點兩下回去改字。
+//! 馬賽克的格子、模糊的程度不分三段，用數字調（工具列的「− 滑桿 + 數字」）。
 //! 沒拿工具時什麼標註都選得到；拿著工具時只選得到同一個工具畫的（拿箭頭從框邊開始畫不會抓到框），
 //! 筆和螢光筆不選（筆畫很密，一選就畫不下去）；按著 Ctrl 不選，直接在上面畫。
 //! 搬、刪、改跟畫一樣可以復原（復原記的是整份標註的前一個樣子）。
@@ -1021,8 +1022,10 @@ impl Annotator {
         self.drawing = None;
     }
 
+    /// 畫好一筆：留下來並選著它，工具列第二排、拉點馬上對著它（不用再點一下才能調）。
     fn add(&mut self, m: Mark) {
         self.change(|marks| marks.push(m));
+        self.selected = Some(self.marks.len() - 1);
     }
 }
 
@@ -1514,6 +1517,26 @@ mod tests {
             Shape::Rect { a, b } => Some((a, b)),
             _ => None,
         })
+    }
+
+    #[test]
+    fn a_mark_just_drawn_is_picked_so_the_style_row_changes_it() {
+        let image = Image {
+            width: 64,
+            height: 64,
+            pixels: vec![0; 64 * 64 * 4],
+        };
+        let mut a = picked(Kind::Mosaic);
+        drag(&mut a, (0.0, 0.0), (40.0, 40.0));
+        assert!(a.has_selection());
+        a.set_amount_to(2, &image, &mut MosaicCache::default());
+        let block = a.marks().find_map(|m| match &m.shape {
+            Shape::Mosaic { block, .. } => Some(*block),
+            _ => None,
+        });
+        assert_eq!(block, Some(2));
+        a.down((50.0, 50.0), 1.0);
+        assert!(!a.has_selection(), "drawing the next one lets it go");
     }
 
     #[test]
