@@ -260,6 +260,15 @@ fn sample_rain(wet: &[(usize, u8)], past: usize) -> HourlyRain {
 }
 
 /// 框選畫面的假底圖：桌面底色上一個淺色視窗（標題列、側欄、按鈕、幾行字的色條）。
+fn saved_card() -> Card {
+    Card::Info {
+        title: "幫你存好囉～".into(),
+        detail: None,
+        tone: crate::bubble::Tone::Success,
+        link: Some("打開「Desktop」資料夾".into()),
+    }
+}
+
 fn snip_backdrop(w: i32, h: i32) -> crate::snip_io::Image {
     let mut px = vec![0u8; (w * h) as usize * BYTES_PER_PIXEL];
     let mut fill = |l: i32, t: i32, r: i32, b: i32, (cr, cg, cb): (u8, u8, u8)| {
@@ -721,6 +730,9 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         ),
         (Card::success("已把 12 個視窗放回原位", Some("2 個需要以系統管理員身分執行柚伴才能移動".into())), None),
         (Card::warning("這隻桌寵讀不進來", Some("缺少站姿圖：frames/ 裡至少要有一張 idle_01.png".into())), None),
+        // 截圖快速存檔：底下一顆鈕打開資料夾；第二張滑過那顆鈕（上面那區的鈕依序是 ✕、它、整個框）。
+        (saved_card(), None),
+        (saved_card(), Some(1)),
         (Card::Speech { text: "嗯？".into() }, None),
         (Card::Speech { text: "已經連續用電腦 50 分鐘了，起來走走吧".into() }, None),
         (Card::Speech { text: "早安！今天也一起加油吧。昨天睡得好嗎？我做了一個很長很長的夢，夢到一大片橘子園，還有溫泉可以泡，真想再睡一次".into() }, None),
@@ -740,6 +752,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
                     icon: Icon::MessageDots,
                     ..
                 } | Card::NoticeList { .. }
+                    | Card::Info { link: Some(_), .. }
             );
             let speech = matches!(card, Card::Speech { .. });
             let shown = Some(Shown { id: 1, card, opens });

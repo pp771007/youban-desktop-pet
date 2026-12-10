@@ -256,6 +256,7 @@ impl WeatherModule {
                             title: error_line(error).to_owned(),
                             detail: None,
                             tone: Tone::Warning,
+                            link: None,
                         },
                     );
                     if !want.scheduled {

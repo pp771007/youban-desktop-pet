@@ -156,6 +156,10 @@ pub enum Card {
         title: String,
         detail: Option<String>,
         tone: Tone,
+        /// 字底下一顆小一號的次要鈕（箭頭在後），點了跟點框本身一樣（`Press::Open`）：
+        /// 框點得下去時，讓人看得出來點了會做什麼。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
     },
     /// 桌寵講的話：沒有圖示，寬度跟著字數，右邊一顆跟提示框一樣倒數的 ✕；點 ✕ 或框本身都收掉（`Dismiss`）。
     Speech { text: String },
@@ -189,6 +193,7 @@ impl Card {
             title: title.into(),
             detail,
             tone: Tone::Success,
+            link: None,
         }
     }
 
@@ -197,6 +202,7 @@ impl Card {
             title: title.into(),
             detail,
             tone: Tone::Warning,
+            link: None,
         }
     }
 }
@@ -1336,14 +1342,26 @@ impl CardPainter {
                 title,
                 detail,
                 tone,
+                link,
             } => {
                 let (t, _, title_h) = self.text(title, &body_bold, text_w, None)?;
                 let detail_layout = match detail {
                     Some(d) => Some(self.text(d, &caption, text_w, None)?),
                     None => None,
                 };
+                let link_layout = match link {
+                    Some(l) => Some((l, self.text(l, &caption, text_w, Some(1.0))?)),
+                    None => None,
+                };
                 let gap = theme::SPACE_1 * s;
-                let block_h = title_h + detail_layout.as_ref().map_or(0.0, |(_, _, h)| gap + h);
+                // 鈕是字高加上下各一個 `SPACE_1`，跟上面的字再隔一個 `SPACE_2`。
+                let chip_pad = theme::SPACE_1 * s;
+                let link_gap = theme::SPACE_2 * s;
+                let block_h = title_h
+                    + detail_layout.as_ref().map_or(0.0, |(_, _, h)| gap + h)
+                    + link_layout
+                        .as_ref()
+                        .map_or(0.0, |(_, (_, _, h))| link_gap + h + chip_pad * 2.0);
                 // 文字比圖示矮時，整塊文字跟圖示垂直置中。
                 let mut ty = y + ((tile_size - block_h) / 2.0).max(0.0);
                 let (from, top) = (texts.len(), ty);
@@ -1367,6 +1385,28 @@ impl CardPainter {
                         Ink::Muted,
                     ));
                     ty += dh;
+                }
+                if let Some((label, (_, w, h))) = link_layout {
+                    ty += link_gap;
+                    let bottom = ty + h + chip_pad * 2.0;
+                    buttons.push(Button {
+                        rect: D2D_RECT_F {
+                            left: text_left,
+                            top: ty,
+                            right: text_left + chip_width(w, s),
+                            bottom,
+                        },
+                        label: label.clone(),
+                        press: Press::Open {
+                            top: zone == Zone::Top,
+                        },
+                        look: Look::Chip {
+                            icon: Icon::ChevronRight,
+                            trailing: true,
+                        },
+                        clip: None,
+                    });
+                    ty = bottom;
                 }
                 mark(top, ty, from, &texts);
                 y = ty.max(tile_rect.bottom);

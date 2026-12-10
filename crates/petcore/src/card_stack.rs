@@ -35,7 +35,9 @@ impl Showing {
     pub fn of(card: &Card) -> Self {
         let merge = match card {
             Card::Notice { .. } => true,
-            Card::Info { tone, detail, .. } => *tone == Tone::Success && detail.is_none(),
+            Card::Info {
+                tone, detail, link, ..
+            } => *tone == Tone::Success && detail.is_none() && link.is_none(),
             _ => false,
         };
         Self {
