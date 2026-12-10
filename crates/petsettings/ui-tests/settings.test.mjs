@@ -227,7 +227,11 @@ function mockBackend(tokens) {
     workspace_hints: () => structuredClone(db.workspaceHints),
     // 拿得到圖示的只有記事本（真的向系統要，見 src/app_icons.rs）。
     workspace_icons: ({ items }) => Object.fromEntries(items.filter((i) => i.exe?.endsWith('notepad.exe')).map((i) => [i.id, png])),
-    capture_windows: () => structuredClone(db.captured),
+    // 核心掃之前先認領一次，綁定有變就寫 workspace-state.json，畫面會跟著重讀工作區（抽屜還開著）。
+    capture_windows: () => {
+      dataChanged('workspaces');
+      return structuredClone(db.captured);
+    },
     claude_sessions: () => [{ id: 's-new', title: '修登入', modified: Date.parse('2026-12-03T10:00:00') }, { id: 's-old', title: '', modified: Date.parse('2026-12-01T10:00:00') }],
     pick_path: ({ folder }) => (folder ? 'D:\\Repos\\other' : 'C:\\Tools\\tool.exe'),
   };

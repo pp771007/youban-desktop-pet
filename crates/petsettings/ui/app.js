@@ -1426,10 +1426,20 @@ const CONFIRM_NAMES_SHOWN = 3;
 
 const newId = () => (crypto.randomUUID && crypto.randomUUID()) || `${Date.now()}${Math.random()}`;
 
+/** 改一套工作區之前照 id 拿現在這份：核心寫記錄檔時畫面會整份重讀（`RELOADERS.workspaces`，掃視窗時就會），
+ * 抽屜或確認框開著的時候手上那份已經不是存檔會存的那份，改它等於沒改。被刪掉了是 `undefined`。 */
+const liveWorkspace = (ws) => state.workspaces.list.find((w) => w.id === ws.id);
+/** 要改的那套已經不在了（別的地方刪掉）：關掉抽屜說一聲。 */
+function workspaceGone() {
+  closeEditor();
+  render();
+  toast('這個工作區已經刪掉了');
+}
+
 /** 工作區沒取名時叫什麼：跟檔案總管的「新增資料夾」一樣，名字被用掉了就接「(2)」「(3)」。`self` 是正在改名的那套（不算重複）。 */
 const UNNAMED_WORKSPACE = '新增工作區';
 function unnamedWorkspace(self = null) {
-  const taken = new Set(state.workspaces.list.filter((w) => w !== self).map((w) => w.name));
+  const taken = new Set(state.workspaces.list.filter((w) => w.id !== self?.id).map((w) => w.name));
   if (!taken.has(UNNAMED_WORKSPACE)) return UNNAMED_WORKSPACE;
   let n = 2;
   while (taken.has(`${UNNAMED_WORKSPACE} (${n})`)) n += 1;
@@ -1524,8 +1534,10 @@ async function removeChecked(ws, checked) {
   const names = ws.items.filter((i) => checked.has(i.id)).map((i) => i.title);
   const shown = names.slice(0, CONFIRM_NAMES_SHOWN).join('、') + (names.length > CONFIRM_NAMES_SHOWN ? '…' : '');
   if (!await confirmDialog({ title: `刪除 ${names.length} 項？`, detail: shown, confirm: '刪除' })) return;
-  ws.items = ws.items.filter((i) => !checked.has(i.id));
-  for (const i of ws.items) if (checked.has(i.tabOf)) i.tabOf = null;
+  const cur = liveWorkspace(ws);
+  if (!cur) return workspaceGone();
+  cur.items = cur.items.filter((i) => !checked.has(i.id));
+  for (const i of cur.items) if (checked.has(i.tabOf)) i.tabOf = null;
   checked.clear();
   await saveWorkspaces();
   render();
@@ -1701,8 +1713,10 @@ async function openCapture(ws) {
   openDrawer((drawer) => {
     const valid = () => picked.size > 0;
     const save = async () => {
-      const chosen = placeTabs(ws, found.filter((c) => picked.has(c.id)), found, matched);
-      if (ws) ws.items.push(...chosen);
+      const cur = ws && liveWorkspace(ws);
+      if (ws && !cur) return workspaceGone();
+      const chosen = placeTabs(cur, found.filter((c) => picked.has(c.id)), found, matched);
+      if (cur) cur.items.push(...chosen);
       else state.workspaces.list.push({ id: newId(), name: name.trim() || unnamedWorkspace(), items: chosen });
       await saveWorkspaces();
       closeEditor();
@@ -1776,7 +1790,9 @@ function openWorkspaceEdit(ws) {
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn btn-ghost', onclick: closeEditor }, '取消'),
         h('button', { id: 'ws-rename-save', class: 'btn btn-primary', onclick: async () => {
-          ws.name = name.trim() || unnamedWorkspace(ws);
+          const cur = liveWorkspace(ws);
+          if (!cur) return workspaceGone();
+          cur.name = name.trim() || unnamedWorkspace(cur);
           await saveWorkspaces();
           closeEditor();
           render();
@@ -1844,15 +1860,20 @@ async function openItemEdit(ws, original, isNew) {
     const save = async () => {
       d.title = d.title.trim();
       if (!tab()) d.tabOf = null;
-      if (isNew) ws.items.push(d);
-      else ws.items[ws.items.findIndex((i) => i.id === d.id)] = d;
+      const cur = liveWorkspace(ws);
+      if (!cur) return workspaceGone();
+      const at = cur.items.findIndex((i) => i.id === d.id);
+      if (at >= 0) cur.items[at] = d;
+      else cur.items.push(d);
       await saveWorkspaces();
       closeEditor();
       render();
     };
     const remove = async () => {
-      ws.items = ws.items.filter((i) => i.id !== d.id);
-      for (const i of ws.items) if (i.tabOf === d.id) i.tabOf = null;
+      const cur = liveWorkspace(ws);
+      if (!cur) return workspaceGone();
+      cur.items = cur.items.filter((i) => i.id !== d.id);
+      for (const i of cur.items) if (i.tabOf === d.id) i.tabOf = null;
       await saveWorkspaces();
       closeEditor();
       render();
