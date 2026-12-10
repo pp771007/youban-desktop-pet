@@ -58,7 +58,7 @@ const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視�
 const WEATHER_SOURCES = [['openMeteo', 'Open-Meteo'], ['cwa', '中央氣象署']];
 /** 天氣的分類（`petkit::weather::Sky`）→ 圖示與名稱；圖示跟桌寵框上的同一套（`weather_module::sky_icon`）。 */
 const SKIES = { clear: ['sun', '晴'], partlyCloudy: ['cloud-sun', '晴時多雲'], cloudy: ['cloud', '多雲'], fog: ['cloud-fog', '有霧'], rain: ['cloud-rain', '有雨'], thunder: ['cloud-lightning', '雷雨'], snow: ['snowflake', '下雪'] };
-/** 天氣抓不到的原因（`petkit::weather::FetchError`）→ 接下來怎麼辦。授權碼的在「更多設定」裡改。 */
+/** 天氣抓不到的原因（`petkit::weather::FetchError`）→ 接下來怎麼辦。授權碼在「資料來源」那一段改。 */
 /** 天氣頁上面預報的分頁；桌寵講明天的框點進來停在明天（`WEATHER_TOMORROW_PAGE`）。 */
 const FORECAST_DAYS = [['today', '今天'], ['tomorrow', '明天']];
 const WEATHER_TOMORROW_PAGE = 'weather-tomorrow';
@@ -73,7 +73,7 @@ const RAIN_LABEL_SPACE = 16;
 /** 降雨長條最寬幾 px（圖表規範：長條不塞滿那一格），以及圖大概多寬（卡片 720 減左右內距）。 */
 const RAIN_BAR_MAX_PX = 24;
 const FORECAST_CHART_PX = 672;
-const FORECAST_ERRORS = { network: '連不上天氣資料，等一下會自己再試', noKey: '還沒填氣象署的授權碼（在「更多設定」）', badKey: '氣象署的授權碼不對（在「更多設定」換一把）', badData: '天氣資料怪怪的，等一下會自己再試' };
+const FORECAST_ERRORS = { network: '連不上天氣資料，等一下會自己再試', noKey: '還沒填氣象署的授權碼（在「資料來源」）', badKey: '氣象署的授權碼不對（在「資料來源」換一把）', badData: '天氣資料怪怪的，等一下會自己再試' };
 /** 工作區每一項開好之後的樣子（`petkit::workspace::WindowState`）；一般的不在清單上標。 */
 const WINDOW_STATES = [['normal', '一般'], ['maximized', '最大化'], ['minimized', '縮小']];
 /** 傳話紀錄空著時給的例子。 */
@@ -128,8 +128,6 @@ const state = {
   forecast: null,
   /** 預報看哪一天（`FORECAST_DAYS`）。 */
   weatherDay: 'today',
-  /** 各頁「更多設定」是不是打開的（頁面 id → true）。 */
-  moreOpen: {},
   /** 柚伴註冊不到的快捷鍵（`hotkey_status`）。 */
   hotkeyStatus: [],
   /** 正在錄哪一個快捷鍵（設定檔欄位名），沒在錄是 null。 */
@@ -298,6 +296,14 @@ function previewButton(style, title) {
   return h('button', { class: 'btn btn-secondary btn-small', disabled: !state.coreRunning, onclick: () => invoke('send_core', { command: { cmd: 'testReminder', style, title } }) }, icon('play'), '看看樣子');
 }
 
+/**
+ * 頁面裡的一段：標題同時是側邊欄底下的子分類（`renderSubnav` 從畫好的頁面收集），點子分類捲到這一段。
+ * 設定照「在調什麼」分段，不分「常用／不常用」：要找一項設定時看標題就知道在哪一段。
+ */
+function subSection(title, ...children) {
+  return h('section', { class: 'section', 'data-sub': title }, h('h2', {}, title), ...children);
+}
+
 /** 設定列：左邊標題（可帶圖示與一行小字），右邊控制項。 */
 function settingRow(title, control, desc) {
   return h('div', { class: 'setting' },
@@ -437,7 +443,7 @@ function boxesFoot() {
     icon('bell'), '提醒音、「稍後」的時間在「一般」',
     h('button', { class: 'btn btn-ghost btn-small', onclick: async () => {
       await go('general');
-      document.getElementById(BOXES_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      jumpToSub(BOXES_TITLE);
     } }, '去設定', icon('chevron-right')));
 }
 
@@ -945,7 +951,7 @@ function renderPets(page) {
   page.append(h('div', { class: 'page-head' },
     h('h1', {}, '桌寵'),
     segmented(state.sizes.map((s, i) => [s, SIZE_LABELS[i]]), state.config.sizeDip, async (s) => { state.config.sizeDip = s; await saveConfig(); render(); })));
-  page.append(h('div', { class: 'pet-grid' },
+  const grid = h('div', { class: 'pet-grid' },
     state.pets.map((p) => {
       const current = p.id === state.config.pet;
       const busy = state.downloading === p.id;
@@ -980,10 +986,11 @@ function renderPets(page) {
       state.pets[i].editable ? h('button', { class: 'btn btn-secondary btn-small pet-edit', onclick: () => openPetEdit(state.pets[i].id) }, icon('play'), '編輯動作') : null,
       state.pets[i].removable ? h('button', { class: 'btn btn-ghost btn-small pet-remove', onclick: () => removeDownload(state.pets[i]) }, icon('trash-2'), '刪除') : null)),
     h('div', { class: 'pet-cell' },
-      h('button', { class: 'pet-card add', onclick: openNewPet }, h('span', { class: 'add-plus' }, icon('plus')), h('span', { class: 'pet-name' }, '新增桌寵')))));
-  page.append(h('div', { class: 'pets-more' },
-    h('button', { class: 'btn btn-ghost btn-small', onclick: () => invoke('open_pets_dir') }, icon('folder-open'), '打開桌寵資料夾')));
-  page.append(renderBehavior());
+      h('button', { class: 'pet-card add', onclick: openNewPet }, h('span', { class: 'add-plus' }, icon('plus')), h('span', { class: 'pet-name' }, '新增桌寵'))));
+  page.append(subSection('選桌寵', grid,
+    h('div', { class: 'pets-more' },
+      h('button', { class: 'btn btn-ghost btn-small', onclick: () => invoke('open_pets_dir') }, icon('folder-open'), '打開桌寵資料夾'))));
+  page.append(...renderBehavior());
 }
 
 /** 刪掉下載的內建桌寵（卡片留著，變回「下載」）；正在用的那隻先換回預設那隻。 */
@@ -1328,20 +1335,19 @@ function userNameInput() {
 
 function renderBehavior() {
   const set = async (key, value) => { state.config[key] = value; await saveConfig(); render(); };
-  return h('section', { class: 'section' },
-    h('h2', {}, '行為'),
-    h('div', { class: 'card' },
+  return [
+    subSection('個性', h('div', { class: 'card' },
       settingRow('名字', petNameInput()),
       settingRow('怎麼叫你', userNameInput()),
       settingRow('活潑程度', segmented(ACTIVITY_CHOICES, state.config.activity, (v) => set('activity', v))),
-      settingRow('講話', segmented(TALK_CHOICES, state.config.talk, (v) => set('talk', v)))),
-    moreSettings('pets', '活動範圍、睡覺、站到視窗上、全螢幕', [
+      settingRow('講話', segmented(TALK_CHOICES, state.config.talk, (v) => set('talk', v))))),
+    subSection('活動', h('div', { class: 'card' },
       settingRow('活動範圍', segmented(ROAM_CHOICES, state.config.roam, (v) => set('roam', v))),
-      ...areaRows(),
-      settingRow('沒碰電腦多久就睡覺', segmented(SLEEP_CHOICES, state.config.sleepAfterSecs, (v) => set('sleepAfterSecs', v))),
+      areaRows(),
       settingRow('站到視窗上', configSwitch('standOnWindows', '站到視窗上')),
-      settingRow('全螢幕時躲起來', configSwitch('hideInFullscreen', '全螢幕時躲起來')),
-    ]));
+      settingRow('沒碰電腦多久就睡覺', segmented(SLEEP_CHOICES, state.config.sleepAfterSecs, (v) => set('sleepAfterSecs', v))),
+      settingRow('全螢幕時躲起來', configSwitch('hideInFullscreen', '全螢幕時躲起來')))),
+  ];
 }
 
 // ---------- 頁面：視窗歸位 ----------
@@ -1361,21 +1367,18 @@ function renderWindows(page) {
     h('div', { class: 'row' },
       h('button', { class: 'btn btn-secondary', disabled: !state.coreRunning, onclick: () => act('restoreLayout', '已恢復') }, icon('window-return'), '恢復位置'),
       h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => act('saveLayout', '已記住目前位置') }, icon('window-pin'), '記住目前位置'))));
-  page.append(moreSettings('windows', '記住新視窗、自動搬回時的通知', [
-    settingRow('記住新視窗時說一聲', configSwitch('announceNewWindows', '記住新視窗時說一聲')),
-    settingRow('自動搬回時跳通知', configSwitch('announceRestore', '自動搬回時跳通知')),
-  ]));
-  if (!state.windows.length) {
-    page.append(h('div', { class: 'card empty' },
-      h('img', { src: currentPetImage(), alt: '' }),
-      h('div', { class: 'empty-title' }, '還沒有記住任何視窗')));
-  } else {
-    page.append(h('div', { class: 'card list' }, state.windows.map((w) => h('div', { class: 'list-row clickable', onclick: () => openWindowEdit(w) },
+  page.append(subSection('記住的視窗', state.windows.length
+    ? h('div', { class: 'card list' }, state.windows.map((w) => h('div', { class: 'list-row clickable', onclick: () => openWindowEdit(w) },
       h('div', { class: 'row-main' },
         h('div', { class: 'row-title' }, w.title),
         h('div', { class: 'row-meta' }, w.exe)),
-      h('span', { class: 'tag' }, `${w.left}, ${w.top}　${w.width} × ${w.height}`)))));
-  }
+      h('span', { class: 'tag' }, `${w.left}, ${w.top}　${w.width} × ${w.height}`))))
+    : h('div', { class: 'card empty' },
+      h('img', { src: currentPetImage(), alt: '' }),
+      h('div', { class: 'empty-title' }, '還沒有記住任何視窗'))));
+  page.append(subSection('通知', h('div', { class: 'card' },
+    settingRow('記住新視窗時說一聲', configSwitch('announceNewWindows', '記住新視窗時說一聲')),
+    settingRow('自動搬回時跳通知', configSwitch('announceRestore', '自動搬回時跳通知')))));
 }
 
 /** 直接打數字改一個視窗記下的位置，套用時馬上把視窗搬過去。 */
@@ -1954,15 +1957,14 @@ function renderFocus(page) {
   page.append(h('div', { class: 'page-head' },
     featureTitle('focus'),
     focusButton()));
-  page.append(h('div', { class: 'card' },
+  page.append(subSection('時間', h('div', { class: 'card' },
     settingRow('專注', segmented(FOCUS_CHOICES, c.focusMinutes, (v) => set('focusMinutes', v))),
     settingRow('短休息', segmented(SHORT_BREAK_CHOICES, c.shortBreakMinutes, (v) => set('shortBreakMinutes', v))),
     settingRow(`長休息（每 ${c.focusRoundsBeforeLong} 輪一次）`, segmented(LONG_BREAK_CHOICES, c.longBreakMinutes, (v) => set('longBreakMinutes', v))),
-    settingRow('休息完自動開始下一輪', configSwitch('focusAutoContinue', '休息完自動開始下一輪'))));
-  page.append(moreSettings('focus', '跳出方式、倒數', [
+    settingRow('休息完自動開始下一輪', configSwitch('focusAutoContinue', '休息完自動開始下一輪')))));
+  page.append(subSection('顯示', h('div', { class: 'card' },
     settingRow('跳出方式', segmented(STYLE_CHOICES, c.focusStyle, (v) => set('focusStyle', v))),
-    settingRow('倒數', segmented(COUNTDOWN_CHOICES, c.focusCountdown, (v) => set('focusCountdown', v))),
-  ]));
+    settingRow('倒數', segmented(COUNTDOWN_CHOICES, c.focusCountdown, (v) => set('focusCountdown', v))))));
 }
 
 /** 沒在專注是「開始專注」，專注／休息中是「停止專注（還剩幾分）」（還剩幾分跟右鍵選單同一份）。 */
@@ -2022,25 +2024,20 @@ function renderRelay(page) {
   page.append(h('div', { class: 'page-hint' },
     h('span', {}, '完整用法：', h('code', {}, RELAY_HELP_COMMAND)),
     h('button', { class: 'btn btn-ghost btn-small', onclick: async () => { await navigator.clipboard.writeText(relayPrompt()); toast('已複製，貼給 AI 就好'); } }, icon('copy'), '複製給 AI 的說明')));
-  // 收起來也看得到現在留多久：標題後面寫的是目前的值，不是項目名稱。
-  page.append(moreSettings('relay', `紀錄留 ${c.relayKeepDays} 天、最多 ${c.relayMaxEntries} 則`, [
-    settingRow('紀錄留幾天', segmented(state.relayKeepDaysChoices.map((d) => [d, `${d} 天`]), c.relayKeepDays, (v) => set('relayKeepDays', v))),
-    settingRow('最多留幾則', segmented(state.relayMaxEntriesChoices.map((n) => [n, `${n} 則`]), c.relayMaxEntries, (v) => set('relayMaxEntries', v))),
-  ]));
-  if (!entries.length) {
-    page.append(h('div', { class: 'card empty selectable' },
+  // 一個來源一組（標題是來源的名字），都放在「紀錄」這一段裡。
+  page.append(subSection('紀錄', entries.length
+    ? [...groups].map(([from, list]) => h('div', { class: 'relay-group selectable' },
+      h('div', { class: 'section-head' },
+        h('h3', {}, from ?? RELAY_NO_SENDER),
+        h('button', { class: 'btn btn-ghost btn-small', disabled: !state.coreRunning || list.every(relayWaiting), onclick: () => relayCommand({ cmd: 'relayLogClear', from }) }, icon('trash-2'), '清除')),
+      h('div', { class: 'card list' }, list.map(relayRow))))
+    : h('div', { class: 'card empty selectable' },
       h('img', { src: currentPetImage(), alt: '' }),
       h('div', { class: 'empty-title' }, '還沒有人傳話給你'),
-      h('div', { class: 'empty-desc' }, RELAY_EXAMPLE)));
-    return;
-  }
-  for (const [from, list] of groups) {
-    page.append(h('section', { class: 'section selectable' },
-      h('div', { class: 'section-head' },
-        h('h2', {}, from ?? RELAY_NO_SENDER),
-        h('button', { class: 'btn btn-ghost btn-small', disabled: !state.coreRunning || list.every(relayWaiting), onclick: () => relayCommand({ cmd: 'relayLogClear', from }) }, icon('trash-2'), '清除')),
-      h('div', { class: 'card list' }, list.map(relayRow))));
-  }
+      h('div', { class: 'empty-desc' }, RELAY_EXAMPLE))));
+  page.append(subSection('保留', h('div', { class: 'card' },
+    settingRow('紀錄留幾天', segmented(state.relayKeepDaysChoices.map((d) => [d, `${d} 天`]), c.relayKeepDays, (v) => set('relayKeepDays', v))),
+    settingRow('最多留幾則', segmented(state.relayMaxEntriesChoices.map((n) => [n, `${n} 則`]), c.relayMaxEntries, (v) => set('relayMaxEntries', v))))));
 }
 
 function relayRow(e) {
@@ -2063,16 +2060,6 @@ async function markRelaySeen() {
 
 // ---------- 頁面：天氣 ----------
 
-/**
- * 頁面底下預設收起來的「更多設定」：大部分人不會改的放這裡；頁面有會越存越多的清單時放清單上面（規則見專案 CLAUDE.md）。
- * 重畫畫面時記得剛才是開是關（`state.moreOpen`，以頁面區分）。
- */
-function moreSettings(id, what, rows) {
-  return h('details', { class: 'card more', open: !!state.moreOpen[id], ontoggle: (e) => { state.moreOpen[id] = e.target.open; } },
-    h('summary', {}, icon('chevron-right'), '更多設定', h('span', { class: 'more-what' }, what)),
-    rows);
-}
-
 function renderWeather(page) {
   if (featureOff(page, 'weather')) return;
   const c = state.config;
@@ -2087,16 +2074,15 @@ function renderWeather(page) {
   page.append(h('div', { class: 'page-head' },
     featureTitle('weather'),
     h('button', { class: 'btn btn-secondary btn-small', disabled: !state.coreRunning || !town, onclick: () => invoke('send_core', { command: { cmd: 'weather', day: 'today' } }) }, icon('play'), '看看樣子')));
-  if (town) page.append(forecastCard());
-  page.append(h('div', { class: 'card' },
+  if (town) page.append(subSection('預報', forecastCard()));
+  page.append(subSection('講天氣', h('div', { class: 'card' },
     settingRow('地點', h('div', { class: 'row' }, townPicker(town, (code) => { state.locate.error = null; set('weatherTown', code); }), locateButton(set)), locateError()),
     settingRow('講今天的天氣', timeSwitch('weatherToday', 'weatherTodayAt', '講今天的天氣')),
-    settingRow('講明天的天氣', timeSwitch('weatherTomorrow', 'weatherTomorrowAt', '講明天的天氣'))));
-  page.append(moreSettings('weather', '跳出方式、資料來源', [
-    settingRow('跳出方式', segmented(STYLE_CHOICES, c.weatherStyle, (v) => set('weatherStyle', v))),
+    settingRow('講明天的天氣', timeSwitch('weatherTomorrow', 'weatherTomorrowAt', '講明天的天氣')),
+    settingRow('跳出方式', segmented(STYLE_CHOICES, c.weatherStyle, (v) => set('weatherStyle', v))))));
+  page.append(subSection('資料來源', h('div', { class: 'card' },
     settingRow('資料來源', segmented(WEATHER_SOURCES, c.weatherSource, (v) => set('weatherSource', v))),
-    c.weatherSource === 'cwa' ? cwaKeyRow() : null,
-  ]));
+    c.weatherSource === 'cwa' ? cwaKeyRow() : null)));
   const [, sourceName] = WEATHER_SOURCES.find(([v]) => v === c.weatherSource);
   const fetched = state.forecast?.fetchedAt;
   page.append(h('p', { class: 'attribution' }, `天氣資料：${sourceName}`, fetched ? ` · ${fetched.slice(11, 16)} 更新` : ''));
@@ -2318,7 +2304,7 @@ function renderGeneral(page) {
       render();
     } }),
     h('span'));
-  page.append(h('div', { class: 'card' },
+  page.append(subSection('程式', h('div', { class: 'card' },
     h('div', { class: 'setting' },
       h('div', { class: 'setting-main' },
         h('div', { class: 'setting-title' }, '開機自動啟動'),
@@ -2326,7 +2312,7 @@ function renderGeneral(page) {
       autostart),
     settingRow('自動更新', configSwitch('autoUpdate', '自動更新')),
     updateRow(),
-    settingRow('外觀', segmented(COLOR_SCHEMES, state.config.colorScheme, async (v) => { state.config.colorScheme = v; await saveConfig(); render(); }))));
+    settingRow('外觀', segmented(COLOR_SCHEMES, state.config.colorScheme, async (v) => { state.config.colorScheme = v; await saveConfig(); render(); })))));
   page.append(renderBoxes());
 }
 
@@ -2335,7 +2321,8 @@ function renderGeneral(page) {
 // 放在提醒頁的話，把提醒關掉就找不到了，專注、天氣、傳話的框卻照樣在用。
 // 兩張框照桌寵頭上的樣子畫（`petcore::bubble`），設定就放在它管的那張底下。
 
-const BOXES_ID = 'boxes';
+/** 這一段的標題，也是提醒頁「去設定」跳過來的子分類。 */
+const BOXES_TITLE = '跳出來的框';
 const BOX_NAMES = { confirm: '確認框', notice: '提示框' };
 
 /** 桌寵頭上那種框的樣板：`buttons` 是 [字, 主要的, 畫一個滑鼠指著]，`back` = 「稍後」展開後的「返回」，`ring` = 提示框的倒數圈。 */
@@ -2357,8 +2344,7 @@ function renderBoxes() {
   // 只算挑得到的（設定檔可能被手改過、或存著舊版有過的選項）：不然看不到的那個也佔一格。
   const picks = c.snoozeMinutes.filter((m) => state.snoozeOptions.some(([v]) => v === m)).sort((a, b) => a - b);
   const snoozeLabel = (m) => (state.snoozeOptions.find(([v]) => v === m) ?? [m, `${m} 分鐘`])[1];
-  return h('section', { class: 'section', id: BOXES_ID },
-    h('h2', {}, '跳出來的框'),
+  return subSection(BOXES_TITLE,
     h('div', { class: 'card box-demo' },
       h('div', { class: 'box-demo-head' }, boxTitle('confirm'), previewButton('confirm', '這是確認框的樣子')),
       h('div', { class: 'box-demo-stage' },
@@ -2512,15 +2498,14 @@ function renderSnip(page) {
   page.append(h('div', { class: 'page-head' },
     h('h1', {}, '截圖'),
     h('button', { class: 'btn btn-primary', disabled: !state.coreRunning, onclick: () => invoke('send_core', { command: { cmd: 'snip' } }) }, icon('screenshot'), '截圖')));
-  page.append(h('div', { class: 'card' },
+  page.append(subSection('快捷鍵', h('div', { class: 'card' },
     hotkeyRow('snipKey', '截圖快捷鍵'),
-    hotkeyRow('pinKey', '釘圖快捷鍵', '截好的或剪貼簿的圖釘在最上層')));
-  page.append(moreSettings('snip', '桌寵、滑鼠要不要截進去，快速存檔的資料夾，藏起釘圖的快捷鍵', [
+    hotkeyRow('pinKey', '釘圖快捷鍵', '截好的或剪貼簿的圖釘在最上層'),
+    hotkeyRow('pinsHideKey', '藏起全部釘圖', '再按一次叫回來'))));
+  page.append(subSection('截進去的東西', h('div', { class: 'card' },
     settingRow('桌寵也截進去', configSwitch('snipPet', '桌寵也截進去')),
-    settingRow('滑鼠游標也截進去', configSwitch('snipCursor', '滑鼠游標也截進去')),
-    snipFolderRow(),
-    hotkeyRow('pinsHideKey', '藏起全部釘圖', '再按一次叫回來'),
-  ]));
+    settingRow('滑鼠游標也截進去', configSwitch('snipCursor', '滑鼠游標也截進去')))));
+  page.append(subSection('存檔', h('div', { class: 'card' }, snipFolderRow())));
 }
 
 /** 快速存檔（Ctrl+Shift+S）的資料夾：沒挑過是圖片資料夾裡的 `quickSaveDirName`。「打開」放第一顆：存完最常做的是去找那張圖。 */
@@ -2582,6 +2567,68 @@ function render() {
     page.replaceChildren();
     PAGES[state.page](page);
   });
+  renderSubnav(nav);
+}
+
+// ---------- 側邊欄的子分類 ----------
+// 目前這一頁的分段（`subSection`）列在側邊欄那一頁底下，點了捲過去；捲動時亮起正在看的那一段。
+
+/** 分段少於這麼多就不列（只有一段的話，點頁面本身就到了）。 */
+const SUBNAV_MIN = 2;
+/** 分段的標題捲到離內容頂端這麼近（像素），就算在看這一段。 */
+const SUBNAV_SPY_PX = 96;
+/** 點過的子分類：照位置算的話，捲不到頂的最後幾段會亮成最後一段；使用者自己捲了才放掉。 */
+let pinnedSub = null;
+
+const subSections = () => [...document.querySelectorAll('#page section[data-sub]')];
+
+/** 每次重畫頁面都會叫；分段跟上次一樣就沿用那組按鈕（不然亮著的那項每次都重新淡入，焦點也會掉）。 */
+function renderSubnav(nav) {
+  const titles = subSections().map((s) => s.dataset.sub);
+  const old = document.querySelector('.subnav');
+  const key = JSON.stringify([nav, titles]);
+  if (old?.dataset.key === key) {
+    spySub();
+    return;
+  }
+  old?.remove();
+  if (titles.length < SUBNAV_MIN) return;
+  const parent = document.querySelector(`.nav-item[data-page="${nav}"]`);
+  parent.after(h('div', { class: 'subnav', role: 'group', 'aria-label': parent.textContent.trim(), 'data-key': key },
+    titles.map((title) => h('button', { type: 'button', class: 'subnav-item', 'data-sub': title, onclick: () => jumpToSub(title) }, title))));
+  spySub();
+}
+
+function jumpToSub(title) {
+  const section = subSections().find((s) => s.dataset.sub === title);
+  if (!section) return;
+  pinnedSub = title;
+  section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  spySub();
+}
+
+/** 亮起正在看的那一段：點過的那段；不然是標題已經捲到上面的最後一段，捲到底是最後一段，整頁放得下就是第一段。 */
+function spySub() {
+  const sections = subSections();
+  if (sections.length < SUBNAV_MIN) return;
+  const content = document.querySelector('.content');
+  let current = sections.find((s) => s.dataset.sub === pinnedSub);
+  if (!current) {
+    const scrollable = content.scrollHeight > content.clientHeight;
+    const atBottom = content.scrollTop + content.clientHeight >= content.scrollHeight - 1;
+    const line = content.getBoundingClientRect().top + SUBNAV_SPY_PX;
+    current = !scrollable ? sections[0]
+      : atBottom ? sections.at(-1)
+        : sections.filter((s) => s.getBoundingClientRect().top <= line).at(-1) ?? sections[0];
+  }
+  for (const b of document.querySelectorAll('.subnav-item')) {
+    if (b.dataset.sub === current.dataset.sub) b.setAttribute('aria-current', 'location'); else b.removeAttribute('aria-current');
+  }
+}
+
+/** 使用者自己捲（滾輪、拖捲軸、按鍵）就放掉點過的那段，改回照位置算。 */
+function releasePinnedSub() {
+  pinnedSub = null;
 }
 
 const isNavPage = (name) => Boolean(PAGES[name]) && !NAV_PARENT[name];
@@ -2597,7 +2644,13 @@ function loadLastPage() {
 }
 
 async function go(name) {
-  state.page = isNavPage(name) ? name : DEFAULT_PAGE;
+  const next = isNavPage(name) ? name : DEFAULT_PAGE;
+  // 換頁從頂端看起（同一頁重畫保留捲到的位置）。
+  if (next !== state.page) {
+    pinnedSub = null;
+    document.querySelector('.content').scrollTop = 0;
+  }
+  state.page = next;
   try { localStorage.setItem(LAST_PAGE_KEY, state.page); } catch { /* 存不了下次就開預設那頁 */ }
   if (state.page === 'windows') await refreshWindows();
   if (state.page === 'workspaces') await refreshWorkspaces();
@@ -2699,6 +2752,9 @@ async function main() {
   await refreshHotkeyStatus();
   updateBrand();
   for (const b of document.querySelectorAll('.nav-item')) b.addEventListener('click', () => go(b.dataset.page));
+  const content = document.querySelector('.content');
+  content.addEventListener('scroll', spySub, { passive: true });
+  for (const type of ['wheel', 'pointerdown', 'keydown']) content.addEventListener(type, releasePinnedSub, { passive: true });
   document.getElementById('drawer-backdrop').addEventListener('click', closeEditor);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && editor) closeEditor(); });
   document.getElementById('start-core').addEventListener('click', async () => { await invoke('start_core'); setTimeout(pollCore, 800); });

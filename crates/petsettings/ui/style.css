@@ -60,6 +60,8 @@ button, input, select { font: inherit; color: inherit; }
   display: flex;
   flex-direction: column;
   gap: calc(var(--space-1) * 1px);
+  /* 子分類展開時，視窗矮的話整條側邊欄捲動。 */
+  overflow-y: auto;
 }
 
 .brand {
@@ -114,6 +116,32 @@ button, input, select { font: inherit; color: inherit; }
 .nav-item[aria-current="page"] .icon { color: var(--color-accent); }
 /* 關著的功能：還點得進去（進去才開得起來），只是淡一點。 */
 .nav-item.off { opacity: var(--off-opacity); }
+/* 子分類：目前這頁的分段，掛在那一頁底下一條細線上（線對齊上面圖示的中間），字跟上面的頁名對齊；
+   正在看的那段字變深變粗，細線那一截換成主題色。 */
+.subnav {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 calc(var(--space-1) * 1px) calc((var(--space-4) + 9) * 1px);
+  border-left: var(--outline) solid var(--color-border);
+}
+.subnav-item {
+  min-height: 32px;
+  margin-left: calc(var(--outline) * -1);
+  /* 頁名的字從「左內距＋圖示 20＋間距」開始，扣掉細線的位置。 */
+  padding: 0 calc(var(--space-3) * 1px) 0 calc((var(--space-3) + 11) * 1px);
+  border: 0;
+  border-left: var(--outline) solid transparent;
+  border-radius: 0 calc(var(--radius-full) * 1px) calc(var(--radius-full) * 1px) 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  text-align: left;
+  cursor: pointer;
+  /* 字的顏色不漸變：換頁時新建的子分類一出現就要是亮著的樣子。 */
+  transition: background calc(var(--motion-fast) * 1ms);
+}
+.subnav-item:hover { background: var(--color-border); color: var(--color-text); }
+.subnav-item[aria-current] { border-left-color: var(--color-accent); color: var(--color-text); font-weight: 700; }
+
 .sidebar-foot {
   margin-top: auto;
   display: flex;
@@ -142,7 +170,8 @@ button, input, select { font: inherit; color: inherit; }
 .page-hint { display: flex; align-items: center; gap: calc(var(--space-3) * 1px); flex-wrap: wrap; color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); margin: calc(var(--space-4) * -1px) 0 calc(var(--space-5) * 1px); }
 .page-hint code { font-family: Consolas, monospace; color: var(--color-text); user-select: all; }
 
-.section { margin-top: calc(var(--space-6) * 1px); }
+.section { margin-top: calc(var(--space-6) * 1px); scroll-margin-top: calc(var(--space-5) * 1px); }
+.page-head + .section, .page-hint + .section { margin-top: 0; }
 .section h2 {
   display: flex;
   align-items: center;
@@ -456,6 +485,9 @@ button, input, select { font: inherit; color: inherit; }
 /* 區塊標題右邊放整塊一起動的按鈕（全部開啟／全部關閉）。 */
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--space-3) * 1px); margin-bottom: calc(var(--space-3) * 1px); }
 .section-head h2 { margin: 0; }
+/* 傳話紀錄裡一個來源一組：來源的名字比段落標題小一級。 */
+.relay-group + .relay-group { margin-top: calc(var(--space-5) * 1px); }
+.relay-group h3 { margin: 0; font-size: calc(var(--font-size-body) * 1px); font-weight: 700; }
 .section-actions { display: flex; gap: calc(var(--space-1) * 1px); }
 
 /* 清單裡的年份分隔：一年一段。 */
@@ -844,22 +876,11 @@ button, input, select { font: inherit; color: inherit; }
 .hotkey.recording { border-color: var(--color-accent); color: var(--color-accent-text); box-shadow: 0 var(--lift) 0 var(--color-accent); }
 .hotkey.invalid:not(.recording) { border-color: var(--color-danger); box-shadow: 0 var(--lift) 0 var(--color-danger); }
 
-/* 「更多設定」：預設收起來，標題後面淡淡寫裡面有什麼；打開時箭頭轉下來，裡面的設定列用同一條虛線隔開。 */
-.more { margin-top: calc(var(--space-4) * 1px); }
-.more + .card { margin-top: calc(var(--space-4) * 1px); }
-.more > summary { display: flex; align-items: center; gap: calc(var(--space-2) * 1px); min-height: 52px; padding: 0 calc(var(--space-5) * 1px); font-weight: 700; cursor: pointer; list-style: none; border-radius: calc(var(--radius-lg) * 1px); transition: background calc(var(--motion-fast) * 1ms); }
-.more > summary::-webkit-details-marker { display: none; }
-.more > summary:hover { background: var(--color-hover); }
-.more > summary .icon { color: var(--color-text-muted); transition: transform calc(var(--motion-fast) * 1ms); }
-.more[open] > summary .icon { transform: rotate(90deg); }
-.more[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.more-what { color: var(--color-text-muted); font-weight: 400; font-size: calc(var(--font-size-caption) * 1px); }
 .input-key { width: 220px; font-family: ui-monospace, Consolas, monospace; }
 .key-tail { color: var(--color-text-muted); font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.08em; }
 .attribution { margin: calc(var(--space-4) * 1px) 0 0; text-align: center; color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
 
 /* 天氣頁上面的預報：今天／明天分頁＋總結，底下逐小時的圖（圖示、溫度折線、降雨長條、鐘點共用一條時間軸）。 */
-.forecast, .forecast-empty { margin-bottom: calc(var(--space-5) * 1px); }
 .forecast { padding: calc(var(--space-4) * 1px) calc(var(--space-5) * 1px); }
 .forecast-empty { padding: calc(var(--space-5) * 1px); color: var(--color-text-muted); text-align: center; }
 .fc-head { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--space-3) * 1px); margin-bottom: calc(var(--space-4) * 1px); }

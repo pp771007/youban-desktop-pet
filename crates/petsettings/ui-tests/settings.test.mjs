@@ -286,7 +286,7 @@ for (const scheme of ['light', 'dark']) {
     check(await page.evaluate(() => window.__mock.config.restReminder) === false && !(await page.getByText('連續用多久').isVisible()) && !(await restCard.getByText('跳出方式').isVisible()), 'turning the rest reminder off hides its options');
     await page.locator('.tab-foot').getByRole('button', { name: '去設定' }).click();
     await page.waitForFunction(() => state.page === 'general');
-    check(await page.locator('#boxes').isVisible(), 'the link opens the shared box settings');
+    check(await page.locator('section[data-sub="跳出來的框"]').isVisible() && await page.locator('.subnav [aria-current]').innerText() === '跳出來的框', 'the link opens the shared box settings');
     await page.locator('.nav-item[data-page="reminders"]').click();
     await page.waitForSelector('.list-row');
 
@@ -467,7 +467,7 @@ for (const scheme of ['light', 'dark']) {
     // 紀念日的框跟提醒共用一般頁的設定：底下那行一樣帶過去
     await page.getByRole('button', { name: '去設定' }).click();
     await page.waitForFunction(() => state.page === 'general');
-    check(await page.locator('#boxes').isVisible(), '去設定 under anniversaries opens the shared box settings');
+    check(await page.locator('section[data-sub="跳出來的框"]').isVisible(), '去設定 under anniversaries opens the shared box settings');
 
     // 桌寵：換一隻寫進設定
     await page.locator('.nav-item[data-page="pets"]').click();
@@ -524,10 +524,6 @@ for (const scheme of ['light', 'dark']) {
     check(await page.evaluate(() => window.__mock.config.sizeDip) === 176, 'size choice writes config');
     await page.getByRole('button', { name: '安靜' }).click();
     await page.getByRole('button', { name: '常講' }).click();
-    // 活動範圍、睡覺、站到視窗上、全螢幕收在更多設定裡
-    check(!(await page.getByText('活動範圍', { exact: true }).isVisible()), 'roaming and the other rarely changed behavior start tucked away');
-    await page.locator('.more > summary', { hasText: '活動範圍' }).click();
-    await page.waitForFunction(() => state.moreOpen.pets);
     await page.getByRole('button', { name: '避開這些地方' }).click();
     await page.getByRole('checkbox', { name: '站到視窗上' }).click({ force: true });
     await page.getByRole('button', { name: '10 分' }).click();
@@ -547,7 +543,7 @@ for (const scheme of ['light', 'dark']) {
     const before = await page.evaluate(() => window.__mock.calls.length);
     await page.locator('.setting', { hasText: '禁止範圍 1' }).locator('.setting-title').click();
     check(await page.evaluate((n) => window.__mock.calls.slice(n).some((c) => c.cmd === 'previewArea' && c.blink), before), 'clicking an area row blinks it again');
-    await page.getByRole('heading', { name: '行為' }).hover();
+    await page.getByRole('heading', { name: '活動' }).hover();
     check(await page.evaluate(() => { const c = window.__mock.calls.at(-1); return c.cmd === 'previewArea' && !c.area; }), 'leaving the row hides the preview');
     await page.getByRole('button', { name: '刪除禁止範圍 1' }).click();
     check(await page.evaluate(() => window.__mock.config.forbiddenAreas.length) === 1, 'deleting a forbidden area writes config');
@@ -601,9 +597,6 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.nav-item[data-page="windows"]').click();
     await page.getByRole('button', { name: '記住目前位置' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'saveLayout')), 'save layout sends command');
-    await page.locator('.more > summary', { hasText: '自動搬回時的通知' }).click();
-    // 「更多設定」展開是在 toggle 事件裡記下的，那個事件晚一拍才到；先切開關的話重畫會把它收起來。
-    await page.evaluate(() => new Promise((r) => setTimeout(r)));
     await page.getByRole('checkbox', { name: '記住新視窗時說一聲' }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.announceNewWindows) === false, 'new-window announcement switch writes config');
     await page.getByRole('checkbox', { name: '自動搬回時跳通知' }).click({ force: true });
@@ -619,13 +612,11 @@ for (const scheme of ['light', 'dark']) {
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'focusStop')), 'stop focus sends command');
     await page.getByRole('button', { name: '開始專注' }).waitFor();
     await page.getByRole('button', { name: '45 分' }).click();
-    check(!(await page.getByText('倒數', { exact: true }).isVisible()), 'focus pop-up style and countdown start tucked away');
-    await page.locator('.more > summary', { hasText: '倒數' }).click();
     await page.getByRole('button', { name: '滑鼠移過去才顯示' }).click();
     check(await page.evaluate(() => { const c = window.__mock.config; return c.focusMinutes === 45 && c.focusCountdown === 'hover'; }), 'focus length and countdown mode write config');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-focus-light.png') });
 
-    // 天氣：預設關；打開後第一眼只有地點和兩個時間，跳出方式、資料來源收在「更多設定」
+    // 天氣：預設關；打開後選地點、講天氣的時間、資料來源
     await page.locator('.nav-item[data-page="weather"]').click();
     await page.getByRole('checkbox', { name: '天氣', exact: true }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.features.weather) === true, 'weather switch turns the feature on');
@@ -670,10 +661,8 @@ for (const scheme of ['light', 'dark']) {
     check(await page.evaluate(() => window.__mock.config.weatherTomorrowAt) === '17:30', 'typing the weather time digit by digit keeps every digit');
     await page.getByRole('checkbox', { name: '講明天的天氣' }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.weatherTomorrow) === false && await page.getByLabel('講明天的天氣的時間').isDisabled(), 'switching tomorrow off disables its time');
-    check(!(await page.getByText('跳出方式', { exact: true }).isVisible()), 'pop-up style is tucked into more settings');
-    await page.locator('.more > summary').click();
     await page.getByRole('button', { name: '中央氣象署' }).click();
-    check(await page.evaluate(() => window.__mock.config.weatherSource) === 'cwa' && await page.getByText('跳出方式', { exact: true }).isVisible(), 'more settings stay open after picking a source');
+    check(await page.evaluate(() => window.__mock.config.weatherSource) === 'cwa', 'picking a source writes config');
     await page.getByLabel('授權碼').fill('bad');
     await page.getByRole('button', { name: '儲存' }).click();
     await page.getByText('授權碼不對，再複製一次看看').waitFor();
@@ -688,18 +677,13 @@ for (const scheme of ['light', 'dark']) {
 
     // 傳話紀錄：照來源分組、打開就算看過、還沒按完成的確認框可以從這裡按完成、清除送指令給核心
     await page.locator('.nav-item[data-page="relay"]').click();
-    await page.locator('.section h2', { hasText: 'Claude' }).waitFor();
-    check(JSON.stringify(await page.locator('.section h2').allInnerTexts()) === JSON.stringify(['Claude', '沒有署名']), 'relay log groups by sender, latest sender first');
+    await page.locator('.relay-group h3', { hasText: 'Claude' }).waitFor();
+    check(JSON.stringify(await page.locator('.relay-group h3').allInnerTexts()) === JSON.stringify(['Claude', '沒有署名']), 'relay log groups by sender, latest sender first');
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'relayLogSeen')), 'opening the relay log marks it seen');
     check(await page.locator('.page-hint code').innerText() === 'Youban.exe --relay-help', 'relay page points to the full usage');
-    // 收起來也看得到現在留多久；改了就寫進設定，標題後面跟著變
-    check(await page.locator('.more-what').innerText() === '紀錄留 7 天、最多 200 則', 'relay more settings shows how long the log is kept while collapsed');
-    await page.locator('.more > summary', { hasText: '紀錄留' }).click();
-    await page.evaluate(() => new Promise((r) => setTimeout(r)));
     await page.getByRole('button', { name: '3 天' }).click();
     await page.getByRole('button', { name: '50 則' }).click();
     check(await page.evaluate(() => window.__mock.config.relayKeepDays === 3 && window.__mock.config.relayMaxEntries === 50), 'relay log retention writes config');
-    check(await page.locator('.more-what').innerText() === '紀錄留 3 天、最多 50 則', 'relay more settings follows the new values');
     await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
     await page.getByRole('button', { name: '複製給 AI 的說明' }).click();
     check(await page.evaluate(() => window.__copied?.includes('"C:\\Pets\\Youban.exe" --relay-help') && window.__copied.includes('CLAUDE CODE HOOKS')), 'copy for AI gives the real path and points to the hook guide');
@@ -712,15 +696,15 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.list-row', { hasText: 'PR 等你審' }).getByRole('button', { name: '完成' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'relayDone' && c.key === '#2')), 'done in the relay log is sent to the core');
     await page.locator('.list-row', { hasText: 'PR 等你審' }).getByRole('button', { name: '完成' }).waitFor({ state: 'detached' });
-    await page.locator('.section', { hasText: '沒有署名' }).getByRole('button', { name: '清除' }).click();
+    await page.locator('.relay-group', { hasText: '沒有署名' }).getByRole('button', { name: '清除' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'relayLogClear' && 'from' in c && c.from === null)), 'clearing one sender sends that sender');
-    await page.locator('.section h2', { hasText: '沒有署名' }).waitFor({ state: 'detached' });
+    await page.locator('.relay-group h3', { hasText: '沒有署名' }).waitFor({ state: 'detached' });
     check(await page.getByRole('button', { name: '全部清除' }).count() === 0, 'clear all is hidden with only one sender');
     // 又有第二個來源傳話進來，「全部清除」才出現
     await page.evaluate(() => window.__mock.relayLog.entries.push({ key: '#5', title: '測試跑完了', detail: null, from: 'Codex', at: '2026-11-24T09:10:00', style: 'notice', done: false }));
     await page.locator('.nav-item[data-page="windows"]').click();
     await page.locator('.nav-item[data-page="relay"]').click();
-    await page.locator('.section h2', { hasText: 'Codex' }).waitFor();
+    await page.locator('.relay-group h3', { hasText: 'Codex' }).waitFor();
     await page.getByRole('button', { name: '全部清除' }).click();
     await page.locator('.empty-title', { hasText: '還沒有人傳話給你' }).waitFor();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'relayLogClear' && !('from' in c))), 'clear all sends no sender');
@@ -1024,13 +1008,12 @@ for (const scheme of ['light', 'dark']) {
     await official.screenshot({ path: path.join(shotDir, `official-days-one-off-hover-${scheme}.png`) });
   }
   if (shotDir) {
-    // 天氣頁的幾個樣子（只截圖用）：還沒選地點、滑過更多設定、授權碼還沒填、授權碼不對。
+    // 天氣頁的幾個樣子（只截圖用）：還沒選地點、授權碼還沒填、授權碼不對。
     const weather = async (name) => page.screenshot({ path: path.join(shotDir, `settings-weather-${name}-${scheme}.png`) });
-    await page.evaluate(() => { state.config.features.weather = true; state.config.weatherTown = ''; state.config.weatherSource = 'openMeteo'; state.moreOpen = {}; });
+    await page.evaluate(() => { state.config.features.weather = true; state.config.weatherTown = ''; state.config.weatherSource = 'openMeteo'; });
     await page.locator('.nav-item[data-page="weather"]').click();
-    await page.locator('.more > summary').hover();
     await weather('new');
-    await page.evaluate(() => { state.config.weatherTown = '66000060'; state.config.weatherSource = 'cwa'; state.moreOpen.weather = true; state.cwaKey = { tail: null, editing: false, saving: false, error: '' }; render(); });
+    await page.evaluate(() => { state.config.weatherTown = '66000060'; state.config.weatherSource = 'cwa'; state.cwaKey = { tail: null, editing: false, saving: false, error: '' }; render(); });
     await page.getByLabel('授權碼').focus();
     await weather('key-empty');
     await page.evaluate(() => { state.cwaKey.error = '授權碼不對，再複製一次看看'; render(); });
@@ -1048,7 +1031,7 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.forecast .fc-col').nth(0).hover();
     await weather('forecast-hover-edge');
     await page.evaluate(() => { state.weatherDay = 'today'; render(); });
-    await page.evaluate(() => { state.config.weatherSource = 'openMeteo'; state.moreOpen = {}; state.locate = { busy: false, error: 'denied' }; render(); });
+    await page.evaluate(() => { state.config.weatherSource = 'openMeteo'; state.locate = { busy: false, error: 'denied' }; render(); });
     await weather('locate-denied');
     await page.evaluate(() => { state.locate = { busy: true, error: null }; render(); });
     await weather('locate-busy');
@@ -1096,10 +1079,20 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.setting', { has: hotkeyButton }).getByRole('button', { name: '清除' }).click();
     check(await page.evaluate(() => window.__mock.config.snipKey) === null && (await hotkeyButton.innerText()).includes('不用快捷鍵') && !(await page.getByRole('alert').count()), 'clearing the hotkey turns it off');
     // 快速存檔的資料夾：沒挑過也打得開（設定程式那邊會先建好）
-    await page.evaluate(() => { state.moreOpen.snip = true; render(); });
     await page.getByRole('button', { name: '打開' }).click();
     check(await page.evaluate(() => JSON.stringify(window.__mock.calls.at(-1))) === JSON.stringify({ cmd: 'open_quick_save_dir', chosen: null }), 'the open button opens the quick-save folder');
-    await page.evaluate(() => { window.__mock.hotkeyStatus = []; state.config.snipKey = 'F2'; state.hotkeyError = { snipKey: 'taken' }; state.moreOpen.snip = true; render(); });
+    // 側邊欄：截圖底下列出這頁的分段，點了捲過去、那一項亮起來；只有一段的頁面（工作區）不列
+    const subnav = page.locator('.nav-item[data-page="snip"] + .subnav');
+    check(JSON.stringify(await subnav.locator('.subnav-item').allInnerTexts()) === JSON.stringify(['快捷鍵', '截進去的東西', '存檔']), 'the sidebar lists the sections of the current page under it');
+    await page.setViewportSize({ width: 1000, height: 560 });
+    await subnav.getByRole('button', { name: '存檔' }).click();
+    await page.waitForFunction(() => { const s = document.querySelector('section[data-sub="存檔"]').getBoundingClientRect(); return s.bottom <= innerHeight; });
+    check(await subnav.locator('[aria-current]').innerText() === '存檔', 'clicking a section in the sidebar scrolls to it and marks it');
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await page.locator('.nav-item[data-page="workspaces"]').click();
+    check(await page.locator('.subnav').count() === 0, 'a page without sections lists nothing under it');
+    await page.locator('.nav-item[data-page="snip"]').click();
+    await page.evaluate(() => { window.__mock.hotkeyStatus = []; state.config.snipKey = 'F2'; state.hotkeyError = { snipKey: 'taken' }; render(); });
   }
   if (shotDir) {
     await page.screenshot({ path: path.join(shotDir, `settings-snip-${scheme}.png`) });
