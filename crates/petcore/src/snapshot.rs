@@ -462,7 +462,7 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
                 layers: magnifier,
                 pin_key: Some("F3"),
                 toolbar: toolbar
-                    .map(|k| toolbar_layout(&shown, &monitor, s, k))
+                    .map(|k| toolbar_layout(&shown, &monitor, s, k, None))
                     .unwrap_or_default(),
                 hover_tool: hover,
                 // 畫好標註那格的按鈕畫成按下去的樣子。

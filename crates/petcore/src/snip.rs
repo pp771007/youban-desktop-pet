@@ -649,6 +649,8 @@ pub struct Snip {
     toolbar_moved: Option<(Area, (f32, f32))>,
     /// 正在拖工具列：按下去的位置、那時已經平移多少。
     toolbar_drag: Option<((i32, i32), (f32, f32))>,
+    /// 框選好（或改好）時滑鼠在哪：框滿整個螢幕時工具列排在這附近（`toolbar_layout`）。
+    toolbar_near: Option<(Area, (i32, i32))>,
     annotator: Annotator,
     mosaic: MosaicCache,
     /// 最近複製、存檔、釘起來的範圍（視窗內座標，新的在前）：逗號往前翻、句號往回翻。
@@ -757,6 +759,7 @@ impl Snip {
             hover_grip: None,
             toolbar_moved: None,
             toolbar_drag: None,
+            toolbar_near: None,
             annotator: Annotator::new(style),
             mosaic: MosaicCache::default(),
             history: history.iter().map(local).collect(),
@@ -1136,6 +1139,13 @@ impl Snip {
             }
         };
         if outcome.is_none() {
+            // 框一換就記下這時的滑鼠位置（之後滑鼠移開，工具列也不跟著跑）。
+            if self.selector.has_selection()
+                && let Some(sel) = self.selector.shown()
+                && self.toolbar_near.map(|n| n.0) != Some(sel)
+            {
+                self.toolbar_near = Some((sel, self.selector.cursor));
+            }
             self.sync_ime();
             self.update_cursor();
             self.draw()?;
@@ -1371,8 +1381,17 @@ impl Snip {
             .and_then(|i| self.works.get(i).copied())
             .unwrap_or_else(|| self.monitor_of(x, y));
         let scale = self.scale_at(x, y);
-        let rows =
-            crate::snip_paint::toolbar_layout(&sel, &work, scale, self.annotator.style_kind());
+        let near = self
+            .toolbar_near
+            .filter(|n| n.0 == sel)
+            .map(|(_, (x, y))| (x as f32, y as f32));
+        let rows = crate::snip_paint::toolbar_layout(
+            &sel,
+            &work,
+            scale,
+            self.annotator.style_kind(),
+            near,
+        );
         Some((sel, work, rows))
     }
 

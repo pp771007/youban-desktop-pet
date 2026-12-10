@@ -36,6 +36,8 @@ const HANDLE_DIP: f32 = 9.0;
 const HANDLE_HALO_ALPHA: f32 = 0.3;
 /// 尺寸標籤、工具列離框多遠。
 const MARGIN_DIP: f32 = 6.0;
+/// 排在滑鼠旁邊的工具列離滑鼠多遠：游標箭頭往下長約 20，太近會蓋住按鈕。
+const NEAR_CURSOR_DIP: f32 = 28.0;
 const LABEL_PAD_X_DIP: f32 = 6.0;
 const LABEL_PAD_Y_DIP: f32 = 3.0;
 const BUTTON_DIP: f32 = 32.0;
@@ -421,9 +423,16 @@ pub fn shift_rows(rows: &mut [Row], (dx, dy): (f32, f32), work: &Area) -> (f32, 
     (dx, dy)
 }
 
-/// 工具列擺在哪：框的右下方外面；下面放不下就放上面，上面也放不下就放框裡面的右下角。
-/// 拿著標註工具時多一列粗細、顏色，排在離框遠的那一邊。
-pub fn toolbar_layout(sel: &Area, monitor: &Area, scale: f32, kind: Option<Kind>) -> Vec<Row> {
+/// 工具列擺在哪：框的右下方外面；下面放不下就放上面。上下都放不下（框滿整個螢幕、最大化的視窗）
+/// 就放進框裡：有 `near`（選好框時滑鼠在哪）排在它正下方、放不下就正上方，使用者不用找；
+/// 沒有就放框裡面的右下角。拿著標註工具時多一列粗細、顏色，排在離框（滑鼠）遠的那一邊。
+pub fn toolbar_layout(
+    sel: &Area,
+    monitor: &Area,
+    scale: f32,
+    kind: Option<Kind>,
+    near: Option<(f32, f32)>,
+) -> Vec<Row> {
     let height = BUTTON_DIP * scale + 2.0 * TOOLBAR_PAD_DIP * scale;
     let gap = ROW_GAP_DIP * scale;
     let margin = MARGIN_DIP * scale;
@@ -432,14 +441,28 @@ pub fn toolbar_layout(sel: &Area, monitor: &Area, scale: f32, kind: Option<Kind>
     let (mt, mb) = (monitor.top as f32, monitor.bottom as f32);
     let below = sel.bottom as f32 + margin;
     // 第一列的上緣、第二列往哪邊排（1 = 往下）。
-    let (top, toward) = if below + stack <= mb {
-        (below, 1.0)
-    } else if sel.top as f32 - margin - stack >= mt {
-        (sel.top as f32 - margin - height, -1.0)
-    } else {
-        (sel.bottom as f32 - margin - height, -1.0)
+    let inside = below + stack > mb && sel.top as f32 - margin - stack < mt;
+    let (top, toward) = match near {
+        Some((_, y)) if inside => {
+            let gap = NEAR_CURSOR_DIP * scale;
+            if y + gap + stack <= mb {
+                (y + gap, 1.0)
+            } else {
+                (y - margin - height, -1.0)
+            }
+        }
+        _ if below + stack <= mb => (below, 1.0),
+        _ if !inside => (sel.top as f32 - margin - height, -1.0),
+        _ => (sel.bottom as f32 - margin - height, -1.0),
     };
-    let right = sel.right as f32;
+    let right = match near {
+        // 第一列的中間對著滑鼠。
+        Some((x, _)) if inside => {
+            let r = row(&main_groups(), x, top, monitor, scale).panel;
+            x + (r.right - r.left) / 2.0
+        }
+        _ => sel.right as f32,
+    };
     let mut out = vec![row(&main_groups(), right, top, monitor, scale)];
     if let Some(k) = kind {
         let second = top + toward * (height + gap);
@@ -2049,6 +2072,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_full_screen_frame_puts_the_toolbar_under_the_mouse_and_a_region_keeps_it_by_the_frame() {
+        let work = Area {
+            left: 0,
+            top: 0,
+            right: 1600,
+            bottom: 900,
+        };
+        let center = |r: &Row| (r.panel.left + r.panel.right) / 2.0;
+        let rows = toolbar_layout(&work, &work, 1.0, Some(Kind::Rect), Some((800.0, 300.0)));
+        assert!((center(&rows[0]) - 800.0).abs() < 1.0);
+        assert!(rows[0].panel.top > 300.0 && rows[1].panel.top > rows[0].panel.top);
+        // 滑鼠在最下面：排到它上面。
+        let rows = toolbar_layout(&work, &work, 1.0, None, Some((800.0, 890.0)));
+        assert!(rows[0].panel.bottom < 890.0);
+        let region = Area {
+            left: 200,
+            top: 200,
+            right: 900,
+            bottom: 500,
+        };
+        let rows = toolbar_layout(&region, &work, 1.0, None, Some((800.0, 300.0)));
+        assert_eq!(rows[0].panel.right, 900.0);
+        assert!(rows[0].panel.top > 500.0);
+    }
+
+    #[test]
     fn a_dragged_toolbar_moves_as_a_whole_and_stays_on_the_screen() {
         let work = Area {
             left: 0,
@@ -2062,7 +2111,7 @@ mod tests {
             right: 900,
             bottom: 500,
         };
-        let mut rows = toolbar_layout(&sel, &work, 1.0, Some(Kind::Rect));
+        let mut rows = toolbar_layout(&sel, &work, 1.0, Some(Kind::Rect), None);
         let before: Vec<f32> = rows.iter().map(|r| r.panel.left).collect();
         assert_eq!(shift_rows(&mut rows, (50.0, -30.0), &work), (50.0, -30.0));
         let after: Vec<f32> = rows.iter().map(|r| r.panel.left).collect();
