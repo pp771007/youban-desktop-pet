@@ -145,6 +145,11 @@ fn constants() -> serde_json::Value {
         "workspacesMax": petkit::workspace::MAX_WORKSPACES,
         // 快速存檔沒挑資料夾時的名字（設定頁寫「圖片\柚伴截圖」）。
         "quickSaveDirName": paths::QUICK_SAVE_DIR,
+        "clickerCountRange": [
+            *petkit::config::CLICKER_COUNT_RANGE.start(),
+            *petkit::config::CLICKER_COUNT_RANGE.end(),
+        ],
+        "clickerRateChoices": petkit::config::CLICKER_RATE_CHOICES,
     })
 }
 

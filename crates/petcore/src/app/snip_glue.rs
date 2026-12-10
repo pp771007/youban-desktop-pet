@@ -18,6 +18,7 @@ const SNIP_CLASS: PCWSTR = w!("YoubanDesktopPet.Snip");
 const HOTKEY_SNIP: i32 = 1;
 const HOTKEY_PIN: i32 = 2;
 const HOTKEY_PINS_HIDE: i32 = 3;
+const HOTKEY_CLICKER: i32 = 4;
 
 /// 存檔的檔名（不含副檔名）：截下來的時間。
 fn snip_file_stem() -> String {
@@ -154,6 +155,7 @@ impl App {
         key.filter(|_| self.config.features.snip)
     }
 
+    /// 柚伴全部的全域快捷鍵都在這裡登記（連點的也是）：被佔走時一起重試、一起寫給設定程式看。
     pub(super) fn sync_hotkeys(&mut self) {
         let wanted = [
             (HOTKEY_SNIP, self.live_hotkey(self.config.snip_key)),
@@ -161,6 +163,12 @@ impl App {
             (
                 HOTKEY_PINS_HIDE,
                 self.live_hotkey(self.config.pins_hide_key),
+            ),
+            (
+                HOTKEY_CLICKER,
+                self.config
+                    .clicker_key
+                    .filter(|_| self.config.features.clicker),
             ),
         ];
         if self.hotkeys == Some(wanted) {
@@ -232,6 +240,9 @@ impl App {
             HOTKEY_SNIP => self.open_snip(),
             HOTKEY_PIN => self.pin_hotkey(),
             HOTKEY_PINS_HIDE => self.toggle_pins_hidden(),
+            HOTKEY_CLICKER => self
+                .clicker
+                .trigger(crate::clicker::Plan::from_config(&self.config)),
             _ => log!("unknown hotkey {id}"),
         }
     }

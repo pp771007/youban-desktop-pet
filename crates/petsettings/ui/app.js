@@ -18,6 +18,9 @@ const FOCUS_CHOICES = [[15, '15 分'], [25, '25 分'], [30, '30 分'], [45, '45 
 const SHORT_BREAK_CHOICES = [[3, '3 分'], [5, '5 分'], [10, '10 分']];
 const LONG_BREAK_CHOICES = [[10, '10 分'], [15, '15 分'], [20, '20 分'], [30, '30 分']];
 const COUNTDOWN_CHOICES = [['always', '一直顯示'], ['hover', '滑鼠移過去才顯示']];
+/** 連點（`petkit::config::ClickerButton`、`ClickerMode`）。 */
+const CLICKER_BUTTONS = [['left', '左鍵'], ['right', '右鍵']];
+const CLICKER_MODES = [['burst', '點幾次就停'], ['repeat', '一直點，再按才停']];
 /** 休息提醒：連續用電腦多久提醒一次（分鐘）。 */
 const REST_CHOICES = [[30, '30 分'], [45, '45 分'], [50, '50 分'], [60, '1 小時'], [90, '1.5 小時']];
 /** 新增提醒時一鍵套用：上班時間每隔一陣子提醒一下（自己消失，不用按）。`label` 是按鈕上的字，`title` 是套用後的提醒內容。 */
@@ -53,7 +56,7 @@ const UPDATE_BUSY = ['checking', 'downloading'];
 const DEFAULT_PAGE = 'pets';
 const LAST_PAGE_KEY = 'lastPage';
 /** 功能開關：設定檔 features 的欄位 → 名稱與它的頁面（側邊欄「功能」那一組）。 */
-const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['workspaces', '工作區', 'workspaces'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather'], ['snip', '截圖', 'snip']];
+const FEATURES = [['reminders', '提醒', 'reminders'], ['windowRestore', '視窗歸位', 'windows'], ['workspaces', '工作區', 'workspaces'], ['focus', '專注', 'focus'], ['relay', '傳話', 'relay'], ['weather', '天氣', 'weather'], ['snip', '截圖', 'snip'], ['clicker', '連點', 'clicker']];
 /** 天氣的資料來源（`petkit::weather::Source`）；名稱也是頁尾標出處用的。 */
 const WEATHER_SOURCES = [['openMeteo', 'Open-Meteo'], ['cwa', '中央氣象署']];
 /** 天氣的分類（`petkit::weather::Sky`）→ 圖示與名稱；圖示跟桌寵框上的同一套（`weather_module::sky_icon`）。 */
@@ -2425,7 +2428,7 @@ const HOTKEY_ERRORS = {
   bad: '這個鍵不能當快捷鍵，換一個試試',
 };
 /** 柚伴的快捷鍵（設定檔欄位名）：彼此不能一樣。 */
-const HOTKEY_KEYS = ['snipKey', 'pinKey', 'pinsHideKey'];
+const HOTKEY_KEYS = ['snipKey', 'pinKey', 'pinsHideKey', 'clickerKey'];
 async function refreshHotkeyStatus() {
   state.hotkeyStatus = await invoke('hotkey_status');
 }
@@ -2533,9 +2536,33 @@ function snipFolderRow() {
     dir ?? `圖片\\${state.quickSaveDirName}`);
 }
 
+// ---------- 頁面：連點 ----------
+// 沒有「試試看」的按鈕：點的位置是滑鼠游標，在設定頁按下去只會點到設定頁自己。
+
+function renderClicker(page) {
+  if (featureOff(page, 'clicker')) return;
+  const c = state.config;
+  const set = async (key, value) => { c[key] = value; await saveConfig(); render(); };
+  const [min, max] = state.clickerCountRange;
+  const setCount = (e) => {
+    const n = e.target.valueAsNumber;
+    if (Number.isInteger(n)) set('clickerCount', Math.min(max, Math.max(min, n)));
+    else render();
+  };
+  page.append(h('div', { class: 'page-head' }, featureTitle('clicker')));
+  page.append(subSection('快捷鍵', h('div', { class: 'card' },
+    hotkeyRow('clickerKey', '連點快捷鍵', '在滑鼠游標的位置點'))));
+  page.append(subSection('點法', h('div', { class: 'card' },
+    settingRow('點哪一鍵', segmented(CLICKER_BUTTONS, c.clickerButton, (v) => set('clickerButton', v))),
+    settingRow('按一下快捷鍵', segmented(CLICKER_MODES, c.clickerMode, (v) => set('clickerMode', v))),
+    c.clickerMode === 'burst'
+      ? settingRow('點幾次', h('input', { class: 'input input-number', type: 'number', step: 1, min, max, value: c.clickerCount, 'aria-label': '點幾次', onchange: setCount }))
+      : settingRow('速度', segmented(state.clickerRateChoices.map((r) => [r, `每秒 ${r} 下`]), c.clickerRate, (v) => set('clickerRate', v))))));
+}
+
 // ---------- 骨架 ----------
 
-const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWindows, workspaces: renderWorkspaces, focus: renderFocus, relay: renderRelay, weather: renderWeather, snip: renderSnip, general: renderGeneral, 'pet-edit': renderPetEdit };
+const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWindows, workspaces: renderWorkspaces, focus: renderFocus, relay: renderRelay, weather: renderWeather, snip: renderSnip, clicker: renderClicker, general: renderGeneral, 'pet-edit': renderPetEdit };
 /** 不在側欄上的頁面算在哪一個分類底下。 */
 const NAV_PARENT = { 'pet-edit': 'pets' };
 
@@ -2747,6 +2774,8 @@ async function main() {
   state.coreExe = constants.coreExe;
   state.workspacesMax = constants.workspacesMax;
   state.quickSaveDirName = constants.quickSaveDirName;
+  state.clickerCountRange = constants.clickerCountRange;
+  state.clickerRateChoices = constants.clickerRateChoices;
   document.getElementById('app-version').textContent = constants.version;
   state.pets = pets;
   await loadReminders();

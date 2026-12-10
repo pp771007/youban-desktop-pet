@@ -32,6 +32,15 @@ pub const DEFAULT_PINS_HIDE_KEY: Hotkey = Hotkey {
     ..DEFAULT_PIN_KEY
 };
 
+/// 連點的預設快捷鍵：F2。
+pub const DEFAULT_CLICKER_KEY: Hotkey = Hotkey::plain(0x71);
+/// 「點固定次數」按一下點幾次，與設定裡能填的範圍。
+pub const DEFAULT_CLICKER_COUNT: u32 = 10;
+pub const CLICKER_COUNT_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
+/// 「一直點到按停」每秒點幾下：設定裡可以挑的，與預設。
+pub const CLICKER_RATE_CHOICES: [u32; 4] = [2, 5, 10, 20];
+pub const DEFAULT_CLICKER_RATE: u32 = 10;
+
 pub const DEFAULT_PET: &str = "capybara";
 /// 中尺寸：桌寵身高 128 DIP（100% 縮放時 128 像素）。
 pub const DEFAULT_SIZE_DIP: u32 = 128;
@@ -143,6 +152,34 @@ pub struct Config {
     pub snip_cursor: bool,
     /// 快速存檔（Ctrl+Shift+S）存到哪；`None` = 圖片資料夾底下的「柚伴截圖」。
     pub snip_save_dir: Option<String>,
+    /// 連點的快捷鍵；`None` = 不用（連點只能靠快捷鍵叫）。
+    pub clicker_key: Option<Hotkey>,
+    pub clicker_button: ClickerButton,
+    pub clicker_mode: ClickerMode,
+    /// `ClickerMode::Burst` 按一下點幾次；用的時候讀 `clicker_count`。
+    pub clicker_count: u32,
+    /// `ClickerMode::Repeat` 每秒點幾下；用的時候讀 `clicker_rate`。
+    pub clicker_rate: u32,
+}
+
+/// 連點點哪一顆滑鼠鍵。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClickerButton {
+    #[default]
+    Left,
+    Right,
+}
+
+/// 按一下快捷鍵之後怎麼點。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClickerMode {
+    /// 一口氣點 `clicker_count` 次，點完自己停。
+    #[default]
+    Burst,
+    /// 一直點，再按一次快捷鍵才停。
+    Repeat,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +211,9 @@ pub struct Features {
     /// 一打開就被搶走，要使用者自己決定打開。
     /// 做在核心裡、不是模組：關掉 = 放掉它的快捷鍵、右鍵選單不放它；已經釘在畫面上的圖不收。
     pub snip: bool,
+    /// 連點。預設關：快捷鍵 F2 在檔案總管是「重新命名」，一打開就被搶走。
+    /// 做在核心裡、不是模組：關掉 = 放掉快捷鍵、正在點的停下來。
+    pub clicker: bool,
 }
 
 impl Default for Features {
@@ -186,6 +226,7 @@ impl Default for Features {
             weather: false,
             workspaces: false,
             snip: false,
+            clicker: false,
         }
     }
 }
@@ -316,6 +357,11 @@ impl Default for Config {
             snip_pet: true,
             snip_cursor: false,
             snip_save_dir: None,
+            clicker_key: Some(DEFAULT_CLICKER_KEY),
+            clicker_button: ClickerButton::default(),
+            clicker_mode: ClickerMode::default(),
+            clicker_count: DEFAULT_CLICKER_COUNT,
+            clicker_rate: DEFAULT_CLICKER_RATE,
         }
     }
 }
@@ -365,6 +411,20 @@ impl Config {
             keep_days: clamp(self.relay_keep_days, &relay_log::KEEP_DAYS_CHOICES),
             max_entries: clamp(self.relay_max_entries, &relay_log::MAX_ENTRIES_CHOICES),
         }
+    }
+
+    /// 設定檔被手改成範圍外的，照最近的那頭算。
+    pub fn clicker_count(&self) -> u32 {
+        self.clicker_count
+            .clamp(*CLICKER_COUNT_RANGE.start(), *CLICKER_COUNT_RANGE.end())
+    }
+
+    /// 設定檔被手改成範圍外的，照最近的那頭算（改成 0 會一直點不停頓）。
+    pub fn clicker_rate(&self) -> u32 {
+        self.clicker_rate.clamp(
+            CLICKER_RATE_CHOICES[0],
+            CLICKER_RATE_CHOICES[CLICKER_RATE_CHOICES.len() - 1],
+        )
     }
 
     /// 這隻桌寵叫什麼：使用者取的名字，沒取就是桌寵包的名字（`species`，例如「水豚」）。
@@ -453,6 +513,7 @@ mod tests {
                 weather: false,
                 workspaces: false,
                 snip: false,
+                clicker: false,
             }
         );
         let c: Config = serde_json::from_str(r#"{ "roam": "nearby" }"#).unwrap();

@@ -610,10 +610,12 @@ struct App {
     /// 打開中的右鍵選單是對著哪一張釘圖開的（視窗代號）；桌寵的選單是 `None`。
     menu_pin: Option<isize>,
     /// 已經向系統註冊的快捷鍵（編號, 鍵）；設定改了才重新註冊。
-    hotkeys: Option<[(i32, Option<petkit::hotkey::Hotkey>); 3]>,
+    hotkeys: Option<[(i32, Option<petkit::hotkey::Hotkey>); 4]>,
     /// 註冊不到（被別的程式佔走）的快捷鍵（編號, 鍵）與上次再試的時間。
     hotkeys_missing: Vec<(i32, petkit::hotkey::Hotkey)>,
     hotkeys_retried: f64,
+    /// 連點（`clicker`）：按快捷鍵叫它。
+    clicker: crate::clicker::Clicker,
     /// 打開中的右鍵選單，與打開時列出的桌寵（選了第幾隻要對回 id）。
     menu: Option<PopupMenu>,
     menu_pets: Vec<PetChoice>,
@@ -792,6 +794,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         hotkeys: None,
         hotkeys_missing: Vec::new(),
         hotkeys_retried: 0.0,
+        clicker: Default::default(),
         menu: None,
         menu_pets: Vec::new(),
         focus_written: None,
@@ -3610,6 +3613,13 @@ impl App {
         }
         if old.color_scheme != self.config.color_scheme {
             self.refresh_palette();
+        }
+        // 正在「一直點」時關掉功能或改了點法：停下來，免得照舊的設定點個不停。
+        if !self.config.features.clicker
+            || crate::clicker::Plan::from_config(&old)
+                != crate::clicker::Plan::from_config(&self.config)
+        {
+            self.clicker.stop();
         }
         self.sync_hotkeys();
         if old.pet != self.config.pet {

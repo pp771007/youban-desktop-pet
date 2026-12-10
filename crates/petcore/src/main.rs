@@ -9,6 +9,7 @@ mod behavior;
 mod bubble;
 mod card_stack;
 mod chatter;
+mod clicker;
 mod countdown;
 mod critter;
 mod decide;

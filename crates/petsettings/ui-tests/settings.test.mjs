@@ -36,7 +36,7 @@ function mockBackend(tokens) {
   const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const LUNAR_DAYS = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
   const db = {
-    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, announceRestore: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', relayKeepDays: 7, relayMaxEntries: 200, snipKey: 'F1', pinKey: 'F3', pinsHideKey: 'Shift+F3', snipPet: true, snipCursor: false, features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false, snip: true } },
+    config: { pet: 'capybara', sizeDip: 128, sleepAfterSecs: 300, activity: 'normal', roam: 'screen', talk: 'sometimes', standOnWindows: true, hideInFullscreen: true, reminderSound: true, remindInFullscreen: false, snoozeMinutes: [5, 15, 60], noticeSecs: 15, autoUpdate: true, announceNewWindows: true, announceRestore: true, restReminder: true, restEveryMinutes: 50, restStyle: 'notice', focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, focusRoundsBeforeLong: 4, focusAutoContinue: true, focusStyle: 'notice', focusCountdown: 'always', allowedArea: null, forbiddenAreas: [{ left: 100, top: 900, right: 700, bottom: 1040 }], weatherTown: '', weatherToday: true, weatherTodayAt: '08:30', weatherTomorrow: true, weatherTomorrowAt: '20:00', weatherStyle: 'notice', weatherSource: 'openMeteo', relayKeepDays: 7, relayMaxEntries: 200, snipKey: 'F1', pinKey: 'F3', pinsHideKey: 'Shift+F3', snipPet: true, snipCursor: false, clickerKey: 'F4', clickerButton: 'left', clickerMode: 'burst', clickerCount: 10, clickerRate: 10, features: { reminders: true, windowRestore: true, workspaces: true, focus: true, relay: true, weather: false, snip: true, clicker: false } },
     // 氣象署授權碼（真的存在 Windows 認證管理員）。
     cwaKey: null,
     // 工作區：一個程式、一個 Claude、一個開在 Claude 那個視窗裡的命令列分頁。
@@ -103,7 +103,7 @@ function mockBackend(tokens) {
   const handlers = {
     initial_page: () => null,
     tokens: () => tokens,
-    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], relayKeepDaysChoices: [1, 3, 7, 30], relayMaxEntriesChoices: [50, 100, 200, 500], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9, quickSaveDirName: '柚伴截圖' }),
+    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], relayKeepDaysChoices: [1, 3, 7, 30], relayMaxEntriesChoices: [50, 100, 200, 500], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9, quickSaveDirName: '柚伴截圖', clickerCountRange: [1, 100], clickerRateChoices: [2, 5, 10, 20] }),
     // 真的換算在 Rust（petkit::anniversary 有測）；這裡只回固定的「下一次在 2027/4/11、還有 12 天」。
     anniversary_info: ({ anniversary: a }) => ({
       label: a.date.calendar === 'lunar' ? `農曆${a.date.leap ? '閏' : ''}${LUNAR_MONTHS[a.date.month - 1]}${LUNAR_DAYS[a.date.day - 1]}` : `國曆 ${a.date.month}/${a.date.day}`,
@@ -970,7 +970,7 @@ for (const scheme of ['light', 'dark']) {
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'settings-feature-off-light.png') });
     await page.getByRole('checkbox', { name: '提醒', exact: true }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.features.reminders) === true && !(await page.getByText('提醒已關閉').isVisible()) && await page.getByRole('tablist').isVisible(), 'feature turned back on from its page');
-    check(await page.locator('.nav-item.off').count() === 0, 'sidebar no longer dimmed');
+    check(await page.locator('.nav-item[data-page="reminders"].off').count() === 0, 'sidebar no longer dimmed');
     await page.locator('.nav-item[data-page="general"]').click();
 
     // 核心沒在跑：橫幅出現、要核心的按鈕停用
@@ -1102,6 +1102,35 @@ for (const scheme of ['light', 'dark']) {
     await hotkeyButton.click();
     await hotkeyCard.screenshot({ path: path.join(shotDir, `settings-snip-recording-${scheme}.png`) });
     await page.evaluate(() => window.__mock.emit('hotkey-recorded', { kind: 'cancel' }));
+  }
+  // 連點：預設關著；打開後「點幾次」與「速度」照模式換一格，次數超出範圍拉回來
+  await page.locator('.nav-item[data-page="clicker"]').click();
+  await page.waitForFunction(() => state.page === 'clicker');
+  if (scheme === 'light') {
+    check(await page.getByText('連點已關閉').isVisible(), 'the clicker starts off');
+    await page.locator('.page-head .switch').click();
+    await page.waitForFunction(() => window.__mock.config.features.clicker === true);
+    const count = page.getByRole('spinbutton', { name: '點幾次' });
+    check(await count.inputValue() === '10' && !(await page.getByText('每秒 10 下').count()), 'burst mode shows the click count');
+    await count.fill('500');
+    await count.press('Enter');
+    await page.waitForFunction(() => window.__mock.config.clickerCount === 100);
+    check(await count.inputValue() === '100', 'a count past the range is pulled back to the end of it');
+    await page.getByRole('button', { name: '一直點，再按才停' }).click();
+    await page.waitForFunction(() => window.__mock.config.clickerMode === 'repeat');
+    check(!(await page.getByRole('spinbutton', { name: '點幾次' }).count()) && await page.getByRole('button', { name: '每秒 10 下' }).getAttribute('aria-pressed') === 'true', 'repeat mode shows the speed instead');
+    await page.getByRole('button', { name: '右鍵' }).click();
+    check(await page.evaluate(() => window.__mock.config.clickerButton) === 'right', 'the button choice is saved');
+    const clickerKey = page.getByRole('button', { name: '連點快捷鍵' });
+    await clickerKey.click();
+    await page.evaluate(() => window.__mock.emit('hotkey-recorded', { kind: 'key', text: 'F3' }));
+    await page.waitForFunction(() => !state.recording);
+    check(await page.evaluate(() => window.__mock.config.clickerKey) === 'F4' && (await page.getByRole('alert').innerText()).includes('跟另一個快捷鍵一樣'), 'the clicker cannot take a snip hotkey');
+    await page.evaluate(() => { state.hotkeyError = {}; state.config.clickerMode = 'burst'; state.config.clickerCount = 10; state.config.clickerButton = 'left'; render(); });
+  }
+  if (shotDir) {
+    await page.evaluate(() => { state.config.features.clicker = true; render(); });
+    await page.screenshot({ path: path.join(shotDir, `settings-clicker-${scheme}.png`) });
   }
   check(errors.length === 0, `no page errors (${scheme}) ${errors.join(' | ')}`);
   await ctx.close();
