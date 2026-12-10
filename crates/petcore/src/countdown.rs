@@ -1,5 +1,5 @@
-//! 專注時飄在桌寵頭上的小倒數膠囊（🍅 12:34）：專注用主題色＋番茄，休息用綠色＋小茶杯。
-//! 滑鼠點得穿過去；可以一直顯示，或滑鼠移到桌寵上才淡入。
+//! 飄在桌寵頭上的小膠囊：專注時倒數（🍅 12:34），專注用主題色＋番茄，休息用綠色＋小茶杯；
+//! 「一直連點」時標「連點中」。滑鼠點得穿過去；專注倒數可以一直顯示，或滑鼠移到桌寵上才淡入。
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -23,18 +23,30 @@ const ABOVE_HEAD_DIP: f32 = 8.0;
 /// 底色疊多少主題色（0～1）、外框粗細。
 const TINT_ALPHA: f32 = 0.18;
 const BORDER_DIP: f32 = 1.5;
-/// 用最寬的數字量寬度：跳秒時膠囊不會一直伸縮。
+/// 倒數用最寬的數字量寬度：跳秒時膠囊不會一直伸縮。
 const WIDEST: &str = "00:00";
 /// 滑鼠移過去才顯示時，淡入淡出要多久。
 const FADE_SECS: f32 = 0.2;
 const LOCALE: &str = "zh-tw";
 
+/// 膠囊在標什麼。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chip {
+    Focus,
+    Break,
+    /// 「一直點，再按才停」正在點。
+    Clicking,
+}
+
+/// 「一直連點」時膠囊上的字。
+pub const CLICKING_TEXT: &str = "連點中";
+
 /// 這一格要顯示什麼。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
-    /// "12:34"
+    /// "12:34"、"連點中"
     pub text: String,
-    pub focusing: bool,
+    pub kind: Chip,
     /// 頭頂中心（螢幕實體像素）。
     pub head: Vector2,
 }
@@ -144,8 +156,12 @@ impl Countdown {
     /// 畫進畫布，回傳視窗在螢幕上的左上角。
     fn paint(&mut self, shown: &Shown, s: f32, palette: &Palette) -> Result<POINT> {
         let format = self.format(s)?;
+        let measured = match shown.kind {
+            Chip::Clicking => shown.text.as_str(),
+            Chip::Focus | Chip::Break => WIDEST,
+        };
         let text_w = unsafe {
-            let wide: Vec<u16> = WIDEST.encode_utf16().collect();
+            let wide: Vec<u16> = measured.encode_utf16().collect();
             let layout = self
                 .gfx
                 .dwrite
@@ -167,20 +183,12 @@ impl Countdown {
             (pill.right + margin).ceil() as i32,
             (pill.bottom + margin).ceil() as i32,
         )?;
-        let tint = if shown.focusing {
-            palette.accent
-        } else {
-            palette.success
+        let (tint, glyph) = match shown.kind {
+            Chip::Focus => (palette.accent, Icon::Tomato),
+            Chip::Break => (palette.success, Icon::Cup),
+            Chip::Clicking => (palette.accent, Icon::MouseClick),
         };
-        let doc = self.icons.doc(
-            if shown.focusing {
-                Icon::Tomato
-            } else {
-                Icon::Cup
-            },
-            tint,
-            icon,
-        );
+        let doc = self.icons.doc(glyph, tint, icon);
         let rt = &self.canvas.rt;
         let brush = &self.brush;
         let radius = h / 2.0;

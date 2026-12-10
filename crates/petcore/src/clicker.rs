@@ -266,6 +266,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_repeat_run_counts_as_still_clicking() {
+        let (c, _) = counting(Duration::from_millis(5));
+        c.trigger(BURST);
+        assert!(
+            !c.repeating(),
+            "a burst is over in a blink: nothing to show"
+        );
+        wait_idle(&c);
+        c.trigger(REPEAT);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(c.repeating());
+        c.stop();
+        wait_idle(&c);
+        assert!(!c.repeating());
+    }
+
+    #[test]
     fn stop_ends_a_run() {
         let (c, n) = counting(Duration::ZERO);
         c.trigger(REPEAT);

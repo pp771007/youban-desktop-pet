@@ -1096,10 +1096,15 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let mut chip =
         crate::countdown::Countdown::new(&gfx, windows::Win32::Foundation::HWND::default())?;
     for palette in [&theme::LIGHT, &theme::DARK] {
-        for (text, focusing) in [("24:59", true), ("03:07", false)] {
+        use crate::countdown::{CLICKING_TEXT, Chip};
+        for (text, kind) in [
+            ("24:59", Chip::Focus),
+            ("03:07", Chip::Break),
+            (CLICKING_TEXT, Chip::Clicking),
+        ] {
             let shown = crate::countdown::Shown {
                 text: text.into(),
-                focusing,
+                kind,
                 head: windows_numerics::Vector2 { X: 0.0, Y: 0.0 },
             };
             let (w, h) = chip.render(&shown, s, palette)?;

@@ -25,6 +25,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, INFINITE, SetWaitableTimer,
@@ -303,6 +306,8 @@ enum Event {
     Snip(SnipInput),
     /// 按了柚伴註冊的全域快捷鍵（編號）。
     Hotkey(i32),
+    /// 鎖定螢幕了：正在連點的停下來，解鎖後不會在原地接著亂點。
+    SessionLocked,
     /// 釘圖視窗（視窗代號）上的輸入。
     Pin(isize, crate::pin::PinInput),
 }
@@ -805,6 +810,10 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
     app.resize_window()?;
     app.restore_cards(saved_cards);
     app.sync_hotkeys();
+    // 鎖定螢幕時收到 WM_WTSSESSION_CHANGE（連點要停）。
+    if let Err(e) = unsafe { WTSRegisterSessionNotification(app.hwnd, NOTIFY_FOR_THIS_SESSION) } {
+        log!("session notification unavailable: {e}");
+    }
     if after_update {
         app.enqueue(
             "core",
@@ -1283,6 +1292,12 @@ extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 push(Event::Hotkey(wparam.0 as i32));
                 LRESULT(0)
             }
+            WM_WTSSESSION_CHANGE => {
+                if wparam.0 as u32 == WTS_SESSION_LOCK {
+                    push(Event::SessionLocked);
+                }
+                LRESULT(0)
+            }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             tray::WM_TRAY => {
                 if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP) {
@@ -1582,6 +1597,7 @@ impl App {
                 Event::Area(input) => self.area_input(input)?,
                 Event::Snip(input) => self.snip_input(input)?,
                 Event::Hotkey(id) => self.hotkey(id),
+                Event::SessionLocked => self.clicker.stop(),
                 Event::Pin(hwnd, input) => self.pin_input(hwnd, input)?,
                 Event::ToyDown => self.toy_press = Some(cursor()),
                 Event::ToyUp => {
@@ -2724,7 +2740,8 @@ impl App {
             .collect()
     }
 
-    /// 專注倒數：專注（或休息）中、頭上沒有卡片或泡泡時顯示；設定成「滑鼠移過去才顯示」就只在滑鼠停在桌寵身上時顯示。
+    /// 頭上的膠囊，頭上沒有卡片或泡泡時才顯示。「一直連點」時標「連點中」（比倒數優先：忘了關會一直亂點）；
+    /// 不然是專注倒數，設定成「滑鼠移過去才顯示」就只在滑鼠停在桌寵身上時顯示。
     fn update_countdown(&mut self, dt: f32) -> Result<()> {
         let h = self.sprites.base_height;
         let hovering = {
@@ -2735,18 +2752,31 @@ impl App {
         };
         let free_above = self.overhead() == Overhead::Free && self.menu.is_none();
         let wanted = self.config.focus_countdown == CountdownMode::Always || hovering;
-        let shown = self
-            .modules
-            .session(local_now())
-            .filter(|_| free_above && wanted)
-            .map(|s| countdown::Shown {
-                text: countdown::clock_text(s.secs_left),
-                focusing: s.focusing,
-                head: Vector2 {
-                    X: self.pet.x,
-                    Y: self.pet.y - h,
-                },
-            });
+        let head = Vector2 {
+            X: self.pet.x,
+            Y: self.pet.y - h,
+        };
+        let clicking = self.clicker.repeating().then(|| countdown::Shown {
+            text: countdown::CLICKING_TEXT.into(),
+            kind: countdown::Chip::Clicking,
+            head,
+        });
+        let shown = clicking
+            .or_else(|| {
+                self.modules
+                    .session(local_now())
+                    .filter(|_| wanted)
+                    .map(|s| countdown::Shown {
+                        text: countdown::clock_text(s.secs_left),
+                        kind: if s.focusing {
+                            countdown::Chip::Focus
+                        } else {
+                            countdown::Chip::Break
+                        },
+                        head,
+                    })
+            })
+            .filter(|_| free_above);
         self.countdown
             .update(shown, dt, self.dpi_scale(), &self.palette)
     }
