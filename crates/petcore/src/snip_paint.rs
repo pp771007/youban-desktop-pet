@@ -100,7 +100,6 @@ const LOCALE: &str = "zh-tw";
 const COLOR_HINT: (Cue, &str) = (Cue::Key("C"), "複製色碼");
 const FORMAT_HINT: (Cue, &str) = (Cue::Key("Tab"), "換寫法");
 const LAYERS_HINT: (Cue, &str) = (Cue::Wheel, "大一層／小一層");
-const RECALL_HINT: (Cue, &str) = (Cue::Key(","), "之前的範圍");
 /// 提示的字與鍵帽外框用淺灰：跟座標、色碼分得出主次。圖示上色只吃 RGB，所以不用透明度做淡。
 const HINT_GRAY: Rgba = Rgba {
     r: 0.72,
@@ -493,8 +492,6 @@ pub struct SnipScene<'a> {
     pub origin: (i32, i32),
     pub magnifier: bool,
     pub hex: bool,
-    /// 有上次的範圍可以叫回來（放大鏡多一行提示）。
-    pub recall: bool,
     /// 滑鼠下有好幾層框可以用滾輪換（放大鏡多一行提示）。
     pub layers: bool,
     /// 「釘起來」按鈕浮出的按鍵（設定裡的釘圖快捷鍵，沒設就不寫）。
@@ -1276,9 +1273,6 @@ impl SnipPainter {
         if scene.layers {
             hints.push(LAYERS_HINT);
         }
-        if scene.recall {
-            hints.push(RECALL_HINT);
-        }
         let rows = texts.len() + hints.len();
         let (bw, bh) = (vw + 2.0 * pad, vh + 3.0 * pad + rows as f32 * line);
         let offset = MAG_OFFSET_DIP * s;
@@ -1428,7 +1422,7 @@ impl SnipPainter {
     }
 }
 
-/// 鍵帽的寬高：字加上邊距，至少是正方形（逗號這種窄字也看得出是一顆鍵）。
+/// 鍵帽的寬高：字加上邊距，至少是正方形（C 這種窄字也看得出是一顆鍵）。
 fn keycap_size(tw: f32, th: f32, s: f32) -> (f32, f32) {
     let h = th + 2.0 * KEYCAP_PAD_Y_DIP * s;
     ((tw + 2.0 * KEYCAP_PAD_X_DIP * s).max(h), h)

@@ -458,7 +458,6 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
                 origin: (0, 0),
                 magnifier,
                 hex: true,
-                recall: true,
                 layers: magnifier,
                 pin_key: Some("F3"),
                 toolbar: toolbar

@@ -8,7 +8,6 @@
 //! - Enter／雙擊／Ctrl+C 複製，Ctrl+S 存檔，釘圖快捷鍵把選好的那塊原地釘在螢幕上（`pin`）；
 //!   右鍵：選好了是重選，還沒選是取消；Esc 取消。
 //! - 選好之後可以在上面標註（`snip_mark`）：Ctrl+Z 復原、Ctrl+Y 重做；複製、存檔、釘起來的都是標註過的圖。
-//! - 逗號叫回上次複製、存檔、釘起來的那個範圍（同一塊要一截再截時）。
 //!
 //! 框選的規則（`Selector`）不碰視窗，可以直接測；畫面在 `snip_paint`。
 
@@ -55,10 +54,6 @@ const VK_C: u16 = 0x43;
 const VK_S: u16 = 0x53;
 const VK_Y: u16 = 0x59;
 const VK_Z: u16 = 0x5A;
-const VK_OEM_COMMA: u16 = 0xBC;
-const VK_OEM_PERIOD: u16 = 0xBE;
-/// 記住最近幾次截的範圍。
-const HISTORY_MAX: usize = 10;
 /// 視窗裡的小區塊至少要這麼大才自動框（更小的多半是一個字、一條線，框起來沒用，還會擋住外層）。
 const MIN_ELEMENT_PX: i32 = 8;
 
@@ -450,8 +445,8 @@ impl Selector {
         (self.is_selected() && inside).then_some(Action::Copy)
     }
 
-    /// 叫回上次的範圍（切到畫面裡；整塊在畫面外就不理）。
-    pub fn recall(&mut self, area: Area) {
+    /// 直接框好 `area`（切到畫面裡；整塊在畫面外就不理）。
+    pub fn select(&mut self, area: Area) {
         if let Some(a) = clip(&area, &self.bounds) {
             self.selection = Some(a);
             self.stage = Stage::Selected;
@@ -572,25 +567,6 @@ impl Selector {
     }
 }
 
-/// 記住一個截過的範圍：放到最前面（之前有一樣的就拿掉），最多 `HISTORY_MAX` 個。
-pub fn remember(history: &mut Vec<Area>, area: Area) {
-    history.retain(|a| *a != area);
-    history.insert(0, area);
-    history.truncate(HISTORY_MAX);
-}
-
-/// 逗號（`older`）往舊的翻、句號往新的翻：翻到頭就停在那裡。沒有紀錄是 `None`。
-fn step_history(at: Option<usize>, len: usize, older: bool) -> Option<usize> {
-    if len == 0 {
-        return None;
-    }
-    Some(match (at, older) {
-        (None, _) => 0,
-        (Some(i), true) => (i + 1).min(len - 1),
-        (Some(i), false) => i.saturating_sub(1),
-    })
-}
-
 fn contains(a: &Area, x: i32, y: i32) -> bool {
     x >= a.left && x < a.right && y >= a.top && y < a.bottom
 }
@@ -654,10 +630,6 @@ pub struct Snip {
     toolbar_near: Option<(Area, (i32, i32))>,
     annotator: Annotator,
     mosaic: MosaicCache,
-    /// 最近複製、存檔、釘起來的範圍（視窗內座標，新的在前）：逗號往前翻、句號往回翻。
-    history: Vec<Area>,
-    /// 現在叫回來的是第幾個（還沒翻是 `None`）。
-    history_at: Option<usize>,
     /// 輸入法開著（只有打字標註時開）。
     ime_on: bool,
     /// 背景問到的視窗小區塊，`SnipInput::Found` 時拿進來。
@@ -687,7 +659,7 @@ pub fn caret() -> (i32, i32, i32) {
 }
 
 impl Snip {
-    /// `targets`（視窗，上層的在前面）、`screens`（螢幕、扣掉工作列的範圍）、`history` 是虛擬桌面座標，
+    /// `targets`（視窗，上層的在前面）、`screens`（螢幕、扣掉工作列的範圍）是虛擬桌面座標，
     /// 這裡換成視窗內座標。
     /// 視窗裡的小區塊之後由 `snip_uia` 在背景補進來（`found`）。`style` 是上次標註用的顏色粗細。
     #[allow(clippy::too_many_arguments)]
@@ -699,7 +671,6 @@ impl Snip {
         screens: Vec<(Area, Area)>,
         palette: Palette,
         style: Style,
-        history: Vec<Area>,
     ) -> Result<Self> {
         let monitors: Vec<Area> = screens.iter().map(|s| s.0).collect();
         let (ox, oy) = (shot.origin.x, shot.origin.y);
@@ -763,8 +734,6 @@ impl Snip {
             toolbar_near: None,
             annotator: Annotator::new(style),
             mosaic: MosaicCache::default(),
-            history: history.iter().map(local).collect(),
-            history_at: None,
             ime_on: true,
             found: Found::default(),
             pin_key: None,
@@ -810,7 +779,7 @@ impl Snip {
     /// 直接框好 `area`（虛擬桌面座標）：給釘圖畫重點時用。
     pub fn select(&mut self, area: Area) {
         let (ox, oy) = (self.shot.origin.x, self.shot.origin.y);
-        self.selector.recall(Area {
+        self.selector.select(Area {
             left: area.left - ox,
             top: area.top - oy,
             right: area.right - ox,
@@ -1076,17 +1045,6 @@ impl Snip {
                 self.annotator.redo();
                 None
             }
-            SnipInput::Key {
-                vk: vk @ (VK_OEM_COMMA | VK_OEM_PERIOD),
-                ..
-            } => {
-                let at = step_history(self.history_at, self.history.len(), vk == VK_OEM_COMMA);
-                if let Some(i) = at {
-                    self.history_at = at;
-                    self.selector.recall(self.history[i]);
-                }
-                None
-            }
             // 畫到一半才按 Shift：不用等滑鼠動就變成正方形、直線。
             SnipInput::Key { vk: VK_SHIFT, .. } if self.annotator.drawing() => {
                 let (x, y) = self.selector.cursor;
@@ -1154,7 +1112,7 @@ impl Snip {
         Ok(outcome)
     }
 
-    /// 輸入法只在打字標註時開：開著的話中文模式會把 C、逗號這些按鍵吃去組字，快捷鍵就按不到了。
+    /// 輸入法只在打字標註時開：開著的話中文模式會把 C 這些按鍵吃去組字，快捷鍵就按不到了。
     fn sync_ime(&mut self) {
         let want = self.annotator.typing().is_some();
         if want == self.ime_on {
@@ -1450,7 +1408,6 @@ impl Snip {
             origin: (self.shot.origin.x, self.shot.origin.y),
             magnifier: self.selector.wants_magnifier(),
             hex: self.hex,
-            recall: !self.history.is_empty(),
             layers: self.selector.has_layers(),
             pin_key: self.pin_key.as_deref(),
             toolbar: self.toolbar(),
@@ -1604,7 +1561,7 @@ mod tests {
             (50, 50),
             4,
         );
-        s.recall(Area {
+        s.select(Area {
             left: 10,
             top: 10,
             right: 40,
@@ -1612,40 +1569,6 @@ mod tests {
         });
         assert_eq!(s.key(VK_S, true, false), Some(Action::Save));
         assert_eq!(s.key(VK_S, true, true), Some(Action::QuickSave));
-    }
-
-    #[test]
-    fn the_history_keeps_the_latest_first_without_repeats_and_steps_both_ways() {
-        let area = |n: i32| Area {
-            left: n,
-            top: 0,
-            right: n + 10,
-            bottom: 10,
-        };
-        let mut h = Vec::new();
-        for n in [1, 2, 3, 2] {
-            remember(&mut h, area(n));
-        }
-        assert_eq!(h, [area(2), area(3), area(1)]);
-        for n in 10..30 {
-            remember(&mut h, area(n));
-        }
-        assert_eq!(h.len(), HISTORY_MAX);
-
-        assert_eq!(
-            step_history(None, 3, true),
-            Some(0),
-            "first comma: the latest"
-        );
-        assert_eq!(step_history(Some(0), 3, true), Some(1));
-        assert_eq!(
-            step_history(Some(2), 3, true),
-            Some(2),
-            "stops at the oldest"
-        );
-        assert_eq!(step_history(Some(1), 3, false), Some(0));
-        assert_eq!(step_history(Some(0), 3, false), Some(0));
-        assert_eq!(step_history(None, 0, true), None);
     }
 
     const SCREEN: Area = Area {
@@ -1855,9 +1778,9 @@ mod tests {
     }
 
     #[test]
-    fn recalling_the_last_area_selects_the_part_still_on_screen() {
+    fn selecting_an_area_keeps_the_part_still_on_screen() {
         let mut s = selector();
-        s.recall(Area {
+        s.select(Area {
             left: 900,
             top: 700,
             right: 1200,
@@ -1874,13 +1797,13 @@ mod tests {
             })
         );
         let mut off = selector();
-        off.recall(Area {
+        off.select(Area {
             left: 2000,
             top: 0,
             right: 2100,
             bottom: 100,
         });
-        assert!(!off.is_selected(), "a monitor that is gone: keep choosing");
+        assert!(!off.is_selected(), "wholly off screen: keep choosing");
     }
 
     #[test]

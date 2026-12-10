@@ -584,9 +584,8 @@ struct App {
     /// 正在畫範圍（設定程式按了「畫範圍」）。
     area_editor: Option<AreaEditor>,
     snip: Option<Snip>,
-    /// 標註上次用的顏色粗細、最近截過的範圍（新的在前，`snip_glue::snip_closed`）。
+    /// 標註上次用的顏色粗細（`snip_glue::snip_closed`）。
     snip_style: crate::snip_mark::Style,
-    snip_history: Vec<Area>,
     /// 「幾秒後截圖」到幾點要拍（`snip_glue::tick_snip_later`）。
     snip_at: Option<f64>,
     /// 框選畫面開來給某張釘圖畫重點：那張釘圖（藏著）與現在框著的範圍（畫完放回這裡）。
@@ -770,7 +769,6 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
             custom: runtime.snip_color,
             ..Default::default()
         },
-        snip_history: Vec::new(),
         snip_at: None,
         editing_pin: None,
         pins: Vec::new(),
