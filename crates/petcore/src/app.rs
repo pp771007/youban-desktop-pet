@@ -2266,7 +2266,7 @@ impl App {
             MENU_FEED => self.spawn_toy(false),
             MENU_BALL => self.spawn_toy(true),
             MENU_DECIDE => self.open_decide(),
-            MENU_SNIP => self.open_snip(),
+            MENU_SNIP => self.open_snip_after_close(),
             MENU_SNIP_SETTINGS => self.open_settings(Some(SETTINGS_PAGE_SNIP)),
             MENU_SNIP_LATER => self.snip_later(),
             MENU_HIDE_PET => self.set_user_hidden(true),

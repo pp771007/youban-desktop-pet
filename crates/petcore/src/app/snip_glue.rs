@@ -217,12 +217,17 @@ impl App {
         self.speech = None;
         self.pet.stop_talking(now);
         self.bubble.hide();
-        self.open_snip();
+        self.open_snip_after_close();
     }
 
     /// 開框選畫面：先拍下整個桌面（設定不拍桌寵就先把牠藏起來，拍完放回來）。
     pub(super) fn open_snip(&mut self) {
-        self.open_snip_on(None);
+        self.open_snip_on(None, false);
+    }
+
+    /// 柚伴自己的視窗（選單、泡泡）剛收掉才開框選畫面：等它真的從畫面上消失再拍。
+    pub(super) fn open_snip_after_close(&mut self) {
+        self.open_snip_on(None, true);
     }
 
     /// 在第 `i` 張釘圖上畫重點：藏起它、拍螢幕，把它的原圖貼回原處再框好，畫完換掉那張釘圖。
@@ -249,7 +254,7 @@ impl App {
         };
         pin.set_hidden(true);
         self.editing_pin = Some((pin.hwnd().0 as isize, None));
-        self.open_snip_on(Some((image, at)));
+        self.open_snip_on(Some((image, at)), true);
         match self.snip.as_mut() {
             Some(snip) => snip.select(area),
             // 沒打開（出錯了）：放回去。
@@ -267,14 +272,16 @@ impl App {
         }
     }
 
-    /// 打開框選畫面；`on` 是要貼回畫面上的釘圖（原圖與左上角，螢幕座標）。
-    fn open_snip_on(&mut self, on: Option<(Image, POINT)>) {
+    /// 打開框選畫面；`on` 是要貼回畫面上的釘圖（原圖與左上角，螢幕座標）；
+    /// `just_closed` = 呼叫前剛收掉柚伴自己的視窗（選單、泡泡、要畫重點的釘圖）。
+    fn open_snip_on(&mut self, on: Option<(Image, POINT)>, just_closed: bool) {
         self.snip_at = None;
         if self.snip.is_some() {
             log!("snip already open");
             return;
         }
-        self.menu = None;
+        let started = std::time::Instant::now();
+        let menu_closed = self.menu.take().is_some();
         let hidden = if self.config.snip_pet {
             Vec::new()
         } else {
@@ -285,7 +292,10 @@ impl App {
                 let _ = ShowWindow(h, SW_HIDE);
             }
         }
-        snip_io::wait_for_compose();
+        // 等合成要幾十毫秒，按下快捷鍵時佔了開畫面的一大半：畫面上沒有東西要消失就不等。
+        if just_closed || menu_closed || !hidden.is_empty() {
+            snip_io::wait_for_compose();
+        }
         let targets = snip_io::targets();
         let opened = snip_io::capture(self.config.snip_cursor).and_then(|mut shot| {
             if let Some((image, at)) = &on {
@@ -310,7 +320,7 @@ impl App {
         }
         match opened {
             Ok(mut snip) => {
-                log!("snip opened");
+                log!("snip opened, {} ms", started.elapsed().as_millis());
                 snip.set_pin_key(self.config.pin_key.map(|k| k.to_string()));
                 snip_uia::spawn(
                     targets.iter().map(|t| t.0).collect(),
