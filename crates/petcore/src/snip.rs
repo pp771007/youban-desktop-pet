@@ -1212,7 +1212,9 @@ impl Snip {
                     ann.recolor_selected();
                 }
             }
-            Tool::Pin | Tool::Save | Tool::Cancel | Tool::Copy => return tool.action(),
+            Tool::Pin | Tool::QuickSave | Tool::Save | Tool::Cancel | Tool::Copy => {
+                return tool.action();
+            }
         }
         None
     }

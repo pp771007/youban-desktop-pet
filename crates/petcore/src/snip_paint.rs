@@ -183,6 +183,9 @@ pub enum Tool {
     Undo,
     Redo,
     Pin,
+    /// 不問存在哪，直接存進快速存檔的資料夾。
+    QuickSave,
+    /// 跳出存檔視窗選地方。
     Save,
     Cancel,
     Copy,
@@ -204,6 +207,7 @@ impl Tool {
     pub fn action(self) -> Option<Action> {
         match self {
             Tool::Pin => Some(Action::Pin),
+            Tool::QuickSave => Some(Action::QuickSave),
             Tool::Save => Some(Action::Save),
             Tool::Cancel => Some(Action::Cancel),
             Tool::Copy => Some(Action::Copy),
@@ -231,7 +235,8 @@ impl Tool {
             Tool::Undo => ("復原", Some("Ctrl+Z".into())),
             Tool::Redo => ("重做", Some("Ctrl+Y".into())),
             Tool::Pin => ("釘在螢幕上", pin_key.map(str::to_owned)),
-            Tool::Save => ("存檔", Some("Ctrl+S".into())),
+            Tool::QuickSave => ("快速存檔", Some("Ctrl+Shift+S".into())),
+            Tool::Save => ("選地方存檔", Some("Ctrl+S".into())),
             Tool::Cancel => ("取消", Some("Esc".into())),
             Tool::Copy => ("複製", Some("Enter".into())),
             Tool::Size(i) if matches!(kind, Some(Kind::Text | Kind::Step)) => {
@@ -276,6 +281,7 @@ impl Tool {
             Tool::Undo => Icon::Undo,
             Tool::Redo => Icon::Redo,
             Tool::Pin => Icon::Pin,
+            Tool::QuickSave => Icon::Download,
             Tool::Save => Icon::Save,
             Tool::Cancel => Icon::Close,
             Tool::Copy => Icon::Check,
@@ -317,7 +323,13 @@ fn main_groups() -> Vec<Vec<Tool>> {
         vec![Tool::Move],
         KINDS.iter().map(|&k| Tool::Mark(k)).collect(),
         vec![Tool::Undo, Tool::Redo],
-        vec![Tool::Pin, Tool::Save, Tool::Cancel, Tool::Copy],
+        vec![
+            Tool::Pin,
+            Tool::QuickSave,
+            Tool::Save,
+            Tool::Cancel,
+            Tool::Copy,
+        ],
     ]
 }
 
