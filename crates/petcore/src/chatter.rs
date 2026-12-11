@@ -684,7 +684,7 @@ pub fn named_line(name: &str) -> String {
 
 /// 閒聊裡夾著講的功能小提示，讓人知道有這些功能（`pet` 是現在這隻的代號）。
 /// 只講現在用得到的：快捷鍵照使用者設的鍵念、沒設鍵的不講；已經做過的（取了名字）不講。
-/// 預設關著、一般人用得到的（截圖、天氣）講去設定打開；只有少數人要的（連點、工作區）關著就不講。
+/// 關著的功能一律不提：使用者自己關掉的，再提只是雜訊。
 pub fn feature_tips(config: &petkit::config::Config, pet: &str) -> Vec<String> {
     let f = &config.features;
     let mut tips: Vec<String> = [
@@ -710,8 +710,6 @@ pub fn feature_tips(config: &petkit::config::Config, pet: &str) -> Vec<String> {
         config.user_name().is_none(),
         "我還不知道要怎麼叫你耶，到設定裡告訴我嘛～",
     );
-    add(!f.snip, "設定裡打開截圖，我就能幫你框一塊畫面喔～");
-    add(!f.weather, "到設定選你住的地方，我每天早上跟你講天氣～");
     add(f.focus, "要專心的時候，右鍵開始「專注」，我安靜陪你～");
     add(
         f.reminders,
@@ -1745,7 +1743,10 @@ mod tests {
         config.features.snip = false;
         let tips = feature_tips(&config, "capybara");
         assert!(tips.iter().any(|t| t.contains("餵我吃")), "{tips:?}");
-        assert!(tips.iter().any(|t| t.contains("打開截圖")), "{tips:?}");
+        assert!(
+            !tips.iter().any(|t| t.contains("截圖")),
+            "a feature the user turned off is never mentioned: {tips:?}"
+        );
         assert!(tips.iter().any(|t| t.contains("取一個")), "{tips:?}");
 
         config.features.snip = true;
@@ -1756,11 +1757,7 @@ mod tests {
             tips.iter().any(|t| t.starts_with("按 F4 可以截圖")),
             "names the key the user set: {tips:?}"
         );
-        assert!(
-            !tips
-                .iter()
-                .any(|t| t.contains("打開截圖") || t.contains("取一個"))
-        );
+        assert!(!tips.iter().any(|t| t.contains("取一個")), "named already");
 
         // 閒聊會講到：一直講下去，提示一定會輪到。
         let (mut now, mut clock) = (0.0, at(2026, 11, 23, 10, 0));
