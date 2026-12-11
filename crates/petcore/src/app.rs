@@ -1847,10 +1847,6 @@ impl App {
         let Some(q) = self.cards.take(seq) else {
             return;
         };
-        if q.owner == crate::eat::ID {
-            self.eat_card_closed(&q.key);
-            return;
-        }
         if q.owner == "core" && q.key == REST_CARD_KEY {
             if let CardAction::Snooze(minutes) = action {
                 let every = self.rest_every_secs();
@@ -1863,6 +1859,10 @@ impl App {
 
     /// 卡片收掉了（按了按鈕，或時間到自己消失）：告訴丟出它的模組。
     fn card_closed(&mut self, q: &card_stack::Item, action: CardAction) {
+        if q.owner == crate::eat::ID {
+            self.eat_card_closed(&q.key);
+            return;
+        }
         let mut out = Vec::new();
         self.modules.send(
             q.owner,
