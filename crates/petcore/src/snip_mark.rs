@@ -10,10 +10,13 @@
 //! 文字：點一下開始打（輸入法組字中的字畫在原地），Enter、Esc 或點別的地方打完；只有一行。
 //!
 //! 剛畫好的標註直接是選著的；之前畫的點一下選起來（游標停上去先圍一圈虛線）。
-//! 選著的：拖著搬、Delete 刪、點粗細、顏色（文字還有樣子）就改它；
-//! 框形的（框、圈、馬賽克、模糊、聚光燈、放大鏡）四角四邊有拉點，拖著改寬高。
+//! 選著的：拖著搬、Delete 刪、調粗細、點顏色（文字還有樣子）就改它；
+//! 框形的（框、圈、馬賽克、模糊、聚光燈、放大鏡）與畫筆、螢光筆四角四邊有拉點，拖著改寬高（畫筆照比例縮放）；
+//! 直線、箭頭兩端各一個拉點（按著 Shift 鎖 45 度）。框、圈、直線、箭頭、畫筆、螢光筆、文字上面多一個旋轉鈕，
+//! 拖著轉，按著 Shift 每 15 度卡一格（把底下畫面處理掉的馬賽克、模糊、聚光燈、放大鏡不轉；編號是圓的，不用轉）。
 //! Esc、右鍵、點別處放開（在別處按下去就是畫下一筆）。在文字上連點兩下回去改字。
-//! 馬賽克的格子、模糊的程度不分三段，用數字調（工具列的「− 滑桿 + 數字」）；這兩個可以是方的或橢圓的。
+//! 粗細每個工具各記各的，用工具列的「− 滑桿 + 數字」調，或在截圖上滾滾輪（拿著工具、選著標註、正在畫都算）：
+//! 線寬、字級、編號大小、馬賽克格子、模糊程度、聚光燈暗幾 %、放大鏡幾倍。馬賽克、模糊可以是方的或橢圓的。
 //! 沒拿工具時什麼標註都選得到；拿著工具時只選得到同一個工具畫的（拿箭頭從框邊開始畫不會抓到框），
 //! 筆和螢光筆不選（筆畫很密，一選就畫不下去）；按著 Ctrl 不選，直接在上面畫。
 //! 搬、刪、改跟畫一樣可以復原（復原記的是整份標註的前一個樣子）。
@@ -47,7 +50,8 @@ pub enum Kind {
     Text,
 }
 
-pub const KINDS: [Kind; 12] = [
+const KIND_COUNT: usize = 12;
+pub const KINDS: [Kind; KIND_COUNT] = [
     Kind::Rect,
     Kind::Ellipse,
     Kind::Line,
@@ -91,32 +95,63 @@ impl Kind {
         KINDS.iter().copied().find(|k| k.key() as u16 == vk)
     }
 
-    /// 馬賽克的格子、模糊的程度用數字調（實體像素），範圍是這個；其他工具分三段粗細。
-    pub fn amount_range(self) -> Option<RangeInclusive<i32>> {
+    /// 粗細那條滑桿的範圍（`Style::amount` 的單位）：線寬、字級、編號的直徑是 DIP，
+    /// 馬賽克的格子、模糊的程度是實體像素，聚光燈是暗幾 %，放大鏡是幾 %（200 = 2 倍）。
+    pub fn amount_range(self) -> RangeInclusive<i32> {
         match self {
-            Kind::Mosaic => Some(MOSAIC_PX),
-            Kind::Blur => Some(BLUR_PX),
-            _ => None,
+            Kind::Rect | Kind::Ellipse | Kind::Line | Kind::Arrow | Kind::Pen => STROKE_DIP,
+            Kind::Marker => MARKER_DIP,
+            Kind::Mosaic => MOSAIC_PX,
+            Kind::Blur => BLUR_PX,
+            Kind::Spotlight => SPOTLIGHT_PERCENT,
+            Kind::Magnify => MAGNIFY_PERCENT,
+            Kind::Step => STEP_DIP,
+            Kind::Text => TEXT_DIP,
         }
     }
 
-    /// 分三段粗細（`width_dip`）。
-    pub fn has_sizes(self) -> bool {
-        self.amount_range().is_none()
+    fn default_amount(self) -> i32 {
+        match self {
+            Kind::Rect | Kind::Ellipse | Kind::Line | Kind::Arrow | Kind::Pen => STROKE_DEFAULT_DIP,
+            Kind::Marker => MARKER_DEFAULT_DIP,
+            Kind::Mosaic => MOSAIC_DEFAULT_PX,
+            Kind::Blur => BLUR_DEFAULT_PX,
+            Kind::Spotlight => SPOTLIGHT_DEFAULT_PERCENT,
+            Kind::Magnify => MAGNIFY_DEFAULT_PERCENT,
+            Kind::Step => STEP_DEFAULT_DIP,
+            Kind::Text => TEXT_DEFAULT_DIP,
+        }
     }
 
-    /// 第 `size` 段粗細的大小（DIP）：線寬、螢光筆寬、字級、編號的直徑；
-    /// 聚光燈是暗的程度、放大鏡是倍數（不是 DIP，工具列的預覽拿來比大小）。
-    pub fn width_dip(self, size: usize) -> f32 {
+    /// 工具列上那個數字怎麼寫。
+    pub fn amount_label(self, v: i32) -> String {
         match self {
-            Kind::Rect | Kind::Ellipse | Kind::Line | Kind::Arrow | Kind::Pen => STROKE_DIP[size],
-            Kind::Marker => MARKER_DIP[size],
-            Kind::Mosaic | Kind::Blur => unreachable!("{self:?} is adjusted by amount, not sizes"),
-            Kind::Spotlight => SPOTLIGHT_DIM[size],
-            Kind::Magnify => MAGNIFY_ZOOM[size],
-            Kind::Step => STEP_DIP[size],
-            Kind::Text => TEXT_DIP[size],
+            Kind::Spotlight => format!("{v}%"),
+            Kind::Magnify => format!("{:.1}×", v as f32 / 100.0),
+            _ => v.to_string(),
         }
+    }
+
+    /// 選著時有旋轉鈕（見檔頭）。
+    pub fn turns(self) -> bool {
+        matches!(
+            self,
+            Kind::Rect
+                | Kind::Ellipse
+                | Kind::Line
+                | Kind::Arrow
+                | Kind::Pen
+                | Kind::Marker
+                | Kind::Text
+        )
+    }
+
+    /// 在 `KINDS` 的第幾個（`Style::amounts` 的位置）。
+    fn index(self) -> usize {
+        KINDS
+            .iter()
+            .position(|&k| k == self)
+            .expect("every kind is listed")
     }
 }
 
@@ -143,11 +178,15 @@ pub const COLORS: [Rgba; COLOR_COUNT] = [
 pub const COLOR_NAMES: [&str; COLOR_COUNT] = ["紅", "黃", "綠", "藍", "黑", "白"];
 /// `Style::color` 是這個 = 用自訂的顏色（`Style::custom`）。
 pub const CUSTOM_COLOR: usize = COLOR_COUNT;
-/// 粗細三段（小、中、大），各工具的實際大小（DIP，乘上螢幕縮放比例）。
-pub const SIZES: usize = 3;
-const STROKE_DIP: [f32; SIZES] = [2.0, 4.0, 7.0];
-const MARKER_DIP: [f32; SIZES] = [10.0, 18.0, 28.0];
-const TEXT_DIP: [f32; SIZES] = [16.0, 22.0, 32.0];
+/// 線寬、螢光筆寬、字級、編號的直徑（DIP，乘上螢幕縮放比例）：最細到最粗、預設。
+const STROKE_DIP: RangeInclusive<i32> = 1..=24;
+const STROKE_DEFAULT_DIP: i32 = 4;
+const MARKER_DIP: RangeInclusive<i32> = 4..=48;
+const MARKER_DEFAULT_DIP: i32 = 18;
+const TEXT_DIP: RangeInclusive<i32> = 10..=72;
+const TEXT_DEFAULT_DIP: i32 = 22;
+const STEP_DIP: RangeInclusive<i32> = 14..=64;
+const STEP_DEFAULT_DIP: i32 = 30;
 /// 馬賽克的格子邊長（實體像素）：小到還認得出輪廓，大到整片只剩幾塊顏色。格子至少 2（再小就跟原圖一樣）。
 const MOSAIC_PX: RangeInclusive<i32> = 2..=64;
 const MOSAIC_DEFAULT_PX: i32 = 10;
@@ -155,6 +194,14 @@ const MOSAIC_DEFAULT_PX: i32 = 10;
 /// 最小那格字還勉強認得出來，最大整片糊成色塊。
 const BLUR_PX: RangeInclusive<i32> = 2..=48;
 const BLUR_DEFAULT_PX: i32 = 10;
+/// 聚光燈框外面蓋上去的黑有多不透明（%）。
+const SPOTLIGHT_PERCENT: RangeInclusive<i32> = 10..=90;
+const SPOTLIGHT_DEFAULT_PERCENT: i32 = 55;
+/// 放大鏡放大幾 %。
+const MAGNIFY_PERCENT: RangeInclusive<i32> = 120..=400;
+const MAGNIFY_DEFAULT_PERCENT: i32 = 200;
+/// 數字的 % 換成倍數、透明度。
+const PERCENT: f32 = 100.0;
 /// − / + 或滾輪一次調多少：現在的數字除以這個、無條件進位（大約一成五）。
 /// 一次只跳 1 的話 12 變 13 肉眼看不出來，按了像沒反應；照比例跳，每一下都看得出變了。
 const AMOUNT_STEP_EVERY: i32 = 6;
@@ -162,13 +209,10 @@ const AMOUNT_STEP_EVERY: i32 = 6;
 const BLUR_PAD_CELLS: i32 = 2;
 /// 小圖抹勻幾次（每次是 3×3 平均）。
 const BLUR_PASSES: usize = 2;
-/// 聚光燈框外面蓋上去的黑有多不透明。
-pub const SPOTLIGHT_DIM: [f32; SIZES] = [0.35, 0.55, 0.75];
-/// 放大鏡放大幾倍；外框的粗細（DIP）。
-pub const MAGNIFY_ZOOM: [f32; SIZES] = [1.5, 2.0, 3.0];
+/// 放大鏡外框的粗細（DIP）。
 const MAGNIFY_RIM_DIP: f32 = 3.0;
-/// 步驟編號的圓的直徑。
-const STEP_DIP: [f32; SIZES] = [22.0, 30.0, 40.0];
+/// 旋轉鈕按著 Shift 時每幾度卡一格。
+const TURN_SNAP_DEG: f32 = 15.0;
 /// 螢光筆蓋上去的透明度：底下的字還看得到。
 pub const MARKER_ALPHA: f32 = 0.4;
 /// 拖不到這麼大的矩形、橢圓、箭頭、馬賽克當成手滑，不留。
@@ -199,48 +243,47 @@ pub const TEXT_LOOKS: [TextLook; 3] = [TextLook::Plain, TextLook::Boxed, TextLoo
 pub struct Style {
     /// `COLORS` 的第幾個，或 `CUSTOM_COLOR`。
     pub color: usize,
-    /// 小、中、大的第幾段。
-    pub size: usize,
     /// 使用者自己挑的顏色（RGB）；還沒挑過是 `None`。
     pub custom: Option<[u8; 3]>,
     pub look: TextLook,
-    /// 馬賽克的格子、模糊的程度（實體像素，`Kind::amount_range`）。
-    pub mosaic: i32,
-    pub blur: i32,
     /// 馬賽克、模糊畫成橢圓（不然是方的）。
     pub oval: bool,
+    /// 每個工具的粗細（`Kind::amount_range` 的單位），照 `KINDS` 的順序。
+    amounts: [i32; KIND_COUNT],
 }
 
 impl Default for Style {
     fn default() -> Self {
         Self {
             color: 0,
-            size: 1,
             custom: None,
             look: TextLook::Plain,
-            mosaic: MOSAIC_DEFAULT_PX,
-            blur: BLUR_DEFAULT_PX,
             oval: false,
+            amounts: KINDS.map(Kind::default_amount),
         }
     }
 }
 
 impl Style {
-    /// 這個工具用數字調的那個量（馬賽克、模糊）。
-    pub fn amount(&self, kind: Kind) -> Option<i32> {
-        match kind {
-            Kind::Mosaic => Some(self.mosaic),
-            Kind::Blur => Some(self.blur),
-            _ => None,
+    /// 預設的樣式，自訂顏色換成上次挑的（重開柚伴後沿用）。
+    pub fn with_custom(custom: Option<[u8; 3]>) -> Self {
+        Self {
+            custom,
+            ..Self::default()
         }
     }
 
-    fn amount_mut(&mut self, kind: Kind) -> Option<&mut i32> {
-        match kind {
-            Kind::Mosaic => Some(&mut self.mosaic),
-            Kind::Blur => Some(&mut self.blur),
-            _ => None,
-        }
+    /// 這個工具現在的粗細（見 `Kind::amount_range`）。
+    pub fn amount(&self, kind: Kind) -> i32 {
+        self.amounts[kind.index()]
+    }
+
+    /// 換這個工具的粗細（超出範圍的夾回來），回傳實際換成多少。
+    pub fn set_amount(&mut self, kind: Kind, v: i32) -> i32 {
+        let range = kind.amount_range();
+        let v = v.clamp(*range.start(), *range.end());
+        self.amounts[kind.index()] = v;
+        v
     }
 
     /// 現在選的顏色。
@@ -331,6 +374,42 @@ pub struct Mark {
     pub color: Rgba,
     /// 線寬；文字是字的大小。
     pub width: f32,
+    /// 轉了多少（弧度，順時針），繞著 `pivot`。只有框、圈、文字記在這裡；線條、畫筆直接轉它的點。
+    pub angle: f32,
+    /// 畫的時候那個螢幕的縮放比例：粗細的 DIP 換算回來用。
+    scale: f32,
+}
+
+/// 選著（或游標停著）的標註外面那圈虛線：沒轉之前的範圍，繞著中心轉 `angle`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub a: Point,
+    pub b: Point,
+    pub angle: f32,
+}
+
+impl Frame {
+    pub fn center(&self) -> Point {
+        ((self.a.0 + self.b.0) / 2.0, (self.a.1 + self.b.1) / 2.0)
+    }
+
+    /// 沒轉之前的 `p`（框裡的座標）轉成畫面上的位置。
+    pub fn place(&self, p: Point) -> Point {
+        turn(p, self.center(), self.angle)
+    }
+}
+
+/// 選著的標註身上抓得住的地方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handle {
+    /// 整個搬。
+    Move,
+    /// 四角四邊（框形的、畫筆）：拉寬高。
+    Edge(Grip),
+    /// 直線、箭頭的頭（`false`）或尾（`true`）。
+    End(bool),
+    /// 上面那顆旋轉鈕。
+    Rotate,
 }
 
 /// 從拍下來的圖取的一小張，BGRA：一個像素是一格（`block`×`block`）。
@@ -407,12 +486,12 @@ impl Annotator {
         self.typing.as_ref()
     }
 
-    /// 正在打字的話，字的顏色、大小、樣子（跟著現在選的走：打到一半換顏色也算數）。
+    /// 正在打字的話，字的顏色、大小、樣子（跟著現在選的走：打到一半換顏色、大小也算數）。
     pub fn typing_style(&self) -> Option<(Rgba, f32, TextLook)> {
         self.typing.as_ref().map(|t| {
             (
                 self.style.rgba(),
-                Kind::Text.width_dip(self.style.size) * t.scale,
+                self.style.amount(Kind::Text) as f32 * t.scale,
                 self.style.look,
             )
         })
@@ -536,11 +615,10 @@ impl Annotator {
             shape,
             color,
             width,
+            angle: 0.0,
+            scale,
         };
-        m.set_size(self.style.size, scale);
-        if let Some(v) = self.style.amount(kind) {
-            m.set_amount(v);
-        }
+        m.set_amount(self.style.amount(kind));
         self.drawing = Some(m);
     }
 
@@ -625,58 +703,88 @@ impl Annotator {
         if self.selected.is_some() {
             self.grab = Some(Grab {
                 from: p,
-                grip: Grip::Move,
+                handle: Handle::Move,
                 before: self.marks.clone(),
             });
         }
         self.selected.is_some()
     }
 
-    /// 選著的框形標註四角四邊的拉點中心：在選取的虛線框上（範圍往外 `pad`）。不是框形的沒有拉點。
-    pub fn grips(&self, pad: f32) -> Vec<(Grip, Point)> {
-        let Some(m) = self.selected_mark().filter(|m| m.shape.is_box()) else {
+    /// 選著的標註的拉點中心（見檔頭哪些有哪幾種）：四角四邊在選取的虛線框上（範圍往外 `pad`），
+    /// 旋轉鈕在上緣正中間再往外 `stem`；跟著標註轉。直線、箭頭的拉點就在兩端。
+    pub fn grips(&self, pad: f32, stem: f32) -> Vec<(Handle, Point)> {
+        let Some(m) = self.selected_mark() else {
             return Vec::new();
         };
-        let ((l, t), (r, b)) = bounds(m);
-        let (l, t, r, b) = (l - pad, t - pad, r + pad, b + pad);
+        let f = padded(frame(m), pad);
+        let ((l, t), (r, b)) = (f.a, f.b);
         let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
-        vec![
-            (Grip::NW, (l, t)),
-            (Grip::N, (cx, t)),
-            (Grip::NE, (r, t)),
-            (Grip::W, (l, cy)),
-            (Grip::E, (r, cy)),
-            (Grip::SW, (l, b)),
-            (Grip::S, (cx, b)),
-            (Grip::SE, (r, b)),
-        ]
+        let mut grips = Vec::new();
+        match &m.shape {
+            Shape::Line { from, to } | Shape::Arrow { from, to } => {
+                grips.push((Handle::End(false), *from));
+                grips.push((Handle::End(true), *to));
+            }
+            s if s.is_box() || matches!(s, Shape::Stroke { .. }) => {
+                for (g, at) in [
+                    (Grip::NW, (l, t)),
+                    (Grip::N, (cx, t)),
+                    (Grip::NE, (r, t)),
+                    (Grip::W, (l, cy)),
+                    (Grip::E, (r, cy)),
+                    (Grip::SW, (l, b)),
+                    (Grip::S, (cx, b)),
+                    (Grip::SE, (r, b)),
+                ] {
+                    grips.push((Handle::Edge(g), f.place(at)));
+                }
+            }
+            _ => {}
+        }
+        if m.kind().turns() {
+            grips.push((Handle::Rotate, f.place((cx, t - stem))));
+        }
+        grips
     }
 
-    /// `p` 在哪個拉點上（離中心 `reach` 內）；`pad` 同 `grips`。
-    pub fn grip_at(&self, p: Point, pad: f32, reach: f32) -> Option<Grip> {
-        self.grips(pad)
+    /// 旋轉鈕連回框的那一小段（框上緣正中間 → 旋轉鈕）；`pad`、`stem` 同 `grips`。
+    pub fn rotate_stem(&self, pad: f32, stem: f32) -> Option<(Point, Point)> {
+        let m = self.selected_mark().filter(|m| m.kind().turns())?;
+        let f = padded(frame(m), pad);
+        let cx = (f.a.0 + f.b.0) / 2.0;
+        Some((f.place((cx, f.a.1)), f.place((cx, f.a.1 - stem))))
+    }
+
+    /// `p` 在哪個拉點上（離中心 `reach` 內）；`pad`、`stem` 同 `grips`。
+    pub fn grip_at(&self, p: Point, pad: f32, stem: f32, reach: f32) -> Option<Handle> {
+        self.grips(pad, stem)
             .into_iter()
             .find(|(_, c)| (p.0 - c.0).abs() <= reach && (p.1 - c.1).abs() <= reach)
             .map(|(g, _)| g)
     }
 
-    /// 在選著的標註的拉點上按下：開始拉它的寬高（跟搬一樣，放開時真的變了才算一次改動）。
-    pub fn grab_grip(&mut self, grip: Grip, p: Point) {
+    /// 在選著的標註的拉點上按下：開始拉、轉它（跟搬一樣，放開時真的變了才算一次改動）。
+    pub fn grab_grip(&mut self, handle: Handle, p: Point) {
         if self.selected.is_some() {
             self.grab = Some(Grab {
                 from: p,
-                grip,
+                handle,
                 before: self.marks.clone(),
             });
         }
     }
 
     /// 正在拉的拉點（游標換成那個方向的箭頭）；整個搬不算。
-    pub fn grabbed_grip(&self) -> Option<Grip> {
+    pub fn grabbed_grip(&self) -> Option<Handle> {
         self.grab
             .as_ref()
-            .map(|g| g.grip)
-            .filter(|&g| g != Grip::Move)
+            .map(|g| g.handle)
+            .filter(|&g| g != Handle::Move)
+    }
+
+    /// 選著的標註轉了多少（拉點的游標跟著轉）。
+    pub fn selected_angle(&self) -> f32 {
+        self.selected_mark().map_or(0.0, |m| m.angle)
     }
 
     /// `p` 底下最上面那個選得到的標註（見檔頭；游標變成可以搬的樣子）。
@@ -710,11 +818,11 @@ impl Annotator {
     }
 
     /// 游標停著的標註的範圍；就是選著的那個時不另外畫。
-    pub fn hovered_bounds(&self) -> Option<(Point, Point)> {
+    pub fn hovered_frame(&self) -> Option<Frame> {
         self.hovered
             .filter(|&i| Some(i) != self.selected)
             .and_then(|i| self.marks.get(i))
-            .map(bounds)
+            .map(frame)
     }
 
     /// 在 `p` 連點兩下：是文字（選得到的）就回去改，回傳 `true`。字的顏色、大小、樣子換成那段字的，
@@ -728,8 +836,8 @@ impl Annotator {
         let Shape::Text { at, text, look } = &m.shape else {
             return false;
         };
-        let shown = self.shown_style_of(m, scale);
-        self.style.size = shown.size;
+        let shown = self.shown_style_of(m);
+        self.style.set_amount(Kind::Text, m.amount());
         self.style.look = *look;
         match shown.color {
             Some(c) => self.style.color = c,
@@ -756,16 +864,28 @@ impl Annotator {
         self.grab.is_some()
     }
 
-    /// 搬（或拉拉點）到 `p`：從按下去的點算總位移。
-    pub fn drag_to(&mut self, p: Point) {
+    /// 搬（或拉拉點、轉）到 `p`：從按下去的點算總位移。`shift`：拉直線的頭尾鎖 45 度、轉的時候每 15 度一格。
+    pub fn drag_to(&mut self, p: Point, shift: bool) {
         let (Some(g), Some(i)) = (&self.grab, self.selected) else {
             return;
         };
         let mut moved = g.before[i].clone();
         let (dx, dy) = (p.0 - g.from.0, p.1 - g.from.1);
-        match g.grip {
-            Grip::Move => moved.shape.offset(dx, dy),
-            grip => moved.shape.resize(grip, dx, dy),
+        match g.handle {
+            Handle::Move => moved.shape.offset(dx, dy),
+            Handle::Edge(grip) => moved.resize(grip, dx, dy),
+            Handle::End(tail) => {
+                if let Shape::Line { from, to } | Shape::Arrow { from, to } = &mut moved.shape {
+                    let (end, other) = if tail { (to, *from) } else { (from, *to) };
+                    let free = (end.0 + dx, end.1 + dy);
+                    *end = if shift { snap_45(other, free) } else { free };
+                }
+            }
+            Handle::Rotate => {
+                let c = frame(&moved).center();
+                let spun = (p.1 - c.1).atan2(p.0 - c.0) - (g.from.1 - c.1).atan2(g.from.0 - c.0);
+                moved.rotate_by(spun, shift);
+            }
         }
         self.marks[i] = moved;
     }
@@ -780,16 +900,16 @@ impl Annotator {
         }
     }
 
-    /// 工具列「− 數字 +」的數字：選著的馬賽克、模糊照它本身，不然照現在的樣式。別的工具沒有。
+    /// 工具列「− 滑桿 + 數字」的數字：選著的標註照它本身，不然照拿著的工具。都沒有就沒有。
     pub fn amount(&self) -> Option<i32> {
         let kind = self.style_kind()?;
-        match self.selected_mark() {
+        Some(match self.selected_mark() {
             Some(m) if m.kind() == kind => m.amount(),
             _ => self.style.amount(kind),
-        }
+        })
     }
 
-    /// 點了 − / +（或在數字、滑桿上滾滾輪）：調一格（數字越大一格跳越多，見 `AMOUNT_STEP_EVERY`）。
+    /// 點了 − / +（或滾滾輪）：調一格（數字越大一格跳越多，見 `AMOUNT_STEP_EVERY`）。
     pub fn step_amount(&mut self, up: bool, image: &Image, cache: &mut MosaicCache) {
         let Some(now) = self.amount() else {
             return;
@@ -799,18 +919,17 @@ impl Annotator {
         self.set_amount_to(next, image, cache);
     }
 
-    /// 調成 `v`（超出範圍的夾回來；拖滑桿直接給值），選著的那塊跟著重算。
-    /// 連著調同一塊只算一次改動：滾了十格、拖了一路，復原一次就回到調之前。
+    /// 調成 `v`（超出範圍的夾回來；拖滑桿直接給值）：正在畫的那筆、選著的那個跟著換（馬賽克、模糊、放大鏡重算）。
+    /// 連著調同一個只算一次改動：滾了十格、拖了一路，復原一次就回到調之前。
     pub fn set_amount_to(&mut self, v: i32, image: &Image, cache: &mut MosaicCache) {
         let Some(kind) = self.style_kind() else {
             return;
         };
-        let Some(range) = kind.amount_range() else {
+        let next = self.style.set_amount(kind, v);
+        if let Some(m) = self.drawing.as_mut().filter(|m| m.kind() == kind) {
+            m.set_amount(next);
+            refresh(&mut m.shape, image, cache);
             return;
-        };
-        let next = v.clamp(*range.start(), *range.end());
-        if let Some(v) = self.style.amount_mut(kind) {
-            *v = next;
         }
         let Some(i) = self.selected.filter(|&i| self.marks[i].kind() == kind) else {
             return;
@@ -830,8 +949,8 @@ impl Annotator {
     }
 
     /// 選起來的標註的範圍（畫虛線框）。
-    pub fn selected_bounds(&self) -> Option<(Point, Point)> {
-        self.selected.and_then(|i| self.marks.get(i)).map(bounds)
+    pub fn selected_frame(&self) -> Option<Frame> {
+        self.selected_mark().map(frame)
     }
 
     pub fn has_selection(&self) -> bool {
@@ -859,12 +978,11 @@ impl Annotator {
         self.selected.and_then(|i| self.marks.get(i))
     }
 
-    /// 工具列第二排亮哪幾格：選著標註時照它本身（粗細用 `scale` 換算回第幾段），不然照現在的樣式。
-    pub fn shown_style(&self, scale: f32) -> Shown {
+    /// 工具列第二排亮哪幾格：選著標註時照它本身，不然照現在的樣式。
+    pub fn shown_style(&self) -> Shown {
         match self.selected_mark() {
-            Some(m) => self.shown_style_of(m, scale),
+            Some(m) => self.shown_style_of(m),
             None => Shown {
-                size: self.style.size,
                 color: Some(self.style.color),
                 look: self.style.look,
                 oval: self.style.oval,
@@ -872,7 +990,7 @@ impl Annotator {
         }
     }
 
-    fn shown_style_of(&self, m: &Mark, scale: f32) -> Shown {
+    fn shown_style_of(&self, m: &Mark) -> Shown {
         let custom = Style {
             color: CUSTOM_COLOR,
             ..self.style
@@ -889,12 +1007,7 @@ impl Annotator {
             Shape::Mosaic { oval, .. } | Shape::Blur { oval, .. } => *oval,
             _ => self.style.oval,
         };
-        Shown {
-            size: m.size_index(scale),
-            color,
-            look,
-            oval,
-        }
+        Shown { color, look, oval }
     }
 
     /// 點了顏色：選著的標註跟著換（馬賽克、模糊、聚光燈沒有顏色，不動）。
@@ -924,15 +1037,6 @@ impl Annotator {
             if let Shape::Mosaic { oval: o, .. } | Shape::Blur { oval: o, .. } = &mut m.shape {
                 *o = oval;
             }
-        });
-    }
-
-    /// 點了粗細：選著的標註換成那一段（`scale` 是它所在螢幕的縮放比例），馬賽克、模糊、放大鏡重算內容。
-    pub fn resize_selected(&mut self, scale: f32, image: &Image, cache: &mut MosaicCache) {
-        let size = self.style.size;
-        self.edit_selected(|m| {
-            m.set_size(size, scale);
-            refresh(&mut m.shape, image, cache);
         });
     }
 
@@ -1003,8 +1107,11 @@ impl Annotator {
             },
             color: self.style.rgba(),
             width: 0.0,
+            // 回去改的字照原本的角度轉回去。
+            angle: t.replaces.map_or(0.0, |i| self.marks[i].angle),
+            scale: t.scale,
         };
-        mark.set_size(self.style.size, t.scale);
+        mark.set_amount(self.style.amount(Kind::Text));
         match t.replaces {
             // 改字時刪光：那段字整個拿掉。
             Some(i) if empty => self.change(|marks| {
@@ -1053,18 +1160,17 @@ impl Annotator {
     }
 }
 
-/// 正在搬或拉寬高：按下去的點、抓著哪裡（`Grip::Move` 是整個搬）與按下去之前的整份標註
+/// 正在搬、拉、轉：按下去的點、抓著哪裡與按下去之前的整份標註
 /// （照總位移重算，不會越搬越歪；放開時沒動就不算一次改動）。
 struct Grab {
     from: Point,
-    grip: Grip,
+    handle: Handle,
     before: Vec<Mark>,
 }
 
 /// 工具列第二排亮哪幾格（`Annotator::shown_style`）。標註的顏色不在色塊裡是 `None`，一格都不亮。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown {
-    pub size: usize,
     pub color: Option<usize>,
     pub look: TextLook,
     /// 馬賽克、模糊是橢圓的。
@@ -1080,52 +1186,83 @@ const BLACK: Rgba = Rgba {
 };
 
 impl Mark {
-    /// 粗細那一格對應的量，跟 `Kind::width_dip` 同單位。
-    fn size_value(&self, scale: f32) -> f32 {
+    /// 粗細（`Kind::amount_range` 的單位）。
+    fn amount(&self) -> i32 {
         match &self.shape {
-            Shape::Spotlight { .. } => self.color.a,
-            Shape::Magnify { zoom, .. } => *zoom,
-            _ => self.width / scale,
+            Shape::Mosaic { block, .. } | Shape::Blur { block, .. } => *block,
+            Shape::Spotlight { .. } => (self.color.a * PERCENT).round() as i32,
+            Shape::Magnify { zoom, .. } => (zoom * PERCENT).round() as i32,
+            _ => (self.width / self.scale).round() as i32,
         }
     }
 
-    /// 換成第 `size` 段（`scale` 是螢幕縮放比例）。放大鏡換完要重算內容。馬賽克、模糊不分段（`set_amount`）。
-    fn set_size(&mut self, size: usize, scale: f32) {
-        if !self.kind().has_sizes() {
+    /// 換粗細。馬賽克、模糊、放大鏡換完要重算內容。
+    fn set_amount(&mut self, v: i32) {
+        match &mut self.shape {
+            Shape::Mosaic { block, .. } | Shape::Blur { block, .. } => *block = v,
+            Shape::Spotlight { .. } => self.color.a = v as f32 / PERCENT,
+            Shape::Magnify { zoom, .. } => *zoom = v as f32 / PERCENT,
+            _ => self.width = v as f32 * self.scale,
+        }
+    }
+
+    /// 繞著哪裡轉（沒轉之前範圍的中心）。
+    pub fn pivot(&self) -> Point {
+        let ((l, t), (r, b)) = bounds(self);
+        ((l + r) / 2.0, (t + b) / 2.0)
+    }
+
+    /// 再轉 `spun`（弧度）。`snap`：框、圈、文字的角度卡在 15 度的倍數；線條、畫筆轉的量卡在 15 度的倍數。
+    fn rotate_by(&mut self, spun: f32, snap: bool) {
+        let step = TURN_SNAP_DEG.to_radians();
+        let snapped = |a: f32| if snap { (a / step).round() * step } else { a };
+        let c = self.pivot();
+        match &mut self.shape {
+            Shape::Line { from, to } | Shape::Arrow { from, to } => {
+                let a = snapped(spun);
+                *from = turn(*from, c, a);
+                *to = turn(*to, c, a);
+            }
+            Shape::Stroke { points, .. } => {
+                let a = snapped(spun);
+                points.iter_mut().for_each(|p| *p = turn(*p, c, a));
+            }
+            Shape::Rect { .. } | Shape::Ellipse { .. } | Shape::Text { .. } => {
+                self.angle = snapped(self.angle + spun);
+            }
+            _ => {}
+        }
+    }
+
+    /// 拉 `grip` 拉了 (`dx`, `dy`)（畫面上的位移）：轉過的框照它自己的方向拉，對邊（對角）留在原地不動；
+    /// 畫筆、螢光筆照比例縮放每個點。
+    fn resize(&mut self, grip: Grip, dx: f32, dy: f32) {
+        if let Shape::Stroke { points, .. } = &mut self.shape {
+            scale_points(points, grip, dx, dy);
             return;
         }
-        let v = self.kind().width_dip(size);
-        match &mut self.shape {
-            Shape::Spotlight { .. } => self.color.a = v,
-            Shape::Magnify { zoom, .. } => *zoom = v,
-            _ => self.width = v * scale,
+        let before = frame(self);
+        let (dx, dy) = turn((dx, dy), (0.0, 0.0), -self.angle);
+        self.shape.resize(grip, dx, dy);
+        if self.angle == 0.0 {
+            return;
         }
-    }
-
-    /// 馬賽克的格子、模糊的程度（實體像素）。換完要重算內容。
-    fn amount(&self) -> Option<i32> {
-        match &self.shape {
-            Shape::Mosaic { block, .. } | Shape::Blur { block, .. } => Some(*block),
-            _ => None,
-        }
-    }
-
-    fn set_amount(&mut self, v: i32) {
-        if let Shape::Mosaic { block, .. } | Shape::Blur { block, .. } = &mut self.shape {
-            *block = v;
-        }
-    }
-
-    /// 是第幾段粗細（最接近的那段）。馬賽克、模糊不分段，回第 0 段（工具列不顯示粗細）。
-    fn size_index(&self, scale: f32) -> usize {
-        if !self.kind().has_sizes() {
-            return 0;
-        }
-        let have = self.size_value(scale);
-        let off = |i: usize| (self.kind().width_dip(i) - have).abs();
-        (0..SIZES)
-            .min_by(|&a, &b| off(a).total_cmp(&off(b)))
-            .unwrap_or(0)
+        // 不動的那一點（拉點的對邊、對角）沒轉之前在哪：拉完換了中心，要挪回它原本在畫面上的位置。
+        let (gl, gt, gr, gb) = grip.edges();
+        let ((l, t), (r, b)) = (before.a, before.b);
+        let pick = |lo: f32, hi: f32, low_moves: bool, high_moves: bool| {
+            if low_moves {
+                hi
+            } else if high_moves {
+                lo
+            } else {
+                (lo + hi) / 2.0
+            }
+        };
+        let anchor = (pick(l, r, gl, gr), pick(t, b, gt, gb));
+        let was = turn(anchor, before.center(), self.angle);
+        let now = turn(anchor, frame(self).center(), self.angle);
+        self.shape.offset(was.0 - now.0, was.1 - now.1);
     }
 
     /// 是哪個工具畫的（顏色能不能換）。
@@ -1240,7 +1377,63 @@ fn refresh(shape: &mut Shape, image: &Image, cache: &mut MosaicCache) {
     }
 }
 
-/// 標註佔的範圍（左上、右下），含線寬的一半。文字是估的（不量字型）。
+/// `p` 繞著 `c` 轉 `angle`（弧度，畫面上是順時針）。
+pub fn turn(p: Point, c: Point, angle: f32) -> Point {
+    if angle == 0.0 {
+        return p;
+    }
+    let (sin, cos) = angle.sin_cos();
+    let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+    (c.0 + dx * cos - dy * sin, c.1 + dx * sin + dy * cos)
+}
+
+/// 標註的範圍與角度（`bounds` 繞著中心轉）。
+fn frame(m: &Mark) -> Frame {
+    let (a, b) = bounds(m);
+    Frame {
+        a,
+        b,
+        angle: m.angle,
+    }
+}
+
+/// 往外擴 `pad`（虛線框、拉點畫在標註外面一點）。
+fn padded(f: Frame, pad: f32) -> Frame {
+    Frame {
+        a: (f.a.0 - pad, f.a.1 - pad),
+        b: (f.b.0 + pad, f.b.1 + pad),
+        ..f
+    }
+}
+
+/// 畫筆、螢光筆拉 `grip`：點的外框照 `Shape::resize` 的規則拉，每個點跟著按比例挪。
+/// 某一邊原本就扁成一條線（水平、垂直的直線）時，那個方向只挪不縮放。
+fn scale_points(points: &mut [Point], grip: Grip, dx: f32, dy: f32) {
+    let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in points.iter() {
+        (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
+    }
+    let mut outline = Shape::Rect {
+        a: (l, t),
+        b: (r, b),
+    };
+    outline.resize(grip, dx, dy);
+    let Shape::Rect { a: na, b: nb } = outline else {
+        unreachable!("stays a rect");
+    };
+    let map = |v: f32, lo: f32, hi: f32, nlo: f32, nhi: f32| {
+        if hi - lo < f32::EPSILON {
+            v + (nlo - lo)
+        } else {
+            nlo + (v - lo) * (nhi - nlo) / (hi - lo)
+        }
+    };
+    for p in points.iter_mut() {
+        *p = (map(p.0, l, r, na.0, nb.0), map(p.1, t, b, na.1, nb.1));
+    }
+}
+
+/// 標註佔的範圍（左上、右下），含線寬的一半；沒轉之前的（轉過的見 `frame`）。文字是估的（不量字型）。
 fn bounds(m: &Mark) -> (Point, Point) {
     let pad = m.width / 2.0;
     let around = |ps: &mut dyn Iterator<Item = Point>| {
@@ -1281,7 +1474,9 @@ fn bounds(m: &Mark) -> (Point, Point) {
 }
 
 /// `p` 有沒有點到這個標註：線條要點在線上（`slack` 內），填滿的（字、編號、馬賽克…）點在裡面就算。
+/// 轉過的先把 `p` 轉回去，照沒轉的樣子算。
 fn hit(m: &Mark, p: Point, slack: f32) -> bool {
+    let p = turn(p, m.pivot(), -m.angle);
     let reach = m.width / 2.0 + slack;
     let inside = |(a, b): (Point, Point)| {
         p.0 >= a.0.min(b.0) && p.0 <= a.0.max(b.0) && p.1 >= a.1.min(b.1) && p.1 <= a.1.max(b.1)
@@ -1571,10 +1766,10 @@ mod tests {
         assert_eq!(a.mark_at((5.0, 5.0), 2.0), None, "the corner is outside");
         assert!(a.grab_at((50.0, 50.0), 2.0));
         a.release();
-        assert!(a.shown_style(1.0).oval);
+        assert!(a.shown_style().oval);
         a.style.oval = false;
         a.reshape_selected();
-        assert!(!a.shown_style(1.0).oval);
+        assert!(!a.shown_style().oval);
         assert_eq!(a.mark_at((5.0, 5.0), 2.0), Some(0), "square again");
         a.undo();
         assert_eq!(a.mark_at((5.0, 5.0), 2.0), None);
@@ -1609,15 +1804,21 @@ mod tests {
         a.release();
         // 縮放 1、線寬 4：範圍是 (8, 8)～(112, 112)，拉點在它外面再 2。
         let pad = 2.0;
-        assert_eq!(a.grip_at((114.0, 114.0), pad, 3.0), Some(Grip::SE));
-        assert_eq!(a.grip_at((6.0, 60.0), pad, 3.0), Some(Grip::W));
-        assert_eq!(a.grip_at((60.0, 60.0), pad, 3.0), None);
-        a.grab_grip(Grip::SE, (114.0, 114.0));
-        a.drag_to((154.0, 134.0));
+        assert_eq!(
+            a.grip_at((114.0, 114.0), pad, STEM, 3.0),
+            Some(Handle::Edge(Grip::SE))
+        );
+        assert_eq!(
+            a.grip_at((6.0, 60.0), pad, STEM, 3.0),
+            Some(Handle::Edge(Grip::W))
+        );
+        assert_eq!(a.grip_at((60.0, 60.0), pad, STEM, 3.0), None);
+        a.grab_grip(Handle::Edge(Grip::SE), (114.0, 114.0));
+        a.drag_to((154.0, 134.0), false);
         a.release();
         assert_eq!(first_rect(&a), Some(((10.0, 10.0), (150.0, 130.0))));
-        a.grab_grip(Grip::W, (6.0, 60.0));
-        a.drag_to((500.0, 60.0));
+        a.grab_grip(Handle::Edge(Grip::W), (6.0, 60.0));
+        a.drag_to((500.0, 60.0), false);
         a.release();
         assert_eq!(
             first_rect(&a),
@@ -1662,7 +1863,7 @@ mod tests {
         }
         assert_eq!(a.amount(), Some(*MOSAIC_PX.end()));
         assert_eq!(
-            a.style.mosaic,
+            a.style.amount(Kind::Mosaic),
             *MOSAIC_PX.end(),
             "the next mosaic uses it too"
         );
@@ -1690,7 +1891,7 @@ mod tests {
             "the hollow middle is not the box"
         );
         assert!(a.grab_at((11.0, 60.0), 2.0), "the left edge is");
-        a.drag_to((31.0, 70.0));
+        a.drag_to((31.0, 70.0), false);
         a.release();
         assert_eq!(first_rect(&a), Some(((30.0, 20.0), (130.0, 120.0))));
         a.undo();
@@ -1707,37 +1908,160 @@ mod tests {
         drag(&mut a, (0.0, 0.0), (200.0, 200.0));
         a.pick(Kind::Spotlight);
         assert!(a.grab_at((11.0, 60.0), 2.0));
-        a.drag_to((31.0, 60.0));
+        a.drag_to((31.0, 60.0), false);
         a.release();
         assert_eq!(first_rect(&a), Some(((30.0, 10.0), (130.0, 110.0))));
     }
 
+    /// 什麼都沒畫的小圖：調粗細時要重算的（馬賽克、模糊、放大鏡）拿來算，其他用不到。
+    fn blank() -> Image {
+        Image {
+            width: 4,
+            height: 4,
+            pixels: vec![0; 4 * 4 * 4],
+        }
+    }
+
     #[test]
-    fn the_style_row_shows_the_picked_mark_and_resizes_it() {
+    fn the_style_row_shows_the_picked_mark_and_its_amount_changes_it() {
         let mut a = picked(Kind::Rect);
-        a.style.size = 0;
         a.style.color = 3;
-        drag(&mut a, (10.0, 10.0), (110.0, 110.0));
+        a.style.set_amount(Kind::Rect, 2);
+        // 在縮放 1.5 的螢幕上畫：數字是 DIP，線寬是實體像素。
+        a.down((10.0, 10.0), 1.5);
+        a.up((110.0, 110.0), false);
         a.pick(Kind::Rect);
-        a.style.size = 2;
+        a.style.set_amount(Kind::Rect, 9);
         a.style.color = 0;
         assert_eq!(a.style_kind(), None);
         assert!(a.grab_at((10.0, 50.0), 2.0));
         a.release();
         assert_eq!(a.style_kind(), Some(Kind::Rect));
-        // `drag` 畫在縮放 1 的螢幕上。
-        let shown = a.shown_style(1.0);
-        assert_eq!((shown.size, shown.color), (0, Some(3)));
-        let image = Image {
-            width: 4,
-            height: 4,
-            pixels: vec![0; 4 * 4 * 4],
-        };
-        a.style.size = 1;
-        a.resize_selected(1.0, &image, &mut MosaicCache::default());
-        assert_eq!(a.shown_style(1.0).size, 1);
+        assert_eq!((a.amount(), a.shown_style().color), (Some(2), Some(3)));
+        let mut cache = MosaicCache::default();
+        a.set_amount_to(6, &blank(), &mut cache);
+        a.set_amount_to(7, &blank(), &mut cache);
+        assert_eq!(a.marks().next().map(|m| m.width), Some(7.0 * 1.5));
         a.undo();
-        assert_eq!(a.marks().next().map(|m| m.width), Some(STROKE_DIP[0]));
+        assert_eq!(
+            a.marks().next().map(|m| m.width),
+            Some(2.0 * 1.5),
+            "a run of changes is one undo step"
+        );
+        assert_eq!(
+            a.style.amount(Kind::Arrow),
+            STROKE_DEFAULT_DIP,
+            "each tool keeps its own"
+        );
+    }
+
+    #[test]
+    fn changing_the_amount_while_drawing_changes_the_mark_being_drawn() {
+        let mut a = picked(Kind::Line);
+        a.down((0.0, 0.0), 1.0);
+        a.moved((50.0, 0.0), false);
+        a.step_amount(true, &blank(), &mut MosaicCache::default());
+        a.up((100.0, 0.0), false);
+        let want = STROKE_DEFAULT_DIP + 1;
+        assert_eq!(a.marks().next().map(|m| m.width), Some(want as f32));
+        assert_eq!(a.style.amount(Kind::Line), want);
+    }
+
+    /// 旋轉鈕連出去多遠（測試用的數字）。
+    const STEM: f32 = 20.0;
+
+    #[test]
+    fn a_line_is_stretched_by_either_end_and_shift_snaps_it() {
+        let mut a = picked(Kind::Line);
+        drag(&mut a, (10.0, 10.0), (110.0, 10.0));
+        let ends = |a: &Annotator| {
+            a.marks().find_map(|m| match m.shape {
+                Shape::Line { from, to } => Some((from, to)),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            a.grip_at((110.0, 10.0), 2.0, STEM, 3.0),
+            Some(Handle::End(true))
+        );
+        a.grab_grip(Handle::End(true), (110.0, 10.0));
+        a.drag_to((150.0, 60.0), false);
+        a.release();
+        assert_eq!(ends(&a), Some(((10.0, 10.0), (150.0, 60.0))));
+        a.grab_grip(Handle::End(false), (10.0, 10.0));
+        a.drag_to((152.0, 112.0), true);
+        a.release();
+        let (from, to) = ends(&a).expect("drawn");
+        assert!(
+            from.0 == to.0 && from.1 > to.1,
+            "shift keeps it at a multiple of 45 degrees: {from:?}"
+        );
+    }
+
+    #[test]
+    fn a_pen_stroke_scales_from_its_corner() {
+        let mut a = picked(Kind::Pen);
+        a.down((10.0, 10.0), 1.0);
+        a.moved((60.0, 30.0), false);
+        a.up((110.0, 110.0), false);
+        a.pick(Kind::Pen);
+        assert!(a.grab_at((60.0, 30.0), 2.0));
+        a.release();
+        // 線寬 4：範圍 (8, 8)～(112, 112)，拉點在外面再 2。
+        a.grab_grip(Handle::Edge(Grip::SE), (114.0, 114.0));
+        a.drag_to((214.0, 214.0), false);
+        a.release();
+        let points = a.marks().find_map(|m| match &m.shape {
+            Shape::Stroke { points, .. } => Some(points.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            points,
+            Some(vec![(10.0, 10.0), (110.0, 50.0), (210.0, 210.0)])
+        );
+    }
+
+    #[test]
+    fn a_turned_box_is_picked_and_stretched_along_its_own_sides() {
+        let mut a = picked(Kind::Rect);
+        drag(&mut a, (0.0, 0.0), (200.0, 100.0));
+        let knob = a
+            .grips(2.0, STEM)
+            .into_iter()
+            .find_map(|(h, at)| (h == Handle::Rotate).then_some(at))
+            .expect("a box can be turned");
+        // 轉鈕在 (100, -2 - 20)，中心 (100, 50)：拖到中心的右邊就是轉 90 度。
+        a.grab_grip(Handle::Rotate, knob);
+        a.drag_to((200.0, 50.0), true);
+        a.release();
+        let angle = a.marks().next().map(|m| m.angle).expect("drawn");
+        assert!((angle - std::f32::consts::FRAC_PI_2).abs() < 1e-4);
+        a.deselect();
+        // 轉了 90 度：原本的上邊（y = 0）現在是右邊的直線 x = 150。
+        assert_eq!(a.mark_at((150.0, 20.0), 2.0), Some(0));
+        assert_eq!(a.mark_at((100.0, 0.0), 2.0), None, "nothing where it was");
+        // 拉原本的右邊（現在在下面）往下 40：對邊（現在在上面）不動。
+        assert!(a.grab_at((150.0, 20.0), 2.0));
+        a.release();
+        let bottom = a
+            .grips(2.0, STEM)
+            .into_iter()
+            .find_map(|(h, at)| (h == Handle::Edge(Grip::E)).then_some(at))
+            .expect("still has edges");
+        a.grab_grip(Handle::Edge(Grip::E), bottom);
+        a.drag_to((bottom.0, bottom.1 + 40.0), false);
+        a.release();
+        let m = a.marks().next().expect("drawn").clone();
+        let ((l, t), (r, b)) = match m.shape {
+            Shape::Rect { a, b } => (a, b),
+            _ => unreachable!(),
+        };
+        assert!(((r - l) - 240.0).abs() < 1e-3, "stretched along its side");
+        let top = turn((l, (t + b) / 2.0), m.pivot(), m.angle);
+        assert!(
+            (top.0 - 100.0).abs() < 1e-3 && (top.1 - -50.0).abs() < 1e-3,
+            "the other side stays put: {top:?}"
+        );
     }
 
     #[test]
@@ -2056,7 +2380,7 @@ mod tests {
                     text: "重點".into(),
                     look: TextLook::Plain,
                 },
-                TEXT_DIP[1] * 1.5
+                TEXT_DEFAULT_DIP as f32 * 1.5
             )]
         );
         a.text_key(VK_ESCAPE);

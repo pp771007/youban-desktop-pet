@@ -26,8 +26,8 @@ use windows::core::{BOOL, PCWSTR, Result, w};
 
 use crate::render::Gfx;
 use crate::snip_io::{Image, Shot};
-use crate::snip_mark::{Annotator, CUSTOM_COLOR, Kind, MosaicCache, Style};
-use crate::snip_paint::{Row, SELECTED_PAD_DIP, SnipPainter, SnipScene, Tool};
+use crate::snip_mark::{Annotator, CUSTOM_COLOR, Handle, Kind, MosaicCache, Style};
+use crate::snip_paint::{ROTATE_STEM_DIP, Row, SELECTED_PAD_DIP, SnipPainter, SnipScene, Tool};
 use crate::snip_uia::Found;
 use crate::theme::Palette;
 
@@ -147,6 +147,24 @@ impl Grip {
             Grip::SE => (false, false, true, true),
             Grip::SW => (true, false, false, true),
         }
+    }
+}
+
+/// 轉了 `angle`（弧度）的標註上那個拉點的游標：拉點往外的方向跟著轉，挑最接近的那種雙向箭頭。
+fn turned_cursor(grip: Grip, angle: f32) -> PCWSTR {
+    let (l, t, r, b) = grip.edges();
+    let out = (
+        f32::from(u8::from(r)) - f32::from(u8::from(l)),
+        f32::from(u8::from(b)) - f32::from(u8::from(t)),
+    );
+    let (x, y) = crate::snip_mark::turn(out, (0.0, 0.0), angle);
+    // 雙向箭頭不分正反：方向收進 0～180 度，每 45 度一種（畫面的 y 往下，所以 45 度是右下）。
+    let deg = y.atan2(x).to_degrees().rem_euclid(180.0);
+    match ((deg + 22.5) / 45.0) as i32 % 4 {
+        0 => IDC_SIZEWE,
+        1 => IDC_SIZENWSE,
+        2 => IDC_SIZENS,
+        _ => IDC_SIZENESW,
     }
 }
 
@@ -621,7 +639,7 @@ pub struct Snip {
     hover_tool: Option<Tool>,
     pressed_tool: Option<Tool>,
     /// 游標停在選著的標註的哪個拉點上。
-    hover_grip: Option<Grip>,
+    hover_grip: Option<Handle>,
     /// 工具列被拖到哪：拖的時候是對哪個框（框改了就回到框旁邊）、平移多少。
     toolbar_moved: Option<(Area, (f32, f32))>,
     /// 正在拖工具列：按下去的位置、那時已經平移多少。
@@ -835,12 +853,9 @@ impl Snip {
                 }
                 None
             }
-            // 在馬賽克、模糊的「− 滑桿 + 數字」上滾：調數字。
+            // 拿著工具、選著標註（或正在畫、正在打字）時滾：調粗細，跟「− 滑桿 +」一樣。
             SnipInput::Wheel(delta)
-                if matches!(
-                    self.hover_tool,
-                    Some(Tool::Less | Tool::Slider | Tool::More | Tool::Amount)
-                ) =>
+                if self.selector.is_selected() && self.annotator.amount().is_some() =>
             {
                 self.annotator
                     .step_amount(delta > 0, &self.shot.image, &mut self.mosaic);
@@ -877,7 +892,7 @@ impl Snip {
                 } else if self.pressed_tool == Some(Tool::Move) {
                     self.drag_toolbar(x, y);
                 } else if self.annotator.grabbing() {
-                    self.annotator.drag_to((x as f32, y as f32));
+                    self.annotator.drag_to((x as f32, y as f32), held.shift);
                     self.annotator
                         .refresh_mosaic(&self.shot.image, &mut self.mosaic);
                 } else if self.annotator.drawing() {
@@ -892,7 +907,7 @@ impl Snip {
                 }
                 None
             }
-            // 按在選著的標註的拉點上：拉它的寬高。
+            // 按在選著的標註的拉點上：拉它的寬高、頭尾，或轉它。
             SnipInput::Down(x, y, _) | SnipInput::DoubleClick(x, y, _)
                 if self.grip_at(x, y).is_some() =>
             {
@@ -975,7 +990,7 @@ impl Snip {
                     Some(tool) if self.tool_at(x, y) == Some(tool) => self.press(tool),
                     Some(_) => None,
                     None if self.annotator.grabbing() => {
-                        self.annotator.drag_to((x as f32, y as f32));
+                        self.annotator.drag_to((x as f32, y as f32), held.shift);
                         self.annotator
                             .refresh_mosaic(&self.shot.image, &mut self.mosaic);
                         self.annotator.release();
@@ -1128,16 +1143,11 @@ impl Snip {
 
     /// 工具列的標註按鈕在這裡處理；收尾的交給外面。
     fn press(&mut self, tool: Tool) -> Option<Action> {
-        let mark_scale = self.selected_scale();
         let ann = &mut self.annotator;
         match tool {
             Tool::Mark(kind) => ann.pick(kind),
             Tool::Undo => ann.undo(),
             Tool::Redo => ann.redo(),
-            Tool::Size(i) => {
-                ann.style.size = i;
-                ann.resize_selected(mark_scale, &self.shot.image, &mut self.mosaic);
-            }
             Tool::Oval(oval) => {
                 ann.style.oval = oval;
                 ann.reshape_selected();
@@ -1222,8 +1232,8 @@ impl Snip {
         self.annotator.mark_at((x as f32, y as f32), slack)
     }
 
-    /// `(x, y)` 在選著的框形標註的哪個拉點上（不是工具列）。
-    fn grip_at(&self, x: i32, y: i32) -> Option<Grip> {
+    /// `(x, y)` 在選著的標註的哪個拉點（或旋轉鈕）上（不是工具列）。
+    fn grip_at(&self, x: i32, y: i32) -> Option<Handle> {
         if self.tool_at(x, y).is_some() || !self.selector.is_selected() {
             return None;
         }
@@ -1231,6 +1241,7 @@ impl Snip {
         self.annotator.grip_at(
             (x as f32, y as f32),
             SELECTED_PAD_DIP * s,
+            ROTATE_STEM_DIP * s,
             GRIP_REACH_DIP * s,
         )
     }
@@ -1259,7 +1270,11 @@ impl Snip {
         } else if self.hover_tool.is_some() {
             IDC_HAND
         } else if let Some(g) = grip {
-            g.cursor()
+            match g {
+                Handle::Edge(g) => turned_cursor(g, self.annotator.selected_angle()),
+                Handle::Rotate => IDC_HAND,
+                Handle::Move | Handle::End(_) => IDC_SIZEALL,
+            }
         } else if self.annotator.hovering() || self.annotator.grabbing() {
             IDC_SIZEALL
         } else if self.marking() {
@@ -1357,9 +1372,9 @@ impl Snip {
         Some((sel, work, rows))
     }
 
-    /// 滑桿拖到 `x`：馬賽克、模糊的數字跟著換（工具列的縮放比例照框的右下角，同 `toolbar`）。
+    /// 滑桿拖到 `x`：粗細的數字跟著換（工具列的縮放比例照框的右下角，同 `toolbar`）。
     fn slide_to(&mut self, x: i32) {
-        let Some(range) = self.annotator.style_kind().and_then(Kind::amount_range) else {
+        let Some(range) = self.annotator.style_kind().map(Kind::amount_range) else {
             return;
         };
         let Some(sel) = self.selector.shown() else {
@@ -1378,16 +1393,6 @@ impl Snip {
         let v = crate::snip_paint::slider_value(&track, x as f32, &range, scale);
         self.annotator
             .set_amount_to(v, &self.shot.image, &mut self.mosaic);
-    }
-
-    /// 選起來的標註所在螢幕的縮放比例（換粗細、工具列亮哪一段用）；沒選就照游標。
-    fn selected_scale(&self) -> f32 {
-        let (x, y) = self
-            .annotator
-            .selected_bounds()
-            .map(|(a, b)| (((a.0 + b.0) / 2.0) as i32, ((a.1 + b.1) / 2.0) as i32))
-            .unwrap_or(self.selector.cursor);
-        self.scale_at(x, y)
     }
 
     fn tool_at(&self, x: i32, y: i32) -> Option<Tool> {
@@ -1414,7 +1419,7 @@ impl Snip {
             toolbar: self.toolbar(),
             hover_tool: self.hover_tool,
             pressed_tool: self.pressed_tool,
-            style_shown: self.annotator.shown_style(self.selected_scale()),
+            style_shown: self.annotator.shown_style(),
             annotator: &self.annotator,
             monitor: self.monitor_of(x, y),
             scale: self.scale_at(x, y),

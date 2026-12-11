@@ -305,6 +305,27 @@ fn snip_backdrop(w: i32, h: i32) -> crate::snip_io::Image {
 }
 
 /// 框選畫面的幾個狀態：滑鼠移到按鈕上（放大鏡）、選好了（滑過複製鈕）、拿著框框工具畫了幾筆。
+/// 截圖畫面上轉過的標註轉幾度。
+const SPIN_DEG: f32 = 20.0;
+
+/// 把選著的標註轉 `deg` 度：跟使用者一樣抓旋轉鈕拖過去。
+fn spin(a: &mut crate::snip_mark::Annotator, deg: f32, s: f32) {
+    use crate::snip_mark::{Handle, turn};
+    use crate::snip_paint::{ROTATE_STEM_DIP, SELECTED_PAD_DIP};
+    let (pad, stem) = (SELECTED_PAD_DIP * s, ROTATE_STEM_DIP * s);
+    let Some(knob) = a
+        .grips(pad, stem)
+        .into_iter()
+        .find_map(|(h, at)| (h == Handle::Rotate).then_some(at))
+    else {
+        return;
+    };
+    let center = a.selected_frame().expect("something is picked").center();
+    a.grab_grip(Handle::Rotate, knob);
+    a.drag_to(turn(knob, center, deg.to_radians()), false);
+    a.release();
+}
+
 pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     use crate::snip_mark::{Annotator, Kind, MosaicCache, Style, TextLook};
     use crate::snip_paint::{SnipPainter, SnipScene, Tool, toolbar_layout};
@@ -338,14 +359,16 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     // 藍色按鈕上一塊橢圓的馬賽克（邊緣要平滑、橢圓外面不留格子）。
     // 格子不用預設的 10：按鈕的邊剛好對齊 10 的格線，打完看起來跟原圖一樣。
     marked.style.oval = true;
-    marked.style.mosaic = 16;
+    marked.style.set_amount(Kind::Mosaic, 16);
     marked.pick(Kind::Mosaic);
     marked.down((292.0, 102.0), s);
     marked.moved((470.0, 168.0), false);
     marked.refresh_mosaic(&image, &mut MosaicCache::default());
     marked.up((470.0, 168.0), false);
     marked.style.oval = false;
-    marked.style.mosaic = Style::default().mosaic;
+    marked
+        .style
+        .set_amount(Kind::Mosaic, Style::default().amount(Kind::Mosaic));
     marked.pick(Kind::Arrow);
     marked.down((620.0, 360.0), s);
     marked.moved((700.0, 260.0), false);
@@ -354,6 +377,8 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     marked.down((550.0, 110.0), s);
     marked.moved((870.0, 340.0), false);
     marked.up((870.0, 340.0), false);
+    // 框轉一點：轉過的框照它的方向畫。
+    spin(&mut marked, SPIN_DEG, s);
     marked.pick(Kind::Line);
     marked.down((300.0, 395.0), s);
     marked.up((520.0, 395.0), false);
@@ -377,12 +402,16 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     lit.refresh_mosaic(&image, &mut MosaicCache::default());
     lit.up((800.0, 410.0), true);
     lit.pick(Kind::Step);
-    for (i, at) in [(300.0, 200.0), (440.0, 240.0), (560.0, 380.0)]
-        .into_iter()
-        .enumerate()
+    for (i, (at, size)) in [
+        ((300.0, 200.0), 22),
+        ((440.0, 240.0), 30),
+        ((560.0, 380.0), 40),
+    ]
+    .into_iter()
+    .enumerate()
     {
         lit.style.color = i;
-        lit.style.size = i;
+        lit.style.set_amount(Kind::Step, size);
         lit.down(at, s);
         lit.up(at, false);
     }
@@ -403,6 +432,8 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
         text.insert("重點在這");
         text.finish_text();
     }
+    // 最後那段字選著、轉一點：虛線框、旋轉鈕跟著轉。
+    spin(&mut text, -SPIN_DEG, s);
     text.style.look = TextLook::Boxed;
     /// 第幾格的滑過按鈕畫成按下去的樣子（畫好標註那格）。
     const PRESSED_STATE: usize = 2;
@@ -475,7 +506,7 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
                 hover_tool: hover,
                 // 畫好標註那格的按鈕畫成按下去的樣子。
                 pressed_tool: hover.filter(|_| i == PRESSED_STATE),
-                style_shown: annotator.shown_style(s),
+                style_shown: annotator.shown_style(),
                 annotator,
                 monitor,
                 scale: s,

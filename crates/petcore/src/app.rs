@@ -805,10 +805,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         gfx: gfx.clone(),
         area_editor: None,
         snip: None,
-        snip_style: crate::snip_mark::Style {
-            custom: runtime.snip_color,
-            ..Default::default()
-        },
+        snip_style: crate::snip_mark::Style::with_custom(runtime.snip_color),
         snip_at: None,
         snip_saved: None,
         editing_pin: None,
