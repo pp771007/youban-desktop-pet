@@ -5,7 +5,7 @@
 //! 要吃的路徑放在命令列上、不放檔案：放檔案的話，在「是否允許」跟小幫手讀檔之間可以被換掉。
 
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
