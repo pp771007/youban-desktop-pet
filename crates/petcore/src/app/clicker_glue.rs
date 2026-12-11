@@ -22,7 +22,11 @@ impl App {
             return;
         }
         self.clicker
-            .trigger(crate::clicker::Plan::from_config(&self.config));
+            .start(crate::clicker::Plan::from_config(&self.config));
+    }
+
+    pub(super) fn clicker_stop_hotkey(&self) {
+        self.clicker.stop();
     }
 
     /// UAC 要等使用者按完：放到別的執行緒，桌寵照樣會動；新的開好了才結束這一隻（新的會等這隻結束再接手）。

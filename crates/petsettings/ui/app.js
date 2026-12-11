@@ -20,7 +20,9 @@ const LONG_BREAK_CHOICES = [[10, '10 分'], [15, '15 分'], [20, '20 分'], [30,
 const COUNTDOWN_CHOICES = [['always', '一直顯示'], ['hover', '滑鼠移過去才顯示']];
 /** 連點（`petkit::config::ClickerButton`、`ClickerMode`）。 */
 const CLICKER_BUTTONS = [['left', '左鍵'], ['right', '右鍵']];
-const CLICKER_MODES = [['burst', '點幾次就停'], ['repeat', '一直點，再按才停']];
+const CLICKER_MODES = [['burst', '點幾次就停'], ['repeat', '一直點到按停']];
+/** 停止連點用哪個鍵：`same` = 開始的鍵再按一次（設定檔 `clickerStopKey` 是 null）。 */
+const CLICKER_STOP_CHOICES = [['same', '同一個鍵'], ['split', '分開兩個鍵']];
 /** 休息提醒：連續用電腦多久提醒一次（分鐘）。 */
 const REST_CHOICES = [[30, '30 分'], [45, '45 分'], [50, '50 分'], [60, '1 小時'], [90, '1.5 小時']];
 /** 新增提醒時一鍵套用：上班時間每隔一陣子提醒一下（自己消失，不用按）。`label` 是按鈕上的字，`title` 是套用後的提醒內容。 */
@@ -2429,7 +2431,7 @@ const HOTKEY_ERRORS = {
   bad: '這個鍵不能當快捷鍵，換一個試試',
 };
 /** 柚伴的快捷鍵：設定檔欄位名 → [在哪個功能的頁面（`FEATURES` 的 key）, 名字]。彼此不能一樣，撞到時講出撞到哪一個。 */
-const HOTKEYS = { snipKey: ['snip', '截圖快捷鍵'], pinKey: ['snip', '釘圖快捷鍵'], pinsHideKey: ['snip', '藏起全部釘圖'], clickerKey: ['clicker', '連點快捷鍵'] };
+const HOTKEYS = { snipKey: ['snip', '截圖快捷鍵'], pinKey: ['snip', '釘圖快捷鍵'], pinsHideKey: ['snip', '藏起全部釘圖'], clickerKey: ['clicker', '開始連點'], clickerStopKey: ['clicker', '停止連點'] };
 const HOTKEY_KEYS = Object.keys(HOTKEYS);
 /** 跟 `other` 撞了：同一頁只講名字，別頁的連頁名一起講（關著的功能的鍵也算，打開時才不會撞）。 */
 function clashText(key, other) {
@@ -2496,15 +2498,17 @@ async function onHotkeyRecorded({ kind, text }) {
   endRecording();
 }
 
-/** 快捷鍵那一列：點那格開始錄，旁邊「清除」= 不用快捷鍵；不能用的原因直接寫在標題底下（取代說明）。 */
-function hotkeyRow(key, desc) {
-  const title = HOTKEYS[key][1];
+/**
+ * 快捷鍵那一列：點那格開始錄，旁邊「清除」= 不用快捷鍵；不能用的原因直接寫在標題底下（取代說明）。
+ * `title` 換掉列上的標題（撞鍵時講的名字還是 `HOTKEYS` 的）。
+ */
+function hotkeyRow(key, desc, title = HOTKEYS[key][1]) {
   const value = state.config[key];
   const recording = state.recording === key;
   const error = state.hotkeyError[key] ?? (value && state.hotkeyStatus.includes(value) ? 'taken' : null);
   const caps = recording ? '按下新的組合鍵…' : value ? value.split('+').map((k) => h('kbd', {}, k)) : '不用快捷鍵';
   const control = h('div', { class: 'row' },
-    h('button', { class: `btn btn-secondary hotkey${recording ? ' recording' : ''}${error ? ' invalid' : ''}`, 'aria-label': title, onclick: () => (recording ? cancelRecording() : startRecording(key)) }, caps),
+    h('button', { class: `btn btn-secondary hotkey${recording ? ' recording' : ''}${error ? ' invalid' : ''}`, 'aria-label': HOTKEYS[key][1], onclick: () => (recording ? cancelRecording() : startRecording(key)) }, caps),
     value && !recording ? h('button', { class: 'btn btn-ghost btn-small', onclick: () => setHotkey(key, null) }, icon('x'), '清除') : null);
   const errorText = error === 'own' ? clashText(key, state.hotkeyClash[key]) : HOTKEY_ERRORS[error];
   return settingRow(title, control, error ? h('span', { class: 'setting-error', role: 'alert' }, errorText) : desc);
@@ -2562,15 +2566,34 @@ function renderClicker(page) {
     if (Number.isInteger(n)) set('clickerCount', Math.min(max, Math.max(min, n)));
     else render();
   };
+  const [minMs, maxMs] = state.clickerIntervalMsRange;
+  const setGap = (e) => {
+    const ms = e.target.valueAsNumber;
+    if (Number.isInteger(ms)) set('clickerIntervalMs', Math.min(maxMs, Math.max(minMs, ms)));
+    else render();
+  };
+  // 選「分開兩個鍵」就直接錄停止的鍵；沒錄成、或停止的鍵清掉了，就是同一個鍵。
+  const split = c.clickerStopKey != null || state.recording === 'clickerStopKey';
+  const pickStop = (v) => {
+    if (v === 'split' && !split) startRecording('clickerStopKey');
+    if (v === 'same' && split) {
+      cancelRecording();
+      set('clickerStopKey', null);
+    }
+  };
+  const withUnit = (input, unit) => h('div', { class: 'row' }, input, h('span', { class: 'input-unit' }, unit));
   page.append(h('div', { class: 'page-head' }, featureTitle('clicker')));
   page.append(subSection('快捷鍵', h('div', { class: 'card' },
-    hotkeyRow('clickerKey', '在滑鼠游標的位置點'))));
+    settingRow('開始和停止', segmented(CLICKER_STOP_CHOICES, split ? 'split' : 'same', pickStop)),
+    hotkeyRow('clickerKey', null, split ? '開始' : '開始／停止'),
+    split ? hotkeyRow('clickerStopKey', null, '停止') : null)));
   page.append(subSection('點法', h('div', { class: 'card' },
     settingRow('點哪一鍵', segmented(CLICKER_BUTTONS, c.clickerButton, (v) => set('clickerButton', v))),
-    settingRow('按一下快捷鍵', segmented(CLICKER_MODES, c.clickerMode, (v) => set('clickerMode', v))),
+    settingRow('點到什麼時候', segmented(CLICKER_MODES, c.clickerMode, (v) => set('clickerMode', v))),
     c.clickerMode === 'burst'
-      ? settingRow('點幾次', h('input', { class: 'input input-number', type: 'number', step: 1, min, max, value: c.clickerCount, 'aria-label': '點幾次', onchange: setCount }))
-      : settingRow('速度', segmented(state.clickerRateChoices.map((r) => [r, `每秒 ${r} 下`]), c.clickerRate, (v) => set('clickerRate', v))))));
+      ? settingRow('點幾次', withUnit(h('input', { class: 'input input-number', type: 'number', step: 1, min, max, value: c.clickerCount, 'aria-label': '點幾次', onchange: setCount }), '次'))
+      : null,
+    settingRow('每下間隔', withUnit(h('input', { class: 'input input-number', type: 'number', step: 1, min: minMs, max: maxMs, value: c.clickerIntervalMs, 'aria-label': '每下間隔', onchange: setGap }), '毫秒')))));
 }
 
 // ---------- 骨架 ----------
@@ -2788,7 +2811,7 @@ async function main() {
   state.workspacesMax = constants.workspacesMax;
   state.quickSaveDirName = constants.quickSaveDirName;
   state.clickerCountRange = constants.clickerCountRange;
-  state.clickerRateChoices = constants.clickerRateChoices;
+  state.clickerIntervalMsRange = constants.clickerIntervalMsRange;
   document.getElementById('app-version').textContent = constants.version;
   state.pets = pets;
   await loadReminders();

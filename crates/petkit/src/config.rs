@@ -37,9 +37,9 @@ pub const DEFAULT_CLICKER_KEY: Hotkey = Hotkey::plain(0x71);
 /// 「點固定次數」按一下點幾次，與設定裡能填的範圍。
 pub const DEFAULT_CLICKER_COUNT: u32 = 10;
 pub const CLICKER_COUNT_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
-/// 「一直點到按停」每秒點幾下：設定裡可以挑的，與預設。
-pub const CLICKER_RATE_CHOICES: [u32; 4] = [2, 5, 10, 20];
-pub const DEFAULT_CLICKER_RATE: u32 = 10;
+/// 連點每兩下之間隔多久（毫秒，同類程式都填毫秒），與設定裡能填的範圍：最快 10 毫秒，最慢一小時。
+pub const DEFAULT_CLICKER_INTERVAL_MS: u32 = 100;
+pub const CLICKER_INTERVAL_MS_RANGE: std::ops::RangeInclusive<u32> = 10..=3_600_000;
 
 pub const DEFAULT_PET: &str = "capybara";
 /// 中尺寸：桌寵身高 128 DIP（100% 縮放時 128 像素）。
@@ -154,12 +154,17 @@ pub struct Config {
     pub snip_save_dir: Option<String>,
     /// 連點的快捷鍵；`None` = 不用（連點只能靠快捷鍵叫）。
     pub clicker_key: Option<Hotkey>,
+    /// 停止連點的快捷鍵；`None` = 跟開始同一個鍵（點的時候再按一次就停）。
+    pub clicker_stop_key: Option<Hotkey>,
     pub clicker_button: ClickerButton,
     pub clicker_mode: ClickerMode,
     /// `ClickerMode::Burst` 按一下點幾次；用的時候讀 `clicker_count`。
     pub clicker_count: u32,
-    /// `ClickerMode::Repeat` 每秒點幾下；用的時候讀 `clicker_rate`。
-    pub clicker_rate: u32,
+    /// 每兩下之間隔幾毫秒；用的時候讀 `clicker_interval_ms`。
+    pub clicker_interval_ms: u32,
+    /// 0.25 版存的「每秒點幾下」：讀進來時換算成 `clicker_interval_ms`，不再寫回去。
+    #[serde(rename = "clickerRate", skip_serializing)]
+    pub legacy_clicker_rate: Option<u32>,
 }
 
 /// 連點點哪一顆滑鼠鍵。
@@ -175,10 +180,10 @@ pub enum ClickerButton {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ClickerMode {
-    /// 一口氣點 `clicker_count` 次，點完自己停。
+    /// 點 `clicker_count` 次，點完自己停。
     #[default]
     Burst,
-    /// 一直點，再按一次快捷鍵才停。
+    /// 一直點，按停止的快捷鍵才停。
     Repeat,
 }
 
@@ -358,10 +363,12 @@ impl Default for Config {
             snip_cursor: false,
             snip_save_dir: None,
             clicker_key: Some(DEFAULT_CLICKER_KEY),
+            clicker_stop_key: None,
             clicker_button: ClickerButton::default(),
             clicker_mode: ClickerMode::default(),
             clicker_count: DEFAULT_CLICKER_COUNT,
-            clicker_rate: DEFAULT_CLICKER_RATE,
+            clicker_interval_ms: DEFAULT_CLICKER_INTERVAL_MS,
+            legacy_clicker_rate: None,
         }
     }
 }
@@ -375,16 +382,21 @@ impl Config {
     pub fn load(path: &Path) -> io::Result<Self> {
         let mut c: Self = load_json(path)?;
         c.drop_repeated_hotkeys();
+        if let Some(rate) = c.legacy_clicker_rate.take() {
+            c.clicker_interval_ms = 1000 / rate.max(1);
+        }
         Ok(c)
     }
 
     /// 柚伴自己的快捷鍵，照登記的順序（同一組鍵只登記得到第一個）。
-    fn hotkeys_mut(&mut self) -> [&mut Option<Hotkey>; 4] {
+    /// 停止連點的鍵跟別的撞了 → 變回「跟開始同一個鍵」。
+    fn hotkeys_mut(&mut self) -> [&mut Option<Hotkey>; 5] {
         [
             &mut self.snip_key,
             &mut self.pin_key,
             &mut self.pins_hide_key,
             &mut self.clicker_key,
+            &mut self.clicker_stop_key,
         ]
     }
 
@@ -445,10 +457,10 @@ impl Config {
     }
 
     /// 設定檔被手改成範圍外的，照最近的那頭算（改成 0 會一直點不停頓）。
-    pub fn clicker_rate(&self) -> u32 {
-        self.clicker_rate.clamp(
-            CLICKER_RATE_CHOICES[0],
-            CLICKER_RATE_CHOICES[CLICKER_RATE_CHOICES.len() - 1],
+    pub fn clicker_interval_ms(&self) -> u32 {
+        self.clicker_interval_ms.clamp(
+            *CLICKER_INTERVAL_MS_RANGE.start(),
+            *CLICKER_INTERVAL_MS_RANGE.end(),
         )
     }
 
@@ -559,6 +571,21 @@ mod tests {
         assert_eq!(
             c.clicker_key, None,
             "the clicker's default F2 is already the snip key"
+        );
+    }
+
+    #[test]
+    fn an_old_clicks_per_second_setting_becomes_the_matching_interval() {
+        let path = std::env::temp_dir().join(format!("petkit-rate-{}.json", std::process::id()));
+        fs::write(&path, r#"{ "clickerRate": 5 }"#).unwrap();
+        let c = Config::load(&path).unwrap();
+        assert_eq!(c.clicker_interval_ms, 200, "5 a second = every 0.2 s");
+        c.save(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        let _ = fs::remove_file(path);
+        assert!(
+            !saved.contains("clickerRate"),
+            "the old field is not written back"
         );
     }
 

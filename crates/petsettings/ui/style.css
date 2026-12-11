@@ -292,6 +292,8 @@ button, input, select { font: inherit; color: inherit; }
 .input:disabled, .select:disabled { cursor: not-allowed; background: var(--color-surface-sunken); border-color: var(--color-border); color: var(--color-text-disabled); opacity: 1; }
 .input-time { width: 140px; }
 .input-number { width: 88px; }
+/* 數字框後面的單位：寬度固定，上下幾列的數字框才對得齊。 */
+.input-unit { min-width: 2em; }
 /* 四位數年份＋右邊的上下箭頭：88px 會把字擠掉，跟時間欄位一樣寬。 */
 .input-year { width: 140px; }
 .input-name { width: 200px; }

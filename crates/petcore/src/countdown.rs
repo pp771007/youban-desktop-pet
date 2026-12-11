@@ -1,5 +1,5 @@
 //! 飄在桌寵頭上的小膠囊：專注時倒數（🍅 12:34），專注用主題色＋番茄，休息用綠色＋小茶杯；
-//! 「一直連點」時標「連點中」（離開那個視窗時「連點暫停」）。滑鼠點得穿過去；專注倒數可以一直顯示，或滑鼠移到桌寵上才淡入。
+//! 連點時標「連點中」（離開那個視窗時「連點暫停」）。滑鼠點得穿過去；專注倒數可以一直顯示，或滑鼠移到桌寵上才淡入。
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -34,13 +34,13 @@ const LOCALE: &str = "zh-tw";
 pub enum Chip {
     Focus,
     Break,
-    /// 「一直點，再按才停」正在點。
+    /// 正在連點。
     Clicking,
     /// 「一直點」中，但離開了那個視窗，先停著（回去就繼續）。
     Paused,
 }
 
-/// 「一直連點」時膠囊上的字。
+/// 連點時膠囊上的字。
 pub const CLICKING_TEXT: &str = "連點中";
 pub const PAUSED_TEXT: &str = "連點暫停";
 

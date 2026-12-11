@@ -149,7 +149,10 @@ fn constants() -> serde_json::Value {
             *petkit::config::CLICKER_COUNT_RANGE.start(),
             *petkit::config::CLICKER_COUNT_RANGE.end(),
         ],
-        "clickerRateChoices": petkit::config::CLICKER_RATE_CHOICES,
+        "clickerIntervalMsRange": [
+            *petkit::config::CLICKER_INTERVAL_MS_RANGE.start(),
+            *petkit::config::CLICKER_INTERVAL_MS_RANGE.end(),
+        ],
     })
 }
 

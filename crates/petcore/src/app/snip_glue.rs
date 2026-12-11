@@ -19,6 +19,7 @@ const HOTKEY_SNIP: i32 = 1;
 const HOTKEY_PIN: i32 = 2;
 const HOTKEY_PINS_HIDE: i32 = 3;
 const HOTKEY_CLICKER: i32 = 4;
+const HOTKEY_CLICKER_STOP: i32 = 5;
 
 /// 存檔的檔名（不含副檔名）：截下來的時間。
 fn snip_file_stem() -> String {
@@ -170,6 +171,12 @@ impl App {
                     .clicker_key
                     .filter(|_| self.config.features.clicker),
             ),
+            (
+                HOTKEY_CLICKER_STOP,
+                self.config
+                    .clicker_stop_key
+                    .filter(|_| self.config.features.clicker),
+            ),
         ];
         if self.hotkeys == Some(wanted) {
             return;
@@ -241,6 +248,7 @@ impl App {
             HOTKEY_PIN => self.pin_hotkey(),
             HOTKEY_PINS_HIDE => self.toggle_pins_hidden(),
             HOTKEY_CLICKER => self.clicker_hotkey(),
+            HOTKEY_CLICKER_STOP => self.clicker_stop_hotkey(),
             _ => log!("unknown hotkey {id}"),
         }
     }

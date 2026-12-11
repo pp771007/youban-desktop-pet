@@ -619,7 +619,7 @@ struct App {
     /// 打開中的右鍵選單是對著哪一張釘圖開的（視窗代號）；桌寵的選單是 `None`。
     menu_pin: Option<isize>,
     /// 已經向系統註冊的快捷鍵（編號, 鍵）；設定改了才重新註冊。
-    hotkeys: Option<[(i32, Option<petkit::hotkey::Hotkey>); 4]>,
+    hotkeys: Option<[(i32, Option<petkit::hotkey::Hotkey>); 5]>,
     /// 註冊不到（被別的程式佔走）的快捷鍵（編號, 鍵）與上次再試的時間。
     hotkeys_missing: Vec<(i32, petkit::hotkey::Hotkey)>,
     hotkeys_retried: f64,
@@ -2752,7 +2752,7 @@ impl App {
             .collect()
     }
 
-    /// 頭上的膠囊，頭上沒有卡片或泡泡時才顯示。「一直連點」時標「連點中」（比倒數優先：忘了關會一直亂點）；
+    /// 頭上的膠囊，頭上沒有卡片或泡泡時才顯示。連點時標「連點中」（比倒數優先：忘了關會一直亂點）；
     /// 不然是專注倒數，設定成「滑鼠移過去才顯示」就只在滑鼠停在桌寵身上時顯示。
     fn update_countdown(&mut self, dt: f32) -> Result<()> {
         let h = self.sprites.base_height;
@@ -2768,7 +2768,7 @@ impl App {
             X: self.pet.x,
             Y: self.pet.y - h,
         };
-        let clicking = self.clicker.repeating().then(|| {
+        let clicking = self.clicker.clicking().then(|| {
             let (text, kind) = if self.clicker.paused() {
                 (countdown::PAUSED_TEXT, countdown::Chip::Paused)
             } else {
