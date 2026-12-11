@@ -21,6 +21,30 @@ const HOTKEY_PINS_HIDE: i32 = 3;
 const HOTKEY_CLICKER: i32 = 4;
 const HOTKEY_CLICKER_STOP: i32 = 5;
 
+/// 這組快捷鍵在設定的哪一頁。
+fn hotkey_page(id: i32) -> &'static str {
+    match id {
+        HOTKEY_CLICKER | HOTKEY_CLICKER_STOP => SETTINGS_PAGE_CLICKER,
+        _ => SETTINGS_PAGE_SNIP,
+    }
+}
+
+/// 「快捷鍵被別的程式拿走了」那個框的 key（設定的每一頁一個）：點它打開那一頁換一組。
+pub(super) fn hotkey_taken_key(page: &str) -> String {
+    format!("hotkey-taken:{page}")
+}
+
+/// 快捷鍵被別的程式佔走了：講是哪幾組、接下來會怎樣，底下一顆鈕去設定換一組。
+pub fn hotkey_taken_card(keys: &[Hotkey]) -> Card {
+    let names: Vec<String> = keys.iter().map(ToString::to_string).collect();
+    Card::Info {
+        title: format!("{} 被拿走了～", names.join("、")),
+        detail: Some("等別的程式放開，我就接回來喔".into()),
+        tone: crate::bubble::Tone::Warning,
+        link: Some("換一組快捷鍵".into()),
+    }
+}
+
 /// 存檔的檔名（不含副檔名）：截下來的時間。
 fn snip_file_stem() -> String {
     format!("截圖_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"))
@@ -223,12 +247,29 @@ impl App {
         }
     }
 
+    /// 被佔走的換了一批：寫給設定程式看（那一列標紅），桌寵也講一聲（每一頁一個框）——
+    /// 剛被佔走的才講，一直佔著的不重複講；那一頁的都接回來了就把還沒消失的框收掉。
     fn set_missing_hotkeys(&mut self, missing: Vec<(i32, Hotkey)>) {
         let status = petkit::hotkey::Status {
             unavailable: missing.iter().map(|&(_, key)| key).collect(),
         };
         if let Err(e) = status.save(&paths::hotkey_status_file()) {
             log!("save hotkey status failed: {e}");
+        }
+        for page in [SETTINGS_PAGE_SNIP, SETTINGS_PAGE_CLICKER] {
+            let on_page = |keys: &[(i32, Hotkey)]| -> Vec<Hotkey> {
+                keys.iter()
+                    .filter(|&&(id, _)| hotkey_page(id) == page)
+                    .map(|&(_, key)| key)
+                    .collect()
+            };
+            let (before, now) = (on_page(&self.hotkeys_missing), on_page(&missing));
+            let key = hotkey_taken_key(page);
+            if now.is_empty() {
+                self.cards.withdraw(CORE_OWNER, &key);
+            } else if now.iter().any(|k| !before.contains(k)) {
+                self.enqueue(CORE_OWNER, key, hotkey_taken_card(&now));
+            }
         }
         self.hotkeys_missing = missing;
     }

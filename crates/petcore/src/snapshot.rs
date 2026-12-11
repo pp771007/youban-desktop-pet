@@ -765,6 +765,13 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         (saved_card(), None),
         (saved_card(), Some(1)),
         (crate::clicker::blocked_card(), None),
+        (
+            crate::app::hotkey_taken_card(&[
+                petkit::hotkey::Hotkey::parse("F1").unwrap(),
+                petkit::hotkey::Hotkey::parse("Shift+F3").unwrap(),
+            ]),
+            None,
+        ),
         (Card::Speech { text: "嗯？".into() }, None),
         (Card::Speech { text: "已經連續用電腦 50 分鐘了，起來走走吧".into() }, None),
         (Card::Speech { text: "早安！今天也一起加油吧。昨天睡得好嗎？我做了一個很長很長的夢，夢到一大片橘子園，還有溫泉可以泡，真想再睡一次".into() }, None),

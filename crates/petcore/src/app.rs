@@ -88,6 +88,7 @@ mod snip_glue;
 use crate::snip::{Snip, SnipInput};
 use decide_glue::{DecideSlot, NoteInput, PaperInput};
 use petkit::relay_log::RelayLog;
+pub use snip_glue::hotkey_taken_card;
 
 /// 設定程式靠這個類別名稱找到核心（`petkit::ipc::PET_WINDOW_CLASS`）。
 static PET_CLASS_NAME: LazyLock<HSTRING> = LazyLock::new(|| HSTRING::from(ipc::PET_WINDOW_CLASS));
@@ -248,6 +249,7 @@ const SETTINGS_PAGE_ADD_REMINDER: &str = "add-reminder";
 const SETTINGS_PAGE_PETS: &str = "pets";
 const SETTINGS_PAGE_RELAY: &str = "relay";
 const SETTINGS_PAGE_SNIP: &str = "snip";
+const SETTINGS_PAGE_CLICKER: &str = "clicker";
 
 /// 截圖快速存檔後「存好囉」那個框的 key：點它打開存的那張（`App::snip_saved`）。
 const SNIP_SAVED_KEY: &str = "snip-saved";
@@ -266,13 +268,18 @@ enum CardClick {
 }
 
 /// 點這一則的框會做什麼：傳話的框打開傳話紀錄、天氣的框打開天氣頁（停在框講的那一天）、
-/// 截圖存好的框打開存的那張（`snip_saved`）、連點點不到的框用系統管理員身分重開，其他的點了沒反應。
+/// 截圖存好的框打開存的那張（`snip_saved`）、連點點不到的框用系統管理員身分重開、
+/// 快捷鍵被佔走的框打開那個功能的設定頁，其他的點了沒反應。
 fn card_click(q: &card_stack::Item, snip_saved: Option<&Path>) -> Option<CardClick> {
     match q.owner {
         relay_module::ID => Some(CardClick::Settings(SETTINGS_PAGE_RELAY)),
         weather_module::ID => Some(CardClick::Settings(weather_module::settings_page(&q.key))),
         "core" if q.key == SNIP_SAVED_KEY => snip_saved.map(|p| CardClick::Reveal(p.to_owned())),
         "core" if q.key == clicker_glue::CLICKER_ELEVATE_KEY => Some(CardClick::Elevate),
+        "core" => [SETTINGS_PAGE_SNIP, SETTINGS_PAGE_CLICKER]
+            .into_iter()
+            .find(|&page| q.key == snip_glue::hotkey_taken_key(page))
+            .map(CardClick::Settings),
         crate::eat::ID => crate::eat::Step::from_key(&q.key).map(|_| CardClick::Eat(q.key.clone())),
         _ => None,
     }
@@ -4340,6 +4347,14 @@ mod tests {
             Some(CardClick::Settings("weather-tomorrow"))
         );
         assert_eq!(page(&item("core", "x")), None);
+        assert_eq!(
+            page(&item(
+                "core",
+                &snip_glue::hotkey_taken_key(SETTINGS_PAGE_CLICKER)
+            )),
+            Some(CardClick::Settings(SETTINGS_PAGE_CLICKER)),
+            "a key another program took: open the page to pick another"
+        );
         let saved = Path::new(r"C:\截圖\截圖_1.png");
         assert_eq!(
             card_click(&item("core", SNIP_SAVED_KEY), Some(saved)),
