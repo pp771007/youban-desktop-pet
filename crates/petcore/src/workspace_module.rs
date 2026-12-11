@@ -29,6 +29,7 @@ use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::Threading::{
     GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
@@ -94,12 +95,14 @@ const PROCESS_STRING_MAX_BYTES: usize = 64 * 1024;
 const EXPLORER_EXE: &str = "explorer.exe";
 /// 檔案總管視窗裡每個分頁的視窗類別；「新增索引標籤」指令送給它。
 const EXPLORER_TAB_CLASS: &str = "ShellTabWindowClass";
-/// 檔案總管自己的「新增索引標籤」選單指令代號（Windows 11 22H2 起有分頁）。
+/// 檔案總管自己的「新增索引標籤」選單指令代號。
 const EXPLORER_NEW_TAB: usize = 0xA21B;
-/// 等檔案總管的分頁出現，等不到就當這台沒有分頁、改開一個視窗。平常 0.1～0.2 秒就出現，
-/// 但剛開機一次開一整套工作區時會慢上好幾秒：等太短的話分頁其實開了，只是空白地留在那裡，
-/// 資料夾又另外開成一個視窗。在背景等，等久一點只有沒有分頁的舊版 Windows 會晚點看到視窗。
-const TAB_WAIT: Duration = Duration::from_secs(20);
+/// 檔案總管有分頁的第一個 Windows 版本（Windows 11 22H2）。比它舊的直接開成視窗。
+const EXPLORER_TABS_BUILD: u32 = 22621;
+/// 有分頁的 Windows 上等新分頁出現多久。平常 0.1～0.2 秒，剛開機一次開一整套工作區時會慢到好幾秒；
+/// 不能用「等不到就改開視窗」來猜這台有沒有分頁：等太短的話分頁其實會晚到、空白地留在那裡，
+/// 資料夾又另外開成一個視窗。所以有沒有分頁看版本，這裡只防檔案總管卡住永遠不回應。
+const TAB_WAIT: Duration = Duration::from_secs(120);
 const TAB_POLL: Duration = Duration::from_millis(50);
 
 pub struct WorkspaceModule {
@@ -1146,18 +1149,31 @@ fn explorer_folders() -> HashMap<i64, Vec<String>> {
 }
 
 /// 把資料夾加成檔案總管視窗 `hwnd` 的分頁。在背景做（每一個要等新分頁出現），不卡住桌寵；
-/// 加不了的（沒有分頁的舊版 Windows）各開一個視窗。
+/// 沒有分頁的舊版 Windows 各開一個視窗。
 fn add_explorer_tabs(hwnd: i64, folders: Vec<String>) {
     if folders.is_empty() {
         return;
     }
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let has_tabs = explorer_has_tabs();
         for folder in &folders {
-            if let Err(e) = add_explorer_tab(hwnd, folder) {
-                log!("workspace: explorer tab failed ({e}), opening a window instead");
-                if let Err(e) = shell_execute(EXPLORER_EXE, &format!("\"{folder}\""), "") {
-                    log!("workspace: launch explorer failed: {e}");
+            let added = if has_tabs {
+                add_explorer_tab(hwnd, folder)
+            } else {
+                Err(TabError::Failed("no tabs on this Windows".into()))
+            };
+            match added {
+                Ok(()) => {}
+                Err(TabError::WindowClosed) => {
+                    log!("workspace: explorer window closed, not adding the rest of its tabs");
+                    break;
+                }
+                Err(TabError::Failed(e)) => {
+                    log!("workspace: explorer tab failed ({e}), opening a window instead");
+                    if let Err(e) = shell_execute(EXPLORER_EXE, &format!("\"{folder}\""), "") {
+                        log!("workspace: launch explorer failed: {e}");
+                    }
                 }
             }
         }
@@ -1165,19 +1181,51 @@ fn add_explorer_tabs(hwnd: i64, folders: Vec<String>) {
     });
 }
 
+/// 這台的檔案總管有沒有分頁：看 Windows 版本。
+fn explorer_has_tabs() -> bool {
+    let mut buf = [0u16; 16];
+    let mut size = size_of_val(&buf) as u32;
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            w!("CurrentBuildNumber"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    }
+    .is_ok();
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    ok && String::from_utf16_lossy(&buf[..len])
+        .parse::<u32>()
+        .is_ok_and(|build| build >= EXPLORER_TABS_BUILD)
+}
+
+enum TabError {
+    /// 等的時候那個檔案總管視窗被關掉了：使用者不要它了，不另外開。
+    WindowClosed,
+    Failed(String),
+}
+
+impl From<windows::core::Error> for TabError {
+    fn from(e: windows::core::Error) -> Self {
+        Self::Failed(e.to_string())
+    }
+}
+
 /// Windows 沒有公開的「開分頁」API：對視窗裡的分頁送檔案總管自己的「新增索引標籤」指令，
 /// 等多出來的那個分頁出現在 `ShellWindows` 裡，再叫它開資料夾。
-fn add_explorer_tab(hwnd: i64, folder: &str) -> Result<(), String> {
+fn add_explorer_tab(hwnd: i64, folder: &str) -> Result<(), TabError> {
     let shell: IShellWindows =
-        unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER) }
-            .map_err(|e| e.to_string())?;
+        unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER) }?;
     // 剛開好的視窗，分頁可能還沒登記好：等它至少有一個分頁。
-    let (before, tab_window) = wait_for(|| {
+    let (before, tab_window) = wait_for(hwnd, "window has no tab", || {
         let tabs = explorer_tabs(&shell, hwnd);
         let tab_window = find_child(hwnd, EXPLORER_TAB_CLASS)?;
         (!tabs.is_empty()).then_some((tabs, tab_window))
-    })
-    .ok_or("window has no tab")?;
+    })?;
     unsafe {
         PostMessageW(
             Some(tab_window),
@@ -1185,14 +1233,12 @@ fn add_explorer_tab(hwnd: i64, folder: &str) -> Result<(), String> {
             WPARAM(EXPLORER_NEW_TAB),
             LPARAM(1),
         )
-    }
-    .map_err(|e| e.to_string())?;
-    let added = wait_for(|| {
+    }?;
+    let added = wait_for(hwnd, "no new tab", || {
         explorer_tabs(&shell, hwnd)
             .into_iter()
             .find(|(id, _)| !before.iter().any(|(old, _)| old.as_raw() == id.as_raw()))
-    })
-    .ok_or("no new tab")?;
+    })?;
     let mut url = VARIANT::default();
     // 檔案總管在別的行程：沒用到的參數也要給一個空的 VARIANT，給空指標會被擋下（0x800706F4）。
     let empty = VARIANT::default();
@@ -1204,19 +1250,26 @@ fn add_explorer_tab(hwnd: i64, folder: &str) -> Result<(), String> {
                 .1
                 .Navigate2(&url, Some(&empty), Some(&empty), Some(&empty), Some(&empty));
         let _ = VariantClear(&mut url);
-        navigated.map_err(|e| e.to_string())
+        Ok(navigated?)
     }
 }
 
-/// 每 `TAB_POLL` 試一次，`TAB_WAIT` 內拿到就回傳。
-fn wait_for<T>(mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+/// 每 `TAB_POLL` 試一次，`TAB_WAIT` 內拿到就回傳；視窗 `hwnd` 不在了就不等了。
+fn wait_for<T>(
+    hwnd: i64,
+    timeout: &str,
+    mut probe: impl FnMut() -> Option<T>,
+) -> Result<T, TabError> {
     let deadline = Instant::now() + TAB_WAIT;
     loop {
         if let Some(v) = probe() {
-            return Some(v);
+            return Ok(v);
+        }
+        if !unsafe { IsWindow(Some(HWND(hwnd as _))) }.as_bool() {
+            return Err(TabError::WindowClosed);
         }
         if Instant::now() >= deadline {
-            return None;
+            return Err(TabError::Failed(timeout.into()));
         }
         std::thread::sleep(TAB_POLL);
     }
