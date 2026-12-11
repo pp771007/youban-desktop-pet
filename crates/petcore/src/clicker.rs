@@ -295,6 +295,24 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_interval_clicks_them_all_at_once() {
+        let (c, n) = counting(Duration::ZERO);
+        let started = Instant::now();
+        c.start(Plan {
+            count: 100,
+            interval: Duration::ZERO,
+            ..BURST
+        });
+        wait_idle(&c);
+        assert_eq!(n.load(Ordering::SeqCst), 100);
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
     fn a_shared_key_pressed_again_stops_but_a_start_only_key_is_ignored_meanwhile() {
         let slow = Plan {
             interval: Duration::from_millis(50),

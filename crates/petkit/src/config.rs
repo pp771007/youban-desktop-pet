@@ -37,9 +37,9 @@ pub const DEFAULT_CLICKER_KEY: Hotkey = Hotkey::plain(0x71);
 /// 「點固定次數」按一下點幾次，與設定裡能填的範圍。
 pub const DEFAULT_CLICKER_COUNT: u32 = 10;
 pub const CLICKER_COUNT_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
-/// 連點每兩下之間隔多久（毫秒，同類程式都填毫秒），與設定裡能填的範圍：最快 10 毫秒，最慢一小時。
+/// 連點每兩下之間隔多久（毫秒，同類程式都填毫秒），與設定裡能填的範圍：0 = 不等、一口氣點完，最慢一小時。
 pub const DEFAULT_CLICKER_INTERVAL_MS: u32 = 100;
-pub const CLICKER_INTERVAL_MS_RANGE: std::ops::RangeInclusive<u32> = 10..=3_600_000;
+pub const CLICKER_INTERVAL_MS_RANGE: std::ops::RangeInclusive<u32> = 0..=3_600_000;
 
 pub const DEFAULT_PET: &str = "capybara";
 /// 中尺寸：桌寵身高 128 DIP（100% 縮放時 128 像素）。
@@ -456,7 +456,7 @@ impl Config {
             .clamp(*CLICKER_COUNT_RANGE.start(), *CLICKER_COUNT_RANGE.end())
     }
 
-    /// 設定檔被手改成範圍外的，照最近的那頭算（改成 0 會一直點不停頓）。
+    /// 設定檔被手改成範圍外的，照最近的那頭算。
     pub fn clicker_interval_ms(&self) -> u32 {
         self.clicker_interval_ms.clamp(
             *CLICKER_INTERVAL_MS_RANGE.start(),

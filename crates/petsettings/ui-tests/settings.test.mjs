@@ -103,7 +103,7 @@ function mockBackend(tokens) {
   const handlers = {
     initial_page: () => null,
     tokens: () => tokens,
-    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], relayKeepDaysChoices: [1, 3, 7, 30], relayMaxEntriesChoices: [50, 100, 200, 500], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9, quickSaveDirName: '柚伴截圖', clickerCountRange: [1, 100], clickerIntervalMsRange: [10, 3600000] }),
+    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], relayKeepDaysChoices: [1, 3, 7, 30], relayMaxEntriesChoices: [50, 100, 200, 500], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9, quickSaveDirName: '柚伴截圖', clickerCountRange: [1, 100], clickerIntervalMsRange: [0, 3600000] }),
     // 真的換算在 Rust（petkit::anniversary 有測）；這裡只回固定的「下一次在 2027/4/11、還有 12 天」。
     anniversary_info: ({ anniversary: a }) => ({
       label: a.date.calendar === 'lunar' ? `農曆${a.date.leap ? '閏' : ''}${LUNAR_MONTHS[a.date.month - 1]}${LUNAR_DAYS[a.date.day - 1]}` : `國曆 ${a.date.month}/${a.date.day}`,
@@ -1118,9 +1118,10 @@ for (const scheme of ['light', 'dark']) {
     check(await count.inputValue() === '100', 'a count past the range is pulled back to the end of it');
     const gap = page.getByRole('spinbutton', { name: '每下間隔' });
     check(await gap.inputValue() === '100', 'the interval is in milliseconds');
-    await gap.fill('1');
+    await gap.fill('-5');
     await gap.press('Enter');
-    await page.waitForFunction(() => window.__mock.config.clickerIntervalMs === 10);
+    await page.waitForFunction(() => window.__mock.config.clickerIntervalMs === 0);
+    check(await gap.inputValue() === '0', 'the interval can be 0: no wait between clicks');
     await page.getByRole('button', { name: '一直點到按停' }).click();
     await page.waitForFunction(() => window.__mock.config.clickerMode === 'repeat');
     check(!(await page.getByRole('spinbutton', { name: '點幾次' }).count()) && await page.getByRole('spinbutton', { name: '每下間隔' }).count() === 1, 'repeat mode keeps the interval but not the count');
