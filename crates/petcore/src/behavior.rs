@@ -732,6 +732,8 @@ pub struct Pet {
     ignore_item_until: f64,
     /// 這一份要吃多久（點心、便當不一樣）。
     eat_secs: f32,
+    /// 正在嚼的是拖給牠的檔案（`chew`）：嘴邊沒有點心，嚼完也不算吃了點心。
+    chewing_files: bool,
     /// 撲完小蟲喘口氣、或追不到放棄之後，這個時間以前不追。
     ignore_critter_until: f64,
     /// 最近幾次被用力甩出去的時間（算頭暈用，只留時間窗內的）。
@@ -791,6 +793,7 @@ impl Pet {
             last_ride_notice: f64::NEG_INFINITY,
             ignore_item_until: f64::NEG_INFINITY,
             eat_secs: EAT_SECS,
+            chewing_files: false,
             ignore_critter_until: f64::NEG_INFINITY,
             throws: Vec::new(),
             dizzy_pending: false,
@@ -1691,7 +1694,9 @@ impl Pet {
             Mode::Eat => {
                 self.stand(env, now);
                 if matches!(self.mode, Mode::Eat) && t >= self.eat_secs {
-                    self.happen(Happening::Ate);
+                    if !std::mem::take(&mut self.chewing_files) {
+                        self.happen(Happening::Ate);
+                    }
                     self.emote(Emote::Hearts);
                     self.set_mode(Mode::Happy, now);
                 }
@@ -2756,6 +2761,7 @@ impl Pet {
         if same_level && item.grounded && dx.abs() <= reach {
             if item.food {
                 self.eat_secs = if item.meal { MEAL_EAT_SECS } else { EAT_SECS };
+                self.chewing_files = false;
                 self.set_mode(Mode::Eat, now);
             } else {
                 let dir = if dx.abs() > 1.0 {
@@ -2828,10 +2834,29 @@ impl Pet {
         }
     }
 
-    /// 正在吃點心：吃到哪裡（0～1）。點心這段時間叼在嘴邊、一口一口變小。
+    /// 正在吃點心：吃到哪裡（0～1）。點心這段時間叼在嘴邊、一口一口變小。嚼檔案時不算（嘴邊沒有點心）。
     pub fn eating(&self, now: f64) -> Option<f32> {
-        matches!(self.mode, Mode::Eat)
+        (matches!(self.mode, Mode::Eat) && !self.chewing_files)
             .then(|| ((now - self.mode_start) as f32 / self.eat_secs).clamp(0.0, 1.0))
+    }
+
+    /// 嚼拖給牠的檔案：跟吃點心同一個動作，嚼完開心一下。只有閒著（站著、坐著、走著、看著框）時才嚼，
+    /// 被拎著、在睡覺、正在嚼的就照舊。
+    pub fn chew(&mut self, now: f64) {
+        if matches!(
+            self.mode,
+            Mode::Idle { .. }
+                | Mode::Sit { .. }
+                | Mode::Look
+                | Mode::Walk { .. }
+                | Mode::Notify
+                | Mode::Talk { .. }
+                | Mode::Dance { .. }
+        ) {
+            self.eat_secs = EAT_SECS;
+            self.chewing_files = true;
+            self.set_mode(Mode::Eat, now);
+        }
     }
 
     /// 滑鼠在牠搆得到的地方：在地面（或牠站的視窗頂）附近、不在頭頂老高的地方，水平距離在 `max_dx` 以內。

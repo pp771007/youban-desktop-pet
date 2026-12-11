@@ -31,7 +31,7 @@ target\debug\YoubanSettings.exe   # 設定（crate 名稱是 petsettings；也�
 
 | 指令 | 用途 |
 |---|---|
-| `--send '{"cmd":"testReminder"}'` | 送指令給執行中的桌寵（指令名稱見 `petkit::ipc`）。`demo` 讓牠馬上演某個動作；每個動作輪流演一遍用 `sh scripts/demo-all.sh [輪數]` |
+| `--send '{"cmd":"testReminder"}'` | 送指令給執行中的桌寵（指令名稱見 `petkit::ipc`）。`demo` 讓牠馬上演某個動作；每個動作輪流演一遍用 `sh scripts/demo-all.sh [輪數]`；`{"cmd":"eat","paths":[…]}` 當作把那些檔案拖到牠身上，框上的鈕用 `cardAction` 按 |
 | `--confirm\|--notice <話> […]` | 傳話（給 AI 和其他程式用）；參數、結束碼、給 AI 的用法都在 `--relay-help`（`main.rs` 的 `relay_help`，印出來的字要維持純 ASCII，原因寫在那裡） |
 | `--autostart on\|off\|status` | 開機自動啟動（寫進目前使用者的「執行」登錄，不用系統管理員權限；設定 →「一般」的開關也是這個） |
 | `--snapshot <out.png> [dpi]` | 不開視窗，輸出各狀態的桌寵截圖 |

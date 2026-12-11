@@ -2466,6 +2466,7 @@ dependencies = [
  "serde_json",
  "ureq",
  "windows",
+ "windows-core",
  "windows-numerics",
  "zip",
 ]

@@ -81,6 +81,7 @@ use crate::workspace_module::{self, WorkspaceModule};
 
 mod clicker_glue;
 mod decide_glue;
+mod eat_glue;
 mod ime;
 mod pin_glue;
 mod snip_glue;
@@ -260,6 +261,8 @@ enum CardClick {
     Reveal(PathBuf),
     /// 用系統管理員身分重開柚伴（連點點不到系統管理員開的視窗時）。
     Elevate,
+    /// 吃檔案的框：做框上那一步（`eat::Step` 的 key）。
+    Eat(String),
 }
 
 /// 點這一則的框會做什麼：傳話的框打開傳話紀錄、天氣的框打開天氣頁（停在框講的那一天）、
@@ -270,6 +273,7 @@ fn card_click(q: &card_stack::Item, snip_saved: Option<&Path>) -> Option<CardCli
         weather_module::ID => Some(CardClick::Settings(weather_module::settings_page(&q.key))),
         "core" if q.key == SNIP_SAVED_KEY => snip_saved.map(|p| CardClick::Reveal(p.to_owned())),
         "core" if q.key == clicker_glue::CLICKER_ELEVATE_KEY => Some(CardClick::Elevate),
+        crate::eat::ID => crate::eat::Step::from_key(&q.key).map(|_| CardClick::Eat(q.key.clone())),
         _ => None,
     }
 }
@@ -298,6 +302,12 @@ enum Event {
     /// 在桌面上的點心／球上按下、放開左鍵（拖動算抓起來，沒拖算點一下）、按右鍵（收掉）。
     ToyDown,
     ToyUp,
+    /// 拖著檔案經過桌寵（`true`）、離開了（`false`）。
+    DropHover(bool),
+    /// 檔案、資料夾拖到桌寵身上放開了。
+    Dropped(Vec<PathBuf>),
+    /// 吃檔案的背景執行緒有新消息。
+    EatUpdate,
     ToyRemove,
     /// 畫範圍的畫面上的滑鼠與鍵盤。
     Area(AreaInput),
@@ -635,6 +645,10 @@ struct App {
     /// 上次存狀態檔時那些「一變就存」的值、什麼時候存的。
     saved_marks: Option<StateMarks>,
     last_state_save: f64,
+    /// 吃檔案（`eat_glue`）。
+    eat: eat_glue::EatFlow,
+    /// 有人拖著檔案停在桌寵身上：牠停下來看著。
+    drop_hover: bool,
 }
 
 pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
@@ -810,8 +824,11 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         area_preview: None,
         saved_marks: None,
         last_state_save: f64::NEG_INFINITY,
+        eat: Default::default(),
+        drop_hover: false,
     };
     app.resize_window()?;
+    eat_glue::attach(app.hwnd);
     app.restore_cards(saved_cards);
     app.sync_hotkeys();
     // 鎖定螢幕時收到 WM_WTSSESSION_CHANGE（連點要停）。
@@ -1340,6 +1357,15 @@ extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 push(Event::PetDownloaded);
                 LRESULT(0)
             }
+            eat_glue::WM_EAT_UPDATE => {
+                push(Event::EatUpdate);
+                LRESULT(0)
+            }
+            // 柚伴是系統管理員身分時只收得到舊式拖放（`eat_drop`）。
+            WM_DROPFILES => {
+                push(Event::Dropped(crate::eat_drop::dropped_files(wparam.0)));
+                LRESULT(0)
+            }
             // 回這個指令的號碼；送的一方再用 WM_COMMANDS_DONE 問到做完為止。
             WM_COPYDATA => {
                 let data = &*(lparam.0 as *const COPYDATASTRUCT);
@@ -1592,6 +1618,9 @@ impl App {
                     self.broadcast(&ModuleEvent::WeatherUpdated);
                 }
                 Event::UpdateReady => self.update_ready = true,
+                Event::DropHover(on) => self.drop_hover = on,
+                Event::Dropped(paths) => self.eat_dropped(paths),
+                Event::EatUpdate => self.eat_update(),
                 // 還沒下載的那隻換上去；用著舊圖的那隻換成新圖（同一隻也重新載入）。
                 Event::PetDownloaded => {
                     let id = self.config.pet.clone();
@@ -1790,6 +1819,7 @@ impl App {
                     Some(CardClick::Settings(page)) => self.open_settings(Some(page)),
                     Some(CardClick::Reveal(path)) => snip_glue::reveal_in_explorer(&path),
                     Some(CardClick::Elevate) => self.relaunch_elevated(),
+                    Some(CardClick::Eat(key)) => self.eat_clicked(&key),
                     None => {}
                 }
             }
@@ -1817,6 +1847,10 @@ impl App {
         let Some(q) = self.cards.take(seq) else {
             return;
         };
+        if q.owner == crate::eat::ID {
+            self.eat_card_closed(&q.key);
+            return;
+        }
         if q.owner == "core" && q.key == REST_CARD_KEY {
             if let CardAction::Snooze(minutes) = action {
                 let every = self.rest_every_secs();
@@ -1906,6 +1940,15 @@ impl App {
             }
             ipc::CMD_OPEN_SETTINGS => self.open_settings(v["page"].as_str()),
             ipc::CMD_DUMP_STATUS => self.dump_status(),
+            ipc::CMD_EAT => {
+                let paths: Vec<PathBuf> = v["paths"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p.as_str().map(PathBuf::from))
+                    .collect();
+                self.eat_dropped(paths);
+            }
             ipc::CMD_TOY => self.spawn_toy(v["kind"].as_str() == Some("ball")),
             ipc::CMD_CRITTER => {
                 let now = self.now();
@@ -2085,6 +2128,7 @@ impl App {
             "userHidden": self.user_hidden,
             "focus": self.modules.session(local_now()).map(|s| serde_json::json!({ "focusing": s.focusing, "secsLeft": s.secs_left })),
             "modules": self.modules.ids(),
+            "eat": self.eat.status(),
             "privateBytes": mem.private_bytes,
             "workingSet": mem.working_set,
         })
@@ -2823,6 +2867,7 @@ impl App {
         }
 
         self.tick_snip_later(now);
+        self.eat_chew(now);
         // 先定好躲不躲，`slow_tick` 才看得到：藏著重開時，躲著期間排著等的小蟲會在第一格就飛出來講話。
         let hidden = self.update_hidden(now);
         if now - self.last_module_tick >= MODULE_TICK_SECS {
@@ -3512,6 +3557,8 @@ impl App {
             // 釘圖、截圖不跨重開：換版會把它們收掉。
             && self.pins.is_empty()
             && self.snip.is_none()
+            // 吃到一半重開，會停在搶過來、還沒吃的地方。
+            && !self.eat.busy()
     }
 
     /// 設定裡按了「檢查更新」：不等每天的定時檢查，也不管自動更新有沒有開。
@@ -3904,7 +3951,7 @@ impl App {
             .cards
             .front()
             .is_some_and(|q| matches!(q.card, Card::Confirm { .. } | Card::Missed { .. }));
-        self.pet.set_attention(attention, now);
+        self.pet.set_attention(attention || self.drop_hover, now);
 
         let work = work_area(monitor_at(self.pet.x, self.pet.y));
         let head = if self.hidden {

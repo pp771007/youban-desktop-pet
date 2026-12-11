@@ -99,6 +99,8 @@ pub const CMD_SAY: &str = "say";
 pub const CMD_PET_HIDDEN: &str = "petHidden";
 /// 丟一個點心或球 `{"kind": "food" | "ball"}`（跟右鍵選單一樣）。
 pub const CMD_TOY: &str = "toy";
+/// 測試用：當作這些路徑（`{"paths": [...]}`）拖到桌寵身上放開。
+pub const CMD_EAT: &str = "eat";
 /// 測試用：馬上叫一隻小蟲飛來（跟上一隻不同種）、馬上拿出便當。
 pub const CMD_CRITTER: &str = "critter";
 pub const CMD_BENTO: &str = "bento";

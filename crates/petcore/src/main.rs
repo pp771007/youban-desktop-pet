@@ -15,6 +15,11 @@ mod critter;
 mod decide;
 mod decide_note;
 mod decide_paper;
+mod eat;
+mod eat_drop;
+mod eat_locks;
+mod eat_ops;
+mod eat_work;
 mod effects;
 mod elevation;
 mod focus_module;
@@ -254,6 +259,10 @@ fn main() {
             }
         }
         Some(SEND_FLAG) => std::process::exit(if send(arg(2).unwrap_or("{}")) { 0 } else { 1 }),
+        // 吃檔案「用力咬」時開的系統管理員身分小幫手（`eat_work`）。
+        Some(eat_work::FORCE_FLAG | eat_work::REBOOT_FLAG) => {
+            std::process::exit(eat_work::helper_main(&args[1..]))
+        }
         Some(flag @ (CONFIRM_FLAG | NOTICE_FLAG)) => std::process::exit(relay(flag, &args[2..])),
         Some(DONE_FLAG) => std::process::exit(relay_done(&args[2..])),
         // 讀的那端先關掉（`| head`）不算錯，print! 會因此 panic。
