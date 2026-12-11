@@ -738,6 +738,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
     let seed = u64::from(unsafe { GetTickCount() }) ^ std::process::id() as u64;
     let mut chatter = Chatter::new(0.0, seed.rotate_left(17), runtime.chatter, local_now());
     chatter.set_pet_chat(pack.chat.clone());
+    chatter.set_tips(chatter::feature_tips(&config, &pack.id));
     let mut app = App {
         hwnd,
         config_stamp: stamp(&paths::config_file()),
@@ -3699,6 +3700,8 @@ impl App {
 
     fn config_changed(&mut self, new: Config, now: f64) {
         let old = std::mem::replace(&mut self.config, new);
+        self.chatter
+            .set_tips(chatter::feature_tips(&self.config, &self.pack.id));
         // 剛幫現在這隻取了（新）名字：開心一下、報上名字。清掉名字不用講。
         let id = &self.pack.id;
         if old.pet == self.config.pet
@@ -4157,6 +4160,8 @@ impl App {
         self.sprites = sprites;
         self.tray.set_icon(pet_icon(&self.wic, &pack, dpi)?);
         self.chatter.set_pet_chat(pack.chat.clone());
+        self.chatter
+            .set_tips(chatter::feature_tips(&self.config, &pack.id));
         self.pack = pack;
         self.refresh_palette();
         self.anim.state = "";

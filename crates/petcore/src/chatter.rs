@@ -682,6 +682,71 @@ pub fn named_line(name: &str) -> String {
     format!("我叫{name}囉～謝謝你幫我取名字！")
 }
 
+/// 閒聊裡夾著講的功能小提示，讓人知道有這些功能（`pet` 是現在這隻的代號）。
+/// 只講現在用得到的：快捷鍵照使用者設的鍵念、沒設鍵的不講；已經做過的（取了名字）不講。
+/// 預設關著、一般人用得到的（截圖、天氣）講去設定打開；只有少數人要的（連點、工作區）關著就不講。
+pub fn feature_tips(config: &petkit::config::Config, pet: &str) -> Vec<String> {
+    let f = &config.features;
+    let mut tips: Vec<String> = [
+        "刪不掉的檔案可以拖過來餵我吃喔，我幫你咬咬看～",
+        "不要的檔案拖到我身上，我一口吃掉～吃錯了還能吐回來喔",
+        "想知道等一下要做什麼，點我一下我就告訴你～",
+        "滑鼠在我頭上左右晃一晃，就是在摸摸頭喔～嘿嘿",
+        "午餐不知道吃什麼？右鍵點我選「幫我決定」，我幫你抽～",
+        "對我按右鍵可以餵我點心耶…我只是說說而已啦～",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let mut add = |on: bool, line: &str| {
+        if on {
+            tips.push(line.to_owned());
+        }
+    };
+    add(
+        config.given_name(pet).is_none(),
+        "我還沒有名字耶～到設定裡幫我取一個好不好",
+    );
+    add(
+        config.user_name().is_none(),
+        "我還不知道要怎麼叫你耶，到設定裡告訴我嘛～",
+    );
+    add(!f.snip, "設定裡打開截圖，我就能幫你框一塊畫面喔～");
+    add(!f.weather, "到設定選你住的地方，我每天早上跟你講天氣～");
+    add(f.focus, "要專心的時候，右鍵開始「專注」，我安靜陪你～");
+    add(
+        f.reminders,
+        "有什麼要記得的，到設定的提醒頁跟我說，時間到我叫你～",
+    );
+    add(f.reminders, "生日、紀念日告訴我，我幫你記著喔～");
+    add(
+        f.workspaces,
+        "常一起開的那幾個視窗，存成工作區就能一次叫回來喔～",
+    );
+    let keyed = [
+        (
+            f.snip,
+            config.snip_key,
+            "按 {key} 可以截圖喔，框好還能畫箭頭、打馬賽克～",
+        ),
+        (
+            f.snip,
+            config.pin_key,
+            "截好的圖按 {key} 可以釘在螢幕上，對照東西超方便～",
+        ),
+        (
+            f.clicker,
+            config.clicker_key,
+            "要一直點同一個地方嗎？滑鼠放好按 {key}，我幫你連點～",
+        ),
+    ];
+    for (on, key, line) in keyed {
+        if let Some(key) = key.filter(|_| on) {
+            tips.push(line.replace("{key}", &key.to_string()));
+        }
+    }
+    tips
+}
+
 /// 點牠問「等一下有什麼事」時講休息提醒（`Chatter::rest_ahead` 的兩個秒數、多久提醒一次）：
 /// 已經坐超過提醒的時間（提醒過了還沒起來）就直接叫人起來，不然講還要多久；坐超過一分鐘才講坐了多久。
 /// 回傳框上的（那句話, 上面那行小字）：小字平常是下次提醒的時間 `next_at`；
@@ -881,6 +946,8 @@ pub struct Chatter {
     last_line: Option<String>,
     /// 這隻桌寵自己的閒聊（`pet.json` 的 `chat`）。
     pet_chat: Vec<String>,
+    /// 夾在閒聊裡的功能小提示（`feature_tips`，設定一改就換）。
+    tips: Vec<String>,
     greeted_on: Option<NaiveDate>,
     moments_day: Option<NaiveDate>,
     moments_done: Vec<Moment>,
@@ -922,6 +989,7 @@ impl Chatter {
             heard: HashSet::new(),
             last_line: None,
             pet_chat: Vec::new(),
+            tips: Vec::new(),
             greeted_on: saved.greeted_on,
             moments_day: saved.moments_day,
             moments_done: saved.moments_done,
@@ -1067,9 +1135,9 @@ impl Chatter {
                         ..say
                     });
                 }
-                let pet_chat = self.pet_chat.clone();
+                let (pet_chat, tips) = (self.pet_chat.clone(), self.tips.clone());
                 let mut pool = idle_lines(ctx.clock, ctx.workday, ctx.weather.as_ref());
-                pool.extend(pet_chat.iter().map(String::as_str));
+                pool.extend(pet_chat.iter().chain(&tips).map(String::as_str));
                 return Some(self.say(&pool, None, now));
             }
             Some(_) => {}
@@ -1225,6 +1293,11 @@ impl Chatter {
     /// 換桌寵時換上那隻自己的閒聊。
     pub fn set_pet_chat(&mut self, chat: Vec<String>) {
         self.pet_chat = chat;
+    }
+
+    /// 設定改了（開關功能、換快捷鍵、取名字）或換了桌寵時換上新的功能小提示。
+    pub fn set_tips(&mut self, tips: Vec<String>) {
+        self.tips = tips;
     }
 
     /// 從這一組裡挑還沒講過的；整組都講過了就重新洗牌（剛講完的那句除外，不會連著講兩次）。
@@ -1661,6 +1734,42 @@ mod tests {
             run_rest(&mut c, 2 * 60, 0.0).len(),
             1,
             "snoozed rest reminder comes back after 5 minutes"
+        );
+    }
+
+    #[test]
+    fn feature_tips_follow_the_settings_and_show_up_in_idle_chat() {
+        use petkit::config::Config;
+        use petkit::hotkey::Hotkey;
+        let mut config = Config::default();
+        config.features.snip = false;
+        let tips = feature_tips(&config, "capybara");
+        assert!(tips.iter().any(|t| t.contains("餵我吃")), "{tips:?}");
+        assert!(tips.iter().any(|t| t.contains("打開截圖")), "{tips:?}");
+        assert!(tips.iter().any(|t| t.contains("取一個")), "{tips:?}");
+
+        config.features.snip = true;
+        config.snip_key = Some(Hotkey::plain(0x73));
+        config.pet_names.insert("capybara".into(), "柚柚".into());
+        let tips = feature_tips(&config, "capybara");
+        assert!(
+            tips.iter().any(|t| t.starts_with("按 F4 可以截圖")),
+            "names the key the user set: {tips:?}"
+        );
+        assert!(
+            !tips
+                .iter()
+                .any(|t| t.contains("打開截圖") || t.contains("取一個"))
+        );
+
+        // 閒聊會講到：一直講下去，提示一定會輪到。
+        let (mut now, mut clock) = (0.0, at(2026, 11, 23, 10, 0));
+        let mut c = Chatter::new(now, 7, greeted(2026, 11, 23), clock);
+        c.set_tips(tips.clone());
+        let said = run(&mut c, &mut now, &mut clock, 24 * 3600, |_| {});
+        assert!(
+            said.iter().any(|s| tips.contains(s)),
+            "a tip comes up in idle chat"
         );
     }
 
