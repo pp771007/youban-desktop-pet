@@ -145,6 +145,8 @@ fn constants() -> serde_json::Value {
         "workspacesMax": petkit::workspace::MAX_WORKSPACES,
         // 快速存檔沒挑資料夾時的名字（設定頁寫「圖片\柚伴截圖」）。
         "quickSaveDirName": paths::QUICK_SAVE_DIR,
+        // 每組快捷鍵屬於哪個功能（撞鍵時講「哪一頁的」）。
+        "hotkeyFields": petkit::config::HOTKEY_FIELDS,
         "clickerCountRange": [
             *petkit::config::CLICKER_COUNT_RANGE.start(),
             *petkit::config::CLICKER_COUNT_RANGE.end(),
@@ -181,17 +183,71 @@ fn anniversary_info(anniversary: anniversary::Anniversary) -> AnniversaryInfo {
     }
 }
 
-/// 錄到的快捷鍵（`Ctrl+Shift+A` 這種寫法）能不能用：能用回標準寫法，不能用回原因
-/// （`bad` 不能當快捷鍵、`typing` 單按會在打字時誤觸、`taken` 被別的程式或系統佔走）。
-/// 柚伴自己正在用的那組會被當成 `taken`：畫面先排除跟目前設定一樣的。
+/// 為什麼不能用這組快捷鍵（畫面上 `HOTKEY_ERRORS` 的鍵）。
+#[derive(Debug, Serialize)]
+#[serde(tag = "reason", rename_all = "camelCase")]
+enum HotkeyRefusal {
+    /// 不能當快捷鍵。
+    Bad,
+    /// 單按會在打字時誤觸。
+    Typing,
+    /// 被別的程式或系統佔走。
+    Taken,
+    /// 跟柚伴自己的另一組一樣（`with` 是那一組的欄位名）。
+    Own { with: &'static str },
+}
+
+impl From<hotkey::Taken> for HotkeyRefusal {
+    fn from(taken: hotkey::Taken) -> Self {
+        match taken {
+            hotkey::Taken::Typing => Self::Typing,
+            hotkey::Taken::ByOther => Self::Taken,
+        }
+    }
+}
+
+/// 設定檔欄位 `field` 錄到的快捷鍵（`Ctrl+Shift+A` 這種寫法）能不能用：能用回標準寫法，不能用回原因。
+/// 先比柚伴自己的（規則在 `Config::hotkey_clash`），再向 Windows 試註冊。
+/// 柚伴正在用的那組試註冊會失敗：畫面先排除跟這一欄目前的設定一樣的。
 #[tauri::command]
-fn check_hotkey(text: String) -> Result<String, &'static str> {
-    let key = Hotkey::parse(&text).ok_or("bad")?;
-    hotkey::available(&key).map_err(|taken| match taken {
-        hotkey::Taken::Typing => "typing",
-        hotkey::Taken::ByOther => "taken",
-    })?;
+fn check_hotkey(config: Config, field: String, text: String) -> Result<String, HotkeyRefusal> {
+    let key = Hotkey::parse(&text).ok_or(HotkeyRefusal::Bad)?;
+    if let Some(with) = config.hotkey_clash(&field, key).ok_or(HotkeyRefusal::Bad)? {
+        return Err(HotkeyRefusal::Own { with });
+    }
+    hotkey::available(&key)?;
     Ok(key.to_string())
+}
+
+/// 功能剛打開（`config` 裡已經是開著的）之後的設定，與它的快捷鍵哪幾組用不了。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FeatureOn {
+    config: Config,
+    /// 跟開著的功能撞了、空出來的：欄位名 → 撞到的欄位名。
+    clashes: BTreeMap<&'static str, &'static str>,
+    /// 留著、但現在被別的程式佔走的鍵（柚伴會一直重試，那個程式放開就接手）。
+    taken: Vec<String>,
+}
+
+/// 功能打開時它的快捷鍵怎麼辦（規則在 `Config::yield_clashing_hotkeys`）：存檔前先叫這個。
+#[tauri::command]
+fn feature_turned_on(mut config: Config, feature: String) -> FeatureOn {
+    let clashes = config
+        .yield_clashing_hotkeys(&feature)
+        .into_iter()
+        .collect();
+    let taken = config
+        .hotkeys_of(&feature)
+        .into_iter()
+        .filter(|key| hotkey::available(key) == Err(hotkey::Taken::ByOther))
+        .map(|key| key.to_string())
+        .collect();
+    FeatureOn {
+        config,
+        clashes,
+        taken,
+    }
 }
 
 /// 開始錄快捷鍵：接下來按的組合由 `hotkey_record` 接走，畫面收到 `hotkey-recorded`。錄到一次就自己停。
@@ -929,6 +985,7 @@ fn main() {
             load_config,
             save_config,
             check_hotkey,
+            feature_turned_on,
             hotkey_status,
             record_hotkey_start,
             record_hotkey_stop,

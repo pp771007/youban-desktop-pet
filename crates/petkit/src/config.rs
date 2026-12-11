@@ -34,6 +34,17 @@ pub const DEFAULT_PINS_HIDE_KEY: Hotkey = Hotkey {
 
 /// 連點的預設快捷鍵：F2。
 pub const DEFAULT_CLICKER_KEY: Hotkey = Hotkey::plain(0x71);
+
+/// 柚伴自己的每一組快捷鍵：(設定檔的欄位名, 屬於哪個功能——`Features` 在設定檔裡的欄位名)，照登記的順序。
+/// 快捷鍵的規則只有一份，就是底下 `Config` 這幾個用到它的方法（設定程式錄鍵、打開功能、讀設定檔都照它）：
+/// 功能關著時它的鍵留著、不登記，跟誰一樣都不算撞；打開時用回原本的鍵，跟開著的功能撞了才空出來。
+pub const HOTKEY_FIELDS: [(&str, &str); 5] = [
+    ("snipKey", "snip"),
+    ("pinKey", "snip"),
+    ("pinsHideKey", "snip"),
+    ("clickerKey", "clicker"),
+    ("clickerStopKey", "clicker"),
+];
 /// 「點固定次數」按一下點幾次，與設定裡能填的範圍。
 pub const DEFAULT_CLICKER_COUNT: u32 = 10;
 pub const CLICKER_COUNT_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
@@ -388,30 +399,91 @@ impl Config {
         Ok(c)
     }
 
-    /// 柚伴自己的快捷鍵與它的功能開著沒，照登記的順序（同一組鍵只登記得到第一個）。
-    /// 停止連點的鍵跟別的撞了 → 變回「跟開始同一個鍵」。
-    fn hotkeys_mut(&mut self) -> [(bool, &mut Option<Hotkey>); 5] {
-        let (snip, clicker) = (self.features.snip, self.features.clicker);
+    /// 柚伴自己的快捷鍵，跟 `HOTKEY_FIELDS` 同一個順序。
+    fn hotkeys(&self) -> [Option<Hotkey>; HOTKEY_FIELDS.len()] {
         [
-            (snip, &mut self.snip_key),
-            (snip, &mut self.pin_key),
-            (snip, &mut self.pins_hide_key),
-            (clicker, &mut self.clicker_key),
-            (clicker, &mut self.clicker_stop_key),
+            self.snip_key,
+            self.pin_key,
+            self.pins_hide_key,
+            self.clicker_key,
+            self.clicker_stop_key,
         ]
     }
 
-    /// 開著的功能裡同一組鍵出現兩次，後面那個改成不用快捷鍵：新功能的預設鍵補進舊設定檔時，
-    /// 可能剛好是使用者給別的功能設的鍵（設定程式本身不讓人設成一樣）。
-    /// 關著的功能不登記快捷鍵，它的鍵跟誰一樣都不算（打開時由設定程式讓出來）。
+    fn hotkeys_mut(&mut self) -> [&mut Option<Hotkey>; HOTKEY_FIELDS.len()] {
+        [
+            &mut self.snip_key,
+            &mut self.pin_key,
+            &mut self.pins_hide_key,
+            &mut self.clicker_key,
+            &mut self.clicker_stop_key,
+        ]
+    }
+
+    /// `Features` 裡叫 `feature` 的那個功能開著沒（名字是設定檔裡的寫法）。
+    fn feature_on(&self, feature: &str) -> bool {
+        serde_json::to_value(self.features).expect("features serialize")[feature]
+            .as_bool()
+            .unwrap_or_else(|| panic!("no feature {feature:?}"))
+    }
+
+    /// 第 `i` 組鍵現在用 `key` 的話跟哪一組撞（回傳欄位名）：同一個功能的、開著的功能的才算。
+    /// 關著的功能不登記快捷鍵，它的鍵留著等打開時用，跟誰一樣都不算撞。
+    fn clash_at(&self, i: usize, key: Hotkey) -> Option<&'static str> {
+        let feature = HOTKEY_FIELDS[i].1;
+        HOTKEY_FIELDS
+            .iter()
+            .zip(self.hotkeys())
+            .enumerate()
+            .find(|&(j, (&(_, other_feature), other))| {
+                j != i
+                    && other == Some(key)
+                    && (other_feature == feature || self.feature_on(other_feature))
+            })
+            .map(|(_, (&(field, _), _))| field)
+    }
+
+    /// 欄位 `field` 要改成 `key` 的話跟哪一組撞（設定程式錄到新的鍵時問）；`None` = 不是快捷鍵的欄位。
+    pub fn hotkey_clash(&self, field: &str, key: Hotkey) -> Option<Option<&'static str>> {
+        let i = HOTKEY_FIELDS.iter().position(|&(f, _)| f == field)?;
+        Some(self.clash_at(i, key))
+    }
+
+    /// 功能剛打開：它的鍵照舊（關掉前設的），跟開著的功能撞了的改成不用快捷鍵。
+    /// 回傳空出來的那幾組：(欄位名, 撞到的欄位名)。
+    pub fn yield_clashing_hotkeys(&mut self, feature: &str) -> Vec<(&'static str, &'static str)> {
+        let mut yielded = Vec::new();
+        for (i, &(field, of)) in HOTKEY_FIELDS.iter().enumerate() {
+            let Some(key) = self.hotkeys()[i].filter(|_| of == feature) else {
+                continue;
+            };
+            if let Some(other) = self.clash_at(i, key) {
+                *self.hotkeys_mut()[i] = None;
+                yielded.push((field, other));
+            }
+        }
+        yielded
+    }
+
+    /// 這個功能的快捷鍵（關著的也列）。
+    pub fn hotkeys_of(&self, feature: &str) -> Vec<Hotkey> {
+        HOTKEY_FIELDS
+            .iter()
+            .zip(self.hotkeys())
+            .filter_map(|(&(_, of), key)| key.filter(|_| of == feature))
+            .collect()
+    }
+
+    /// 開著的功能裡同一組鍵出現兩次，後面那個改成不用快捷鍵：設定檔是文字檔，可能被手改過
+    /// （設定程式本身不讓人設成一樣）。關著的功能的鍵不動。
     fn drop_repeated_hotkeys(&mut self) {
+        let on = HOTKEY_FIELDS.map(|(_, feature)| self.feature_on(feature));
         let mut seen = Vec::new();
-        for (on, key) in self.hotkeys_mut() {
+        for (on, key) in on.into_iter().zip(self.hotkeys_mut()) {
             match *key {
-                Some(_) if !on => {}
-                Some(k) if seen.contains(&k) => *key = None,
-                Some(k) => seen.push(k),
-                None => {}
+                Some(k) if on && seen.contains(&k) => *key = None,
+                Some(k) if on => seen.push(k),
+                _ => {}
             }
         }
     }
@@ -593,6 +665,60 @@ mod tests {
         let _ = fs::remove_file(path);
         assert_eq!(c.snip_key, Hotkey::parse("F2"));
         assert_eq!(c.clicker_key, Hotkey::parse("F2"), "kept for when it is on");
+    }
+
+    #[test]
+    fn turning_a_feature_on_keeps_its_keys_unless_a_feature_that_is_on_took_one() {
+        let key = |text| Hotkey::parse(text).unwrap();
+        let mut c = Config {
+            features: Features {
+                snip: true,
+                clicker: false,
+                ..Features::default()
+            },
+            snip_key: Some(key("F4")),
+            clicker_key: Some(key("F4")),
+            clicker_stop_key: Some(key("F6")),
+            ..Config::default()
+        };
+        assert_eq!(
+            c.hotkey_clash("pinKey", key("F6")),
+            Some(None),
+            "the clicker is off: its keys are free"
+        );
+        assert_eq!(
+            c.hotkey_clash("clickerStopKey", key("F4")),
+            Some(Some("snipKey")),
+            "but the clicker cannot take a key of a feature that is on"
+        );
+        c.features.clicker = true;
+        assert_eq!(
+            c.yield_clashing_hotkeys("clicker"),
+            [("clickerKey", "snipKey")]
+        );
+        assert_eq!(c.clicker_key, None);
+        assert_eq!(c.clicker_stop_key, Some(key("F6")), "its own key is back");
+        assert_eq!(c.snip_key, Some(key("F4")));
+    }
+
+    #[test]
+    fn hotkey_fields_name_the_settings_they_stand_for() {
+        let mut c = Config {
+            features: Features {
+                snip: true,
+                clicker: true,
+                ..Features::default()
+            },
+            ..Config::default()
+        };
+        for (n, key) in c.hotkeys_mut().into_iter().enumerate() {
+            *key = Hotkey::parse(&format!("F{}", n + 5));
+        }
+        let json = serde_json::to_value(&c).unwrap();
+        for (n, (field, feature)) in HOTKEY_FIELDS.into_iter().enumerate() {
+            assert_eq!(json[field], format!("F{}", n + 5), "{field}");
+            assert!(c.feature_on(feature), "{feature}");
+        }
     }
 
     #[test]

@@ -33,6 +33,9 @@ const tokens = (await import(pathToFileURL(path.join(here, '..', '..', '..', 'de
 // 假後端：跟 src/main.rs 的指令同名同參數。
 function mockBackend(tokens) {
   // 整個函式會被送進頁面裡跑，用到的東西都要寫在裡面（同 petkit::anniversary::LUNAR_MONTHS / LUNAR_DAYS）。
+  // 同 petkit::config::HOTKEY_FIELDS。
+  const HOTKEY_FIELDS = [['snipKey', 'snip'], ['pinKey', 'snip'], ['pinsHideKey', 'snip'], ['clickerKey', 'clicker'], ['clickerStopKey', 'clicker']];
+  const ownClash = (config, field, text) => HOTKEY_FIELDS.map(([f]) => f).find((f) => f !== field && config[f] === text);
   const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const LUNAR_DAYS = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
   const db = {
@@ -103,18 +106,30 @@ function mockBackend(tokens) {
   const handlers = {
     initial_page: () => null,
     tokens: () => tokens,
-    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], relayKeepDaysChoices: [1, 3, 7, 30], relayMaxEntriesChoices: [50, 100, 200, 500], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9, quickSaveDirName: '柚伴截圖', clickerCountRange: [1, 100], clickerIntervalMsRange: [0, 3600000] }),
+    constants: () => ({ sizes: [96, 128, 176], defaultPet: 'capybara', version: '0.1.0', lunarMonths: LUNAR_MONTHS, lunarDays: LUNAR_DAYS, snoozeOptions: [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240].map((m) => [m, m >= 60 && m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`]), snoozeMax: 6, noticeSecsChoices: [5, 10, 15, 30, 60], relayKeepDaysChoices: [1, 3, 7, 30], relayMaxEntriesChoices: [50, 100, 200, 500], coreExe: 'C:\\Pets\\Youban.exe', watched: ['config', 'reminders', 'pets', 'windows', 'focus', 'relay', 'update', 'workspaces'], workspacesMax: 9, quickSaveDirName: '柚伴截圖', hotkeyFields: HOTKEY_FIELDS, clickerCountRange: [1, 100], clickerIntervalMsRange: [0, 3600000] }),
     // 真的換算在 Rust（petkit::anniversary 有測）；這裡只回固定的「下一次在 2027/4/11、還有 12 天」。
     anniversary_info: ({ anniversary: a }) => ({
       label: a.date.calendar === 'lunar' ? `農曆${a.date.leap ? '閏' : ''}${LUNAR_MONTHS[a.date.month - 1]}${LUNAR_DAYS[a.date.day - 1]}` : `國曆 ${a.date.month}/${a.date.day}`,
       upcoming: [2027, 2028, 2029].map((y, i) => ({ date: `${y}-04-${11 + i}`, nth: a.year ? y - a.year : null })),
       daysLeft: 12,
     }),
+    // 撞鍵的規則在 Rust（petkit::config::Config::hotkey_clash，有測，關著的功能的鍵不算）；這裡只比有沒有一樣的。
     // 真的會向 Windows 試註冊一次（petkit::hotkey::available）；這裡 F2 當成被別的程式用走。
-    check_hotkey: ({ text }) => {
-      if (text === 'F2') throw 'taken';
-      if (/^(Shift\+)?[A-Z0-9]$/.test(text)) throw 'typing';
+    check_hotkey: ({ config, field, text }) => {
+      const other = ownClash(config, field, text);
+      if (other) throw { reason: 'own', with: other };
+      if (text === 'F2') throw { reason: 'taken' };
+      if (/^(Shift\+)?[A-Z0-9]$/.test(text)) throw { reason: 'typing' };
       return text;
+    },
+    feature_turned_on: ({ config, feature }) => {
+      const clashes = {};
+      for (const [field] of HOTKEY_FIELDS.filter(([, f]) => f === feature)) {
+        const other = config[field] && ownClash(config, field, config[field]);
+        if (other) { clashes[field] = other; config[field] = null; }
+      }
+      const taken = HOTKEY_FIELDS.filter(([field, f]) => f === feature && config[field] === 'F2').map(([field]) => config[field]);
+      return { config, clashes, taken };
     },
     hotkey_status: () => [...db.hotkeyStatus],
     // 真的會掛鍵盤攔截（src/hotkey_record.rs）；測試用 `__mock.emit('hotkey-recorded', …)` 當成按了鍵。
@@ -1078,9 +1093,6 @@ for (const scheme of ['light', 'dark']) {
     check((await page.getByRole('alert').innerText()).includes('被別的程式用走了'), 'a hotkey the pet could not register is flagged');
     await page.locator('.setting', { has: hotkeyButton }).getByRole('button', { name: '清除' }).click();
     check(await page.evaluate(() => window.__mock.config.snipKey) === null && (await hotkeyButton.innerText()).includes('不用快捷鍵') && !(await page.getByRole('alert').count()), 'clearing the hotkey turns it off');
-    // 連點關著：它的鍵不算撞（打開連點時由它讓出來，見連點那段）
-    await press({ kind: 'key', text: 'F4' });
-    check(await page.evaluate(() => window.__mock.config.snipKey) === 'F4', 'the key of a feature that is off is free to take');
     // 快速存檔的資料夾：沒挑過也打得開（設定程式那邊會先建好）
     await page.getByRole('button', { name: '打開' }).click();
     check(await page.evaluate(() => JSON.stringify(window.__mock.calls.at(-1))) === JSON.stringify({ cmd: 'open_quick_save_dir', chosen: null }), 'the open button opens the quick-save folder');
@@ -1153,7 +1165,14 @@ for (const scheme of ['light', 'dark']) {
     await page.evaluate(() => window.__mock.emit('hotkey-recorded', { kind: 'key', text: 'F3' }));
     await page.waitForFunction(() => !state.recording);
     check(await page.evaluate(() => window.__mock.config.clickerKey) === 'F4' && (await page.getByRole('alert').innerText()) === '跟「截圖」頁的「釘圖快捷鍵」一樣了，換一組試試', 'the clicker cannot take a snip hotkey, and it names the page');
-    await page.evaluate(() => { state.hotkeyError = {}; state.config.clickerMode = 'burst'; state.config.clickerCount = 10; state.config.clickerButton = 'left'; render(); });
+    // 關掉再打開：自己設的鍵還在；被別的程式佔走的，打開時就標出來
+    await page.evaluate(() => { state.config.clickerKey = 'F2'; });
+    await page.locator('.page-head .switch').click();
+    await page.waitForFunction(() => window.__mock.config.features.clicker === false);
+    await page.locator('.page-head .switch').click();
+    await page.waitForFunction(() => window.__mock.config.features.clicker === true);
+    check(await page.evaluate(() => window.__mock.config.clickerKey) === 'F2' && (await page.getByRole('alert').innerText()).includes('被別的程式用走了'), 'turning a feature off and on keeps its own key, and a key another program took is flagged right away');
+    await page.evaluate(() => { state.hotkeyStatus = []; state.hotkeyError = {}; state.config.clickerKey = 'F4'; state.config.clickerMode = 'burst'; state.config.clickerCount = 10; state.config.clickerButton = 'left'; render(); });
   }
   if (shotDir) {
     await page.evaluate(() => { state.config.features.clicker = true; render(); });

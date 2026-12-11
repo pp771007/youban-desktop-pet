@@ -143,6 +143,8 @@ const state = {
   hotkeyError: {},
   /** 錄到的組合跟柚伴哪一個快捷鍵撞了（欄位名 → 撞到的那個欄位名）。 */
   hotkeyClash: {},
+  /** 每組快捷鍵屬於哪個功能（欄位名 → `FEATURES` 的 key，`petkit::config::HOTKEY_FIELDS`）。 */
+  hotkeyFeature: {},
 };
 
 // ---------- 小工具 ----------
@@ -379,7 +381,8 @@ function configSwitch(key, label) {
 
 async function setFeature(key, on) {
   state.config.features[key] = on;
-  if (on) yieldClashingHotkeys(key);
+  forgetHotkeyErrors(key, on);
+  if (on) await turnOnFeatureHotkeys(key);
   await saveConfig();
   render();
 }
@@ -2478,31 +2481,31 @@ const HOTKEY_ERRORS = {
   typing: '單按字母、數字會跟打字撞到，加上 Ctrl、Alt 或 Win',
   bad: '這個鍵不能當快捷鍵，換一個試試',
 };
-/** 柚伴的快捷鍵：設定檔欄位名 → [在哪個功能的頁面（`FEATURES` 的 key）, 名字]。彼此不能一樣，撞到時講出撞到哪一個。 */
-const HOTKEYS = { snipKey: ['snip', '截圖快捷鍵'], pinKey: ['snip', '釘圖快捷鍵'], pinsHideKey: ['snip', '藏起全部釘圖'], clickerKey: ['clicker', '開始連點'], clickerStopKey: ['clicker', '停止連點'] };
-const HOTKEY_KEYS = Object.keys(HOTKEYS);
-/**
- * 柚伴自己的哪一組鍵已經是 `text`（`key` 自己不算）。關著的功能不登記快捷鍵，它的鍵不算撞，
- * 打開時才由 `yieldClashingHotkeys` 讓出來（跟 `petkit::config::Config::drop_repeated_hotkeys` 同一條規則）。
- */
-function hotkeyOwner(key, text) {
-  return HOTKEY_KEYS.find((k) => k !== key && state.config[k] === text && (HOTKEYS[k][0] === HOTKEYS[key][0] || state.config.features[HOTKEYS[k][0]]));
+/** 柚伴的快捷鍵：設定檔欄位名 → 名字（撞到時講出撞到哪一個）。屬於哪個功能、撞鍵的規則都在 `petkit::config::HOTKEY_FIELDS`。 */
+const HOTKEYS = { snipKey: '截圖快捷鍵', pinKey: '釘圖快捷鍵', pinsHideKey: '藏起全部釘圖', clickerKey: '開始連點', clickerStopKey: '停止連點' };
+/** 開關功能時，這個功能的鍵上次留下的錯誤都不再算數；關掉時，別的列「跟它撞了」的也是。 */
+function forgetHotkeyErrors(feature, on) {
+  for (const key of Object.keys(HOTKEYS)) {
+    const clashedWithIt = !on && state.hotkeyError[key] === 'own' && state.hotkeyFeature[state.hotkeyClash[key]] === feature;
+    if (state.hotkeyFeature[key] === feature || clashedWithIt) delete state.hotkeyError[key];
+  }
 }
-/** 功能剛打開：它的鍵跟開著的功能撞了就讓出來（改成不用快捷鍵），那一列講是跟哪一組撞的。 */
-function yieldClashingHotkeys(feature) {
-  for (const key of HOTKEY_KEYS.filter((k) => HOTKEYS[k][0] === feature)) {
-    const other = state.config[key] && hotkeyOwner(key, state.config[key]);
-    if (!other) continue;
-    state.config[key] = null;
+/** 功能剛打開：鍵照舊，跟開著的功能撞了的空出來、那一列講是跟哪一組撞的；被別的程式佔走的馬上標出來。 */
+async function turnOnFeatureHotkeys(feature) {
+  const { config, clashes, taken } = await invoke('feature_turned_on', { config: state.config, feature });
+  state.config = config;
+  for (const [key, other] of Object.entries(clashes)) {
     state.hotkeyError[key] = 'own';
     state.hotkeyClash[key] = other;
   }
+  // 跟柚伴寫的 hotkeys.json 同一份清單：柚伴接手後重讀那個檔，紅字跟著消失。
+  state.hotkeyStatus = [...new Set([...state.hotkeyStatus, ...taken])];
 }
 /** 跟 `other` 撞了：同一頁只講名字，別頁的連頁名一起講。 */
 function clashText(key, other) {
-  const [page, name] = HOTKEYS[other];
-  const where = page === HOTKEYS[key][0] ? '' : `「${FEATURES.find(([k]) => k === page)[1]}」頁的`;
-  return `跟${where}「${name}」一樣了，換一組試試`;
+  const page = state.hotkeyFeature[other];
+  const where = page === state.hotkeyFeature[key] ? '' : `「${FEATURES.find(([k]) => k === page)[1]}」頁的`;
+  return `跟${where}「${HOTKEYS[other]}」一樣了，換一組試試`;
 }
 async function refreshHotkeyStatus() {
   state.hotkeyStatus = await invoke('hotkey_status');
@@ -2547,17 +2550,13 @@ async function onHotkeyRecorded({ kind, text }) {
   const key = state.recording;
   if (!key) return;
   if (kind === 'bad') state.hotkeyError[key] = 'bad';
-  const taken = hotkeyOwner(key, text);
-  if (kind === 'key' && taken) {
-    state.hotkeyError[key] = 'own';
-    state.hotkeyClash[key] = taken;
-  }
-  if (kind === 'key' && !taken && text !== state.config[key]) {
+  if (kind === 'key' && text !== state.config[key]) {
     try {
-      state.config[key] = await invoke('check_hotkey', { text });
+      state.config[key] = await invoke('check_hotkey', { config: state.config, field: key, text });
       await saveConfig();
-    } catch (reason) {
+    } catch ({ reason, with: other }) {
       state.hotkeyError[key] = reason;
+      if (other) state.hotkeyClash[key] = other;
     }
   }
   endRecording();
@@ -2567,7 +2566,7 @@ async function onHotkeyRecorded({ kind, text }) {
  * 快捷鍵那一列：點那格開始錄，旁邊「清除」= 不用快捷鍵；不能用的原因直接寫在標題底下（取代說明）。
  * `title` 換掉列上的標題（撞鍵時講的名字還是 `HOTKEYS` 的）。
  */
-function hotkeyRow(key, desc, title = HOTKEYS[key][1]) {
+function hotkeyRow(key, desc, title = HOTKEYS[key]) {
   const value = state.config[key];
   const recording = state.recording === key;
   const error = state.hotkeyError[key] ?? (value && state.hotkeyStatus.includes(value) ? 'taken' : null);
@@ -2575,7 +2574,7 @@ function hotkeyRow(key, desc, title = HOTKEYS[key][1]) {
   const errorText = error === 'own' ? clashText(key, state.hotkeyClash[key]) : HOTKEY_ERRORS[error];
   const shake = error && freshError(key, errorText) ? ' shake' : '';
   const control = h('div', { class: 'row' },
-    h('button', { class: `btn btn-secondary hotkey${recording ? ' recording' : ''}${error ? ' invalid' : ''}${shake}`, 'aria-label': HOTKEYS[key][1], onclick: () => (recording ? cancelRecording() : startRecording(key)) }, caps),
+    h('button', { class: `btn btn-secondary hotkey${recording ? ' recording' : ''}${error ? ' invalid' : ''}${shake}`, 'aria-label': HOTKEYS[key], onclick: () => (recording ? cancelRecording() : startRecording(key)) }, caps),
     value && !recording ? h('button', { class: 'btn btn-ghost btn-small', onclick: () => setHotkey(key, null) }, icon('x'), '清除') : null);
   return settingRow(title, control, error ? errorNote(key, errorText) : desc);
 }
@@ -2878,6 +2877,7 @@ async function main() {
   state.coreExe = constants.coreExe;
   state.workspacesMax = constants.workspacesMax;
   state.quickSaveDirName = constants.quickSaveDirName;
+  state.hotkeyFeature = Object.fromEntries(constants.hotkeyFields);
   state.clickerCountRange = constants.clickerCountRange;
   state.clickerIntervalMsRange = constants.clickerIntervalMsRange;
   document.getElementById('app-version').textContent = constants.version;
