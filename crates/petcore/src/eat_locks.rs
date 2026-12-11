@@ -159,11 +159,10 @@ struct IoStatus {
     info: usize,
 }
 
-/// 哪些程式開著這個東西（不含柚伴自己：問的時候自己也開著它）。
-fn pids_using(path: &Path) -> Vec<u32> {
-    windows::core::link!("ntdll.dll" "system" fn NtQueryInformationFile(file : HANDLE, io : *mut IoStatus, buf : *mut c_void, len : u32, class : u32) -> i32);
+/// 只為了問它的事打開（不讀不寫、不擋別人；資料夾、捷徑資料夾本身也打得開）。
+fn open_to_ask(path: &Path) -> Option<Owned> {
     let name = long_path(path);
-    let Ok(h) = (unsafe {
+    unsafe {
         CreateFileW(
             PCWSTR(name.as_ptr()),
             FILE_READ_ATTRIBUTES.0,
@@ -173,10 +172,34 @@ fn pids_using(path: &Path) -> Vec<u32> {
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
             None,
         )
-    }) else {
+    }
+    .ok()
+    .map(Owned)
+}
+
+/// 開著的東西在磁碟上的真正路徑：短檔名（`RUNNER~1`）展開成長的、`subst` 的磁碟代號換成真的那顆。
+fn final_name(h: HANDLE) -> Option<String> {
+    let mut buf = vec![0u16; 1024];
+    let mut n = unsafe { GetFinalPathNameByHandleW(h, &mut buf, FILE_NAME_NORMALIZED) } as usize;
+    if n >= buf.len() {
+        buf.resize(n + 1, 0);
+        n = unsafe { GetFinalPathNameByHandleW(h, &mut buf, FILE_NAME_NORMALIZED) } as usize;
+    }
+    (n != 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]))
+}
+
+/// 拿來跟程式手上的檔案比的寫法：兩邊都要走 `final_name`，同一個東西的寫法不只一種。
+fn real_path(path: &Path) -> String {
+    let real = open_to_ask(path).and_then(|h| final_name(h.0));
+    comparable(real.as_deref().map_or(path, Path::new))
+}
+
+/// 哪些程式開著這個東西（不含柚伴自己：問的時候自己也開著它）。
+fn pids_using(path: &Path) -> Vec<u32> {
+    windows::core::link!("ntdll.dll" "system" fn NtQueryInformationFile(file : HANDLE, io : *mut IoStatus, buf : *mut c_void, len : u32, class : u32) -> i32);
+    let Some(h) = open_to_ask(path) else {
         return Vec::new();
     };
-    let h = Owned(h);
     let me = unsafe { GetCurrentProcessId() };
     let mut buf = vec![0usize; 512];
     loop {
@@ -339,19 +362,11 @@ fn describe(h: HANDLE) -> Option<(String, bool)> {
         if GetFileType(h) != FILE_TYPE_DISK {
             return None;
         }
-        let mut buf = vec![0u16; 1024];
-        let mut n = GetFinalPathNameByHandleW(h, &mut buf, FILE_NAME_NORMALIZED) as usize;
-        if n >= buf.len() {
-            buf.resize(n + 1, 0);
-            n = GetFinalPathNameByHandleW(h, &mut buf, FILE_NAME_NORMALIZED) as usize;
-        }
-        if n == 0 || n >= buf.len() {
-            return None;
-        }
+        let name = final_name(h)?;
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         let dir = GetFileInformationByHandle(h, &mut info).is_ok()
             && info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
-        Some((String::from_utf16_lossy(&buf[..n]), dir))
+        Some((name, dir))
     }
 }
 
@@ -556,7 +571,7 @@ pub fn scan(targets: &[PathBuf]) -> Scan {
         .iter()
         .map(|&pid| (pid, process(pid, names.get(&pid), &windows)))
         .collect();
-    let wanted: Vec<String> = targets.iter().map(|t| comparable(t)).collect();
+    let wanted: Vec<String> = targets.iter().map(|t| real_path(t)).collect();
     let mut grabbed: BTreeMap<u32, Vec<Grabbed>> = BTreeMap::new();
     let mut asker = Asker::new();
     let reachable: BTreeSet<u32> = processes
@@ -616,7 +631,7 @@ pub fn scan(targets: &[PathBuf]) -> Scan {
                     let runs_from_here = p
                         .image
                         .as_deref()
-                        .is_some_and(|img| inside_or_same(&comparable(img), &wanted[i]));
+                        .is_some_and(|img| inside_or_same(&real_path(img), &wanted[i]));
                     // 看得到手上的檔案卻一個都不在這裡面 = 咬住的是載入的元件（程式在跑）。
                     // 碰不到的程式看不到手上有什麼，照最常見的「開著看」講，反正要跳「是否允許」才搶。
                     let grip = if runs_from_here {
@@ -874,6 +889,48 @@ mod tests {
     }
 
     /// 開著要寫的檔案：看得出是寫，不會被當成可以直接搶的。
+    #[test]
+    fn a_file_dropped_through_another_spelling_of_its_folder_is_still_recognized() {
+        // 程式手上的檔案路徑是磁碟上的真正路徑；拖過來的可能是捷徑資料夾、短檔名、subst 的磁碟代號。
+        let dir = scratch("alias");
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let file = real.join("doc.txt");
+        std::fs::write(&file, "x").unwrap();
+        let alias = dir.join("alias");
+        let made = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&alias)
+            .arg(&real)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let script = format!(
+            "$s=[IO.File]::Open('{}','Open','ReadWrite','None'); Start-Sleep 30",
+            file.display()
+        );
+        let _ps = Kill(
+            Command::new("powershell.exe")
+                .args(["-NoProfile", "-Command", &script])
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let through = alias.join("doc.txt");
+        let started = Instant::now();
+        while pids_using(&through).is_empty() && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let scan = scan(&[through]);
+        let grips: Vec<Grip> = scan.holders[0].iter().map(|h| h.grip).collect();
+        drop(_ps);
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = std::fs::remove_dir(&alias);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(grips, [Grip::Writing]);
+    }
+
     #[test]
     fn a_file_open_for_writing_is_marked_writing() {
         let dir = scratch("write");
