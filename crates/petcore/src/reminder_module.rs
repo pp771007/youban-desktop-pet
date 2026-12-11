@@ -12,9 +12,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use chrono::{Datelike, Duration, NaiveDateTime};
+use chrono::{Datelike, Duration, NaiveDateTime, Timelike};
 use petkit::anniversary::{Anniversary, AnnualDate};
-use petkit::config::{load_json, write_atomic};
+use petkit::config::{Config, load_json, write_atomic};
 use petkit::holidays::{self, Calendar};
 use petkit::reminders::{Reminder, ReminderFile, Style};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::bubble::{Card, CardAction, LIST_MAX_ROWS, card_time};
 use crate::icons::Icon;
 use crate::log;
-use crate::modules::{Ctx, Module, ModuleEvent};
+use crate::modules::{Ctx, Module, ModuleEvent, Upcoming, UpcomingKind};
 
 /// tick 之間隔超過這麼久，就當作電腦睡過一覺（正常是每秒一次）。
 const RESUME_GAP_SECS: i64 = 120;
@@ -33,6 +33,13 @@ const MISSED_KEY: &str = "missed";
 /// 紀念日的卡片代號 = 這個前綴 + 紀念日 id（跟提醒的 id 分開，不會撞到）。
 const ANNIVERSARY_KEY_PREFIX: &str = "anniversary:";
 const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+/// 點桌寵問「等一下有什麼事」：講多久以內要響的提醒、最多講幾則（每小時響一次的那種一則只算下一次）。
+const UPCOMING_WITHIN: Duration = Duration::hours(24);
+const UPCOMING_MAX: usize = 3;
+/// 還有幾天以內的紀念日要講（準備禮物、訂餐廳來得及）。
+const UPCOMING_ANNIVERSARY_DAYS: i64 = 7;
+/// 這麼多分鐘以內的提醒講「再幾分鐘」，再遠的講「下午」「明天早上」。
+const UPCOMING_MINUTES_WITHIN: i64 = 60;
 
 pub struct Paths {
     pub reminders: PathBuf,
@@ -233,6 +240,21 @@ fn anniversary_line(title: &str, days_left: i64) -> String {
         -1 => format!("昨天是{title}喔～"),
         n if n < 0 => format!("{} 天前是{title}喔～", -n),
         n => format!("再 {n} 天就是{title}囉～"),
+    }
+}
+
+/// 點桌寵時講一則還沒響的提醒（桌寵的口氣）：快到了講再幾分鐘，再遠講「今天下午」「明天早上」（幾點寫在框上）。
+fn upcoming_line(title: &str, at: NaiveDateTime, now: NaiveDateTime) -> String {
+    // 無條件進位：還剩 30 秒講「再 1 分鐘」，不講「再 0 分鐘」。
+    let minutes = ((at - now).num_seconds() + 59) / 60;
+    if minutes <= UPCOMING_MINUTES_WITHIN {
+        return format!("再 {minutes} 分鐘要提醒你「{title}」喔～");
+    }
+    let word = crate::bubble::hour_word(at.hour());
+    if at.date() == now.date() {
+        format!("今天{word}還要提醒你「{title}」喔～")
+    } else {
+        format!("明天{word}要提醒你「{title}」喔～")
     }
 }
 
@@ -471,6 +493,46 @@ impl Module for ReminderModule {
             }
             _ => {}
         }
+    }
+
+    /// 接下來要響的提醒（按了「稍後」的算稍後那次）與快到的紀念日（講還有幾天，不是提前提醒的那個時間）。
+    fn upcoming(&self, now: NaiveDateTime, _config: &Config) -> Vec<Upcoming> {
+        let mut soon: Vec<(NaiveDateTime, &Reminder)> = self
+            .file
+            .reminders
+            .iter()
+            .filter_map(|r| {
+                let next = self.next.get(&r.id);
+                let snoozed = self.state.snoozes.get(&r.id);
+                let at = *next.into_iter().chain(snoozed).min()?;
+                (at > now && at - now <= UPCOMING_WITHIN).then_some((at, r))
+            })
+            .collect();
+        soon.sort_by_key(|(at, _)| *at);
+        let reminders = soon.into_iter().take(UPCOMING_MAX).map(|(at, r)| Upcoming {
+            kind: UpcomingKind::Reminder,
+            at,
+            card: Card::Notice {
+                title: upcoming_line(&r.title, at, now),
+                time: card_time(at, now.date()),
+                icon: Icon::BellRing,
+                rain: None,
+            },
+        });
+        let anniversaries = self
+            .file
+            .anniversaries
+            .iter()
+            .filter(|a| a.enabled)
+            .filter_map(|a| {
+                let date = a.next_on_or_after(now.date())?.date;
+                ((date - now.date()).num_days() <= UPCOMING_ANNIVERSARY_DAYS).then(|| Upcoming {
+                    kind: UpcomingKind::Anniversary,
+                    at: date.and_time(chrono::NaiveTime::MIN),
+                    card: Entry::Anniversary(a).card(now, now).into_notice(),
+                })
+            });
+        reminders.chain(anniversaries).collect()
     }
 
     /// 重開或換日時核心還回來的卡：照提醒檔現在的樣子重畫（改過名顯示新的、紀念日的天數與不是今天的時間照今天算）；
@@ -823,6 +885,78 @@ mod tests {
             card("今天是媽媽生日喔～")
         );
         assert!(cards(&tick(&mut m, dt(5, 8, 1))).is_empty());
+    }
+
+    #[test]
+    fn asking_what_is_next_lists_reminders_within_a_day_and_anniversaries_within_a_week() {
+        use petkit::anniversary::{Anniversary, AnnualDate};
+        let birthday = |id: &str, day| Anniversary {
+            id: id.into(),
+            title: format!("{id}生日"),
+            enabled: true,
+            date: AnnualDate::Solar { month: 3, day },
+            year: None,
+            alerts: Vec::new(),
+        };
+        let (_, dir) = setup(Vec::new());
+        ReminderFile {
+            // 8:30 問：a 半小時後、b 今天下午、c 明天早上；阿明生日還要 18 天，不講。
+            reminders: vec![daily("a", 9), daily("b", 17), daily("c", 7)],
+            anniversaries: vec![birthday("小美", 6), birthday("阿明", 20)],
+            ..Default::default()
+        }
+        .save(&dir.join("reminders.json"))
+        .unwrap();
+        let mut m = restart(&dir);
+        let now = dt(2, 8, 30);
+        tick(&mut m, now);
+        let said: Vec<(UpcomingKind, String, String)> = m
+            .upcoming(now, &Config::default())
+            .into_iter()
+            .map(|u| match u.card {
+                Card::Notice { title, time, .. } => (u.kind, title, time),
+                other => panic!("answers are notices that go away by themselves: {other:?}"),
+            })
+            .collect();
+        let line = |kind, title: &str, time: &str| (kind, title.to_owned(), time.to_owned());
+        assert_eq!(
+            said,
+            vec![
+                line(
+                    UpcomingKind::Reminder,
+                    "再 30 分鐘要提醒你「提醒a」喔～",
+                    "09:00"
+                ),
+                line(
+                    UpcomingKind::Reminder,
+                    "今天下午還要提醒你「提醒b」喔～",
+                    "17:00"
+                ),
+                line(
+                    UpcomingKind::Reminder,
+                    "明天早上要提醒你「提醒c」喔～",
+                    "3/3 07:00"
+                ),
+                line(
+                    UpcomingKind::Anniversary,
+                    "再 4 天就是小美生日囉～",
+                    "3/6（五）"
+                ),
+            ]
+        );
+
+        // 響了按「稍後」：講稍後那次，不講明天那次。
+        tick(&mut m, dt(2, 9, 0));
+        press(&mut m, "a", CardAction::Snooze(15), dt(2, 9, 0));
+        let titles: Vec<String> = m
+            .upcoming(dt(2, 9, 5), &Config::default())
+            .into_iter()
+            .filter_map(|u| match u.card {
+                Card::Notice { title, .. } => Some(title),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(titles[0], "再 10 分鐘要提醒你「提醒a」喔～", "{titles:?}");
     }
 
     #[test]

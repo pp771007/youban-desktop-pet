@@ -138,6 +138,30 @@ pub trait Module {
     fn waiting(&self) -> usize {
         0
     }
+    /// 使用者點了桌寵問「等一下有什麼事」時，這個功能要講的。每件一張會自己消失的框，用牠的口氣。
+    fn upcoming(&self, _now: NaiveDateTime, _config: &Config) -> Vec<Upcoming> {
+        Vec::new()
+    }
+}
+
+/// 點桌寵時講的一件事屬於哪一類：先講哪一類照這裡宣告的先後（`Ord`），同一類照 `Upcoming::at`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UpcomingKind {
+    /// 剛剛自己消失的提示框：一下就不見，最容易漏看。
+    Missed,
+    Reminder,
+    Weather,
+    Anniversary,
+    Rest,
+}
+
+/// 點桌寵時講的一件事。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Upcoming {
+    pub kind: UpcomingKind,
+    /// 這件事什麼時候發生（同一類裡越早的先講）。
+    pub at: NaiveDateTime,
+    pub card: Card,
 }
 
 /// 專注模組現在在哪一段、還剩多久。
@@ -303,6 +327,13 @@ impl ModuleHost {
 
     pub fn waiting(&self) -> usize {
         self.modules.iter().map(|m| m.waiting()).sum()
+    }
+
+    pub fn upcoming(&self, now: NaiveDateTime, config: &Config) -> Vec<Upcoming> {
+        self.modules
+            .iter()
+            .flat_map(|m| m.upcoming(now, config))
+            .collect()
     }
 
     /// 上次沒按掉的卡交給丟出它的模組；那個模組還在、也還要這張卡才回傳（連同模組 id）。

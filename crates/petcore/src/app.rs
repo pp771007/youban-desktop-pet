@@ -1,6 +1,7 @@
 //! 主程式：桌寵視窗、提醒卡視窗、訊息迴圈，把行為層、功能模組與繪圖層接起來。
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -58,7 +59,7 @@ use crate::holiday_sync::{self, WM_HOLIDAYS_UPDATED};
 use crate::icons::Icon;
 use crate::log;
 use crate::memwatch::{self, MemWatch};
-use crate::modules::{MenuRow, ModuleEvent, ModuleHost, Request};
+use crate::modules::{MenuRow, ModuleEvent, ModuleHost, Request, Upcoming, UpcomingKind};
 use crate::paths;
 use crate::pet_fetch::{self, WM_PET_DOWNLOADED};
 use crate::platforms;
@@ -154,12 +155,17 @@ const UPDATE_AT_START_SECS: f64 = 60.0;
 const UPDATE_AWAY_SECS: f32 = petkit::config::DEFAULT_SLEEP_AFTER_SECS as f32;
 /// 換新版前講完那句話之後，桌寵花多久慢慢淡出。
 const UPDATE_FADE_SECS: f64 = 1.5;
-/// 天氣快取超過幾次更新間隔還沒換新（一直抓不到），閒聊與特效就當作不知道現在的天氣。
-const WEATHER_STALE_AFTER_REFRESHES: i32 = 2;
 /// 休息提醒的卡（核心自己的，按「稍後」時核心自己處理）。
 const REST_CARD_KEY: &str = "rest";
 /// 休息提醒卡左邊的圖示：跟專注休息時的倒數同一個杯子（一般提醒是鈴鐺）。
 const REST_CARD_ICON: Icon = Icon::Cup;
+/// 點桌寵問「等一下有什麼事」時回答的那張框（核心的，一次只留一張，點下一下換成下一件）。
+const ASK_CARD_KEY: &str = "ask";
+/// 點完隔這麼久沒再點，下次點就重新從頭講（連著點才是一件一件往下講）。
+const ASK_ROUND_GAP_SECS: f64 = 10.0;
+/// 自己消失的提示框多久以內算「剛剛」，點桌寵時會再講一次；最多記幾則。
+const RECENT_NOTICE_WINDOW: chrono::TimeDelta = chrono::TimeDelta::minutes(15);
+const RECENT_NOTICE_MAX: usize = 5;
 /// 換桌寵：舊的縮小消失、新的彈出來。
 const SWITCH_OUT_SECS: f64 = 0.18;
 const SWITCH_IN_SECS: f64 = 0.36;
@@ -552,6 +558,12 @@ struct App {
     last_chime: f64,
     /// 講第幾句話（講話泡泡在畫面上的身分，換一句重播出場動畫）。
     speech_count: u64,
+    /// 最近自己消失的提示框（幾點消失的、框）：點桌寵時再講一次。只留 `RECENT_NOTICE_WINDOW` 內的，
+    /// 不存檔：重開多半隔了一段時間，「剛剛」已經不是剛剛。
+    recent_notices: VecDeque<(chrono::NaiveDateTime, Card)>,
+    /// 點桌寵這一輪還沒講的，與上次點的時間（隔太久重新整理一輪）。
+    asking: VecDeque<Card>,
+    last_ask: f64,
     modules: ModuleHost,
     /// 目前的深淺色，再換上這隻桌寵的強調色。
     palette: Palette,
@@ -763,6 +775,9 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         chime_due: false,
         last_chime: f64::NEG_INFINITY,
         speech_count: 0,
+        recent_notices: VecDeque::new(),
+        asking: VecDeque::new(),
+        last_ask: f64::NEG_INFINITY,
         modules,
         palette,
         transition: None,
@@ -2917,9 +2932,12 @@ impl App {
                     .is_some_and(|t| std::mem::replace(&mut t.complained, true));
             let own_meal = happening == Happening::Ate
                 && self.toy.as_ref().is_some_and(|t| t.toy.kind.is_meal());
+            let answered = matches!(happening, Happening::Clicked { .. }) && self.answer_click(now);
             let ctx = self.talk_ctx(now);
             let said = if own_meal {
                 self.chatter.bento_eaten(&ctx)
+            } else if answered {
+                None
             } else {
                 (!repeated)
                     .then(|| self.chatter.on(happening, &ctx))
@@ -3761,7 +3779,7 @@ impl App {
             .as_ref()
             .filter(|c| c.matches(&self.config.weather_town, self.config.weather_source))?;
         let fetched = cache.fetched_at?;
-        (clock - fetched <= weather_module::REFRESH * WEATHER_STALE_AFTER_REFRESHES)
+        (clock - fetched <= weather_module::REFRESH * weather_module::STALE_AFTER_REFRESHES)
             .then(|| petkit::weather::current(&cache.hours, clock))
             .flatten()
     }
@@ -3851,6 +3869,78 @@ impl App {
         });
     }
 
+    /// 點了桌寵：講「等一下有什麼事」的下一件，有講回傳 `true`。
+    /// 連著點（上一張還在、或剛點過）就往下講；隔一陣子再點重新整理一輪。
+    /// 這一輪講完了收掉那張框、回 `false`，交給閒聊回一句（再連戳就抗議）。
+    fn answer_click(&mut self, now: f64) -> bool {
+        let showing = self
+            .cards
+            .iter()
+            .any(|q| q.owner == CORE_OWNER && q.key == ASK_CARD_KEY);
+        if !showing && now - self.last_ask > ASK_ROUND_GAP_SECS {
+            self.asking = self
+                .upcoming(local_now())
+                .into_iter()
+                .map(|u| u.card)
+                .collect();
+        }
+        self.last_ask = now;
+        let Some(card) = self.asking.pop_front() else {
+            self.cards.withdraw(CORE_OWNER, ASK_CARD_KEY);
+            return false;
+        };
+        // 不響提醒音：這是使用者自己問的。
+        self.cards.push_with(
+            CORE_OWNER,
+            ASK_CARD_KEY.into(),
+            card,
+            Showing {
+                merge: false,
+                reply: true,
+            },
+        );
+        true
+    }
+
+    /// 現在問牠「等一下有什麼事」要講的，照要講的先後排好：剛剛自己消失的框（講過一次就不再講）、
+    /// 各功能接下來的事、休息提醒還剩多久。
+    fn upcoming(&mut self, clock: chrono::NaiveDateTime) -> Vec<Upcoming> {
+        let mut list = self.modules.upcoming(clock, &self.config);
+        self.recent_notices
+            .retain(|(at, _)| clock - *at <= RECENT_NOTICE_WINDOW);
+        list.extend(self.recent_notices.drain(..).map(|(at, card)| Upcoming {
+            kind: UpcomingKind::Missed,
+            at,
+            card,
+        }));
+        // 跟休息提醒本身同樣的條件：專注（含中間的休息）進行中不算。
+        if self.config.features.reminders
+            && self.config.rest_reminder
+            && self.modules.session(clock).is_none()
+            && let Some((left, used)) = self.chatter.rest_ahead(self.now(), self.rest_every_secs())
+        {
+            let at = clock + chrono::TimeDelta::seconds(left.ceil() as i64);
+            let (title, time) = chatter::rest_ahead_line(
+                left,
+                used,
+                self.rest_every_secs(),
+                bubble::card_time(at, clock.date()),
+            );
+            list.push(Upcoming {
+                kind: UpcomingKind::Rest,
+                at,
+                card: Card::Notice {
+                    title,
+                    time,
+                    icon: REST_CARD_ICON,
+                    rain: None,
+                },
+            });
+        }
+        list.sort_by_key(|u| (u.kind, u.at));
+        list
+    }
+
     fn update_cards(&mut self, now: f64) -> Result<()> {
         let dt = (now - self.last_cards_tick).clamp(0.0, MAX_CARD_DT);
         let hovered = self.bubble.hovered();
@@ -3888,6 +3978,13 @@ impl App {
         if !expired.is_empty() {
             for q in &expired {
                 self.card_closed(q, CardAction::Dismiss);
+                // 排程、別的程式自己跳的提示框才記（按 ✕ 收掉的是看過了，回應使用者的是他自己叫的）。
+                if matches!(q.card, Card::Notice { .. }) && !q.show.reply {
+                    if self.recent_notices.len() >= RECENT_NOTICE_MAX {
+                        self.recent_notices.pop_front();
+                    }
+                    self.recent_notices.push_back((local_now(), q.card.clone()));
+                }
             }
             self.cards.refresh(hovered);
         }

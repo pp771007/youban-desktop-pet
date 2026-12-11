@@ -682,6 +682,33 @@ pub fn named_line(name: &str) -> String {
     format!("我叫{name}囉～謝謝你幫我取名字！")
 }
 
+/// 點牠問「等一下有什麼事」時講休息提醒（`Chatter::rest_ahead` 的兩個秒數、多久提醒一次）：
+/// 已經坐超過提醒的時間（提醒過了還沒起來）就直接叫人起來，不然講還要多久；坐超過一分鐘才講坐了多久。
+/// 回傳框上的（那句話, 上面那行小字）：小字平常是下次提醒的時間 `next_at`；
+/// 叫人起來時改寫連續用了多久（寫時間像是還可以再坐到那時候）。
+pub fn rest_ahead_line(
+    left_secs: f64,
+    used_secs: f64,
+    every_secs: f64,
+    next_at: String,
+) -> (String, String) {
+    let used = (used_secs / 60.0).floor() as i64;
+    if used_secs >= every_secs {
+        return (
+            "坐好久囉，起來動一動嘛～".to_owned(),
+            format!("連續用電腦 {used} 分鐘"),
+        );
+    }
+    let left = (left_secs / 60.0).ceil() as i64;
+    let soon = format!("再 {left} 分鐘就該起來動一動囉～");
+    let line = if used >= 1 {
+        format!("已經連續用電腦 {used} 分鐘了，{soon}")
+    } else {
+        soon
+    };
+    (line, next_at)
+}
+
 /// 陪伴天數紀念日說的話（第一天是初次見面）；取了名字就報上名字。
 pub fn milestone_line(days: u32, name: Option<&str>) -> String {
     match (days, name) {
@@ -936,7 +963,8 @@ impl Chatter {
                     self.pokes.clear();
                     return self.react(POKED, Some(Emote::Anger), ctx, true);
                 }
-                self.react(clicked_lines(during, ctx.clock), None, ctx, false)
+                // 點牠是在問「等一下有什麼事」，沒事可報時也一定回，不然看起來像沒點到。
+                self.react(clicked_lines(during, ctx.clock), None, ctx, true)
             }
             Happening::Petted => self.react(PETTED, None, ctx, false),
             Happening::Thrown { speed_dip } if speed_dip >= THROW_SPEED_DIP => {
@@ -1089,6 +1117,13 @@ impl Chatter {
                 .text
                 .replace("{m}", &minutes.to_string()),
         )
+    }
+
+    /// 休息提醒還要幾秒才響、已經連續用了幾秒（跟 `rest_due` 同一套算法）；人離開過、還沒開始算是 `None`。
+    pub fn rest_ahead(&self, now: f64, every_secs: f64) -> Option<(f64, f64)> {
+        let since = self.active_since?;
+        let due = (since + every_secs).max(self.last_rest + every_secs);
+        Some(((due - now).max(0.0), now - since))
     }
 
     /// 要去換新版了（換的時候桌寵消失一陣子）：跟「講話」設定無關、專注中也講，不然看起來像當掉。
@@ -1749,15 +1784,8 @@ mod tests {
     fn clicks_get_different_lines_while_drowsy_eating_or_late_at_night() {
         let clicked = |during, clock| {
             let mut c = Chatter::new(0.0, 7, ChatterSaved::default(), clock);
-            let mut x = ctx(100.0, clock);
-            x.talk = Talk::Often;
-            // 回不回看機率，點到有回為止（每次隔開冷卻時間）。
-            (0..50)
-                .find_map(|i| {
-                    x.now = 100.0 + f64::from(i) * 2.0 * REACT_GAP_SECS;
-                    c.on(Happening::Clicked { during }, &x)
-                })
-                .unwrap()
+            c.on(Happening::Clicked { during }, &ctx(100.0, clock))
+                .expect("a click always gets an answer")
                 .text
         };
         let afternoon = at(2026, 11, 23, 15, 0);

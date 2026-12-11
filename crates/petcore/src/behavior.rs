@@ -1160,12 +1160,12 @@ impl Pet {
                         Mode::Eat => ClickedDuring::Eating,
                         _ => ClickedDuring::Awake,
                     };
-                    self.emote(Emote::Hearts);
+                    // 點一下是叫牠（核心接著回答「等一下有什麼事」）：轉頭張望一下，愛心和開心的跳留給摸頭。
                     self.happen(Happening::Clicked { during });
                     if self.rand01() < SPIN_ON_CLICK_CHANCE {
                         self.set_mode(Mode::Spin, now);
                     } else {
-                        self.set_mode(Mode::Happy, now);
+                        self.set_mode(Mode::Look, now);
                     }
                 }
             }
@@ -3275,19 +3275,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn small_press_is_a_click_with_hearts() {
+    fn small_press_is_a_click_that_looks_up_without_hearts() {
         let env = env();
         let mut pet = Pet::new(500.0, 1000.0, 0.0, 1);
         pet.input(Input::PointerDown { x: 500.0, y: 950.0 }, 0.0, &env);
         pet.input(Input::PointerMove { x: 502.0, y: 951.0 }, 0.0, &env);
         pet.input(Input::PointerUp, 0.0, &env);
         assert!(
-            [states::HAPPY, states::SPIN].contains(&pet.state()),
-            "a click hops or spins, got {}",
+            [states::LOOK, states::SPIN].contains(&pet.state()),
+            "a click looks around or spins, got {}",
             pet.state()
         );
         assert_eq!((pet.x, pet.y), (500.0, 1000.0));
-        assert_eq!(pet.drain_emotes(), vec![Emote::Hearts]);
+        assert!(
+            pet.drain_emotes().is_empty(),
+            "hearts are for petting, not for a click"
+        );
     }
 
     #[test]
@@ -4515,7 +4518,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_click_sometimes_spins_instead_of_hopping() {
+    fn a_click_sometimes_spins_instead_of_looking_around() {
         let click = |pet: &mut Pet, env: &Env, now: f64| {
             pet.input(Input::PointerDown { x: pet.x, y: 950.0 }, now, env);
             pet.input(Input::PointerUp, now, env);
@@ -4525,7 +4528,7 @@ pub(crate) mod tests {
         let mut pet = Pet::new(500.0, 1000.0, 0.0, 3);
         let states: Vec<&str> = (0..50).map(|i| click(&mut pet, &env, i as f64)).collect();
         assert!(
-            states.contains(&states::SPIN) && states.contains(&states::HAPPY),
+            states.contains(&states::SPIN) && states.contains(&states::LOOK),
             "{states:?}"
         );
     }

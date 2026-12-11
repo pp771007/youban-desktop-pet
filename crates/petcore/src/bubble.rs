@@ -119,6 +119,17 @@ pub fn card_time(at: NaiveDateTime, today: NaiveDate) -> String {
     .to_string()
 }
 
+/// 鐘點前面的「早上」「下午」（桌寵講幾點時用）。
+pub fn hour_word(hour: u32) -> &'static str {
+    match hour {
+        0..=5 => "凌晨",
+        6..=11 => "早上",
+        12 => "中午",
+        13..=17 => "下午",
+        _ => "晚上",
+    }
+}
+
 /// 要按完成的卡（`needs_done`）由核心存進狀態檔，重開再跳，所以要能存讀。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Card {
@@ -178,6 +189,25 @@ impl Card {
     /// 要使用者按掉才算數的卡（確認框、錯過的提醒）：沒按就關掉柚伴的話，重開再跳。
     pub fn needs_done(&self) -> bool {
         matches!(self, Card::Confirm { .. } | Card::Missed { .. })
+    }
+
+    /// 同樣的內容換成會自己消失的提示框（回答使用者問的，不用按完成）。
+    pub fn into_notice(self) -> Card {
+        match self {
+            Card::Confirm {
+                title,
+                time,
+                icon,
+                rain,
+                ..
+            } => Card::Notice {
+                title,
+                time,
+                icon,
+                rain,
+            },
+            other => other,
+        }
     }
 }
 

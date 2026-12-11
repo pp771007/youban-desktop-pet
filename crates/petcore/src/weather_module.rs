@@ -13,10 +13,10 @@ use petkit::reminders::Style;
 use petkit::weather::{self, Cache, FetchError, Hour, RAIN_LIKELY, Sky, Summary, Town};
 use serde::{Deserialize, Serialize};
 
-use crate::bubble::{Card, CardAction, HOURS_PER_DAY, HourlyRain, Tone};
+use crate::bubble::{Card, CardAction, HOURS_PER_DAY, HourlyRain, Tone, hour_word};
 use crate::icons::Icon;
 use crate::log;
-use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request};
+use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request, Upcoming, UpcomingKind};
 
 pub const ID: &str = "weather";
 
@@ -31,6 +31,8 @@ const SETTINGS_PAGE_TOMORROW: &str = "weather-tomorrow";
 const FRESH: TimeDelta = TimeDelta::minutes(60);
 /// 平常多久更新一次（閒聊和頭上的特效要知道「現在」的天氣）。
 pub const REFRESH: TimeDelta = TimeDelta::hours(3);
+/// 快取超過幾次更新間隔還沒換新（一直抓不到），就當作不知道現在的天氣（閒聊、特效、點桌寵問的都不講）。
+pub const STALE_AFTER_REFRESHES: i32 = 2;
 /// 時間到要講卻抓不到（多半是剛開機網路還沒通）：多久後再試。
 const RETRY: TimeDelta = TimeDelta::minutes(5);
 /// 送出去這麼久還沒回來，當作丟了，可以再送。
@@ -393,22 +395,12 @@ fn wet_when(
     }
     let a = span[start].at.hour();
     let b = span[end - 1].at.hour() + 1;
+    // 結束的鐘點跟著最後下雨那一小時：「下午 2～6 點」而不是「下午 2 點到晚上 6 點」。
     let (wa, wb) = (hour_word(a), hour_word(b - 1));
     if wa == wb {
         format!("{wa} {}～{} 點", clock(a), clock(b))
     } else {
         format!("{wa} {} 點到{wb} {} 點", clock(a), clock(b))
-    }
-}
-
-/// 鐘點前面的「早上」「下午」：結束的鐘點跟著最後下雨那一小時，「下午 2～6 點」而不是「下午 2 點到晚上 6 點」。
-fn hour_word(hour: u32) -> &'static str {
-    match hour {
-        0..=5 => "凌晨",
-        6..=11 => "早上",
-        12 => "中午",
-        13..=17 => "下午",
-        _ => "晚上",
     }
 }
 
@@ -603,6 +595,29 @@ impl Module for WeatherModule {
                 ),
             ],
         }]
+    }
+
+    /// 講今天的；過了每天講明天的那個時間（就算那則關著也照這個時間分），或今天已經沒剩幾個鐘點，就講明天的。
+    /// 快取太舊（一直抓不到）就不講，不拿舊的預報充數。
+    fn upcoming(&self, now: NaiveDateTime, config: &Config) -> Vec<Upcoming> {
+        if !self.fresh(config, now, REFRESH * STALE_AFTER_REFRESHES) {
+            return Vec::new();
+        }
+        let first = if now.time() >= config.weather_tomorrow_at {
+            Day::Tomorrow
+        } else {
+            Day::Today
+        };
+        let card = self
+            .card(first, config, now)
+            .or_else(|| self.card(Day::Tomorrow, config, now));
+        card.map(|card| Upcoming {
+            kind: UpcomingKind::Weather,
+            at: now,
+            card: card.into_notice(),
+        })
+        .into_iter()
+        .collect()
     }
 
     /// 要按完成的天氣框重開後：同一天的照樣再跳，過了那天就不跳（「今天」的框隔天看是錯的）。
