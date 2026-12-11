@@ -122,6 +122,7 @@ impl Clicker {
             }
             clicking.store(true, Ordering::SeqCst);
             let mut left = (plan.mode == ClickerMode::Burst).then_some(plan.count);
+            let all_at_once = plan.mode == ClickerMode::Burst && plan.interval.is_zero();
             'run: while left != Some(0) {
                 // 不在那個視窗上就等，回來馬上點。
                 loop {
@@ -134,6 +135,17 @@ impl Clicker {
                         break;
                     }
                     std::thread::sleep(WAIT_SLICE);
+                }
+                if all_at_once {
+                    // 間隔 0：只在開始前看一次視窗，接著一下接一下送完，中間什麼都不做。
+                    // 遊戲要在同一個畫面裡收到全部的點擊，結果才跟間隔 1 毫秒不一樣。
+                    for _ in 0..plan.count {
+                        if stopped() {
+                            break;
+                        }
+                        send(plan.button);
+                    }
+                    break;
                 }
                 send(plan.button);
                 if let Some(n) = left.as_mut() {
@@ -295,9 +307,17 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_interval_clicks_them_all_at_once() {
+    fn a_zero_interval_clicks_them_all_at_once_with_nothing_in_between() {
         let (c, n) = counting(Duration::ZERO);
-        let started = Instant::now();
+        let looked = Arc::new(AtomicU32::new(0));
+        let looks = looked.clone();
+        let c = Clicker {
+            on: Arc::new(move |_| {
+                looks.fetch_add(1, Ordering::SeqCst);
+                true
+            }),
+            ..c
+        };
         c.start(Plan {
             count: 100,
             interval: Duration::ZERO,
@@ -305,10 +325,10 @@ mod tests {
         });
         wait_idle(&c);
         assert_eq!(n.load(Ordering::SeqCst), 100);
-        assert!(
-            started.elapsed() < Duration::from_millis(50),
-            "took {:?}",
-            started.elapsed()
+        assert_eq!(
+            looked.load(Ordering::SeqCst),
+            1,
+            "the window is checked once before, not between clicks"
         );
     }
 
