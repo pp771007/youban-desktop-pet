@@ -909,8 +909,8 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.nav-item[data-page="general"]').click();
     // 用 click 不用 check：失敗後開關會彈回「關」，check() 會一直等它變成「開」。
     await page.getByRole('checkbox', { name: '開機自動啟動' }).click({ force: true });
-    await page.waitForSelector('.setting-error');
-    check((await page.locator('.setting-error').innerText()).includes('寫不進登錄'), 'autostart failure shows reason');
+    await page.waitForSelector('.error-note');
+    check((await page.locator('.error-note').innerText()).includes('寫不進登錄'), 'autostart failure shows reason');
     check(!(await page.getByRole('checkbox', { name: '開機自動啟動' }).isChecked()), 'autostart switch reverts');
 
     await page.getByRole('checkbox', { name: '自動更新' }).click({ force: true });

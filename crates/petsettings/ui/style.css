@@ -861,9 +861,30 @@ button, input, select { font: inherit; color: inherit; }
 .setting-main { flex: 1; }
 .setting-title { font-weight: 700; display: flex; align-items: center; gap: calc(var(--space-2) * 1px); }
 .setting-title .icon { color: var(--color-accent); }
-.setting-error { color: var(--color-danger); font-size: calc(var(--font-size-caption) * 1px); }
-/* 錯誤說明＋「接下來怎麼辦」的鈕排一行；紅字只包說明，鈕照平常的顏色。 */
-.error-action { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space-3) * 1px); margin-top: calc(var(--space-1) * 1px); }
+/* 錯誤訊息（設計系統「錯誤訊息」）：淡紅底的小牌子＋三角驚嘆號；「接下來怎麼辦」的鈕排在後面，照平常的顏色。 */
+.error-action { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space-2) * 1px); margin-top: calc(var(--space-1) * 1px); }
+.error-note {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: calc(var(--space-1) * 1.5px);
+  padding: calc(var(--space-1) * 1px) calc(var(--space-2) * 1.25px);
+  border: var(--outline) solid color-mix(in srgb, var(--color-danger) 45%, transparent);
+  border-radius: calc(var(--radius-sm) * 1px);
+  background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
+  color: var(--color-danger);
+  font-size: calc(var(--font-size-caption) * 1px);
+  font-weight: 700;
+  line-height: 1.5;
+}
+.error-note .icon { flex: none; width: 15px; height: 15px; margin-top: 2px; }
+/* 錯誤剛出現：牌子和出問題的那格一起左右晃一下（同一個錯誤重畫不晃，`app.js` 的 `errorNote`）。 */
+.shake { animation: shake calc(var(--motion-slow) * 1ms) cubic-bezier(0.36, 0.07, 0.19, 0.97); }
+@keyframes shake {
+  15%, 85% { transform: translateX(-1px); }
+  30%, 70% { transform: translateX(3px); }
+  45% { transform: translateX(-5px); }
+  60% { transform: translateX(5px); }
+}
 .setting-action { margin-top: calc(var(--space-2) * 1px); }
 /* 範圍那幾列：滑過時桌面上會框出那塊範圍，這裡用同一個顏色呼應（禁止＝紅、活動＝主題色）。 */
 .area-row { --area: var(--color-danger); cursor: pointer; transition: background calc(var(--motion-fast) * 1ms); }
@@ -1024,6 +1045,22 @@ button, input, select { font: inherit; color: inherit; }
   font-weight: 700;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
   animation: rise calc(var(--motion-medium) * 1ms) cubic-bezier(var(--motion-spring));
+}
+/* 失敗的通知：紅底＋三角驚嘆號，浮上來之後晃一下。 */
+.toast-error {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space-2) * 1px);
+  background: var(--color-danger);
+  animation: rise calc(var(--motion-medium) * 1ms) cubic-bezier(var(--motion-spring)), toast-shake calc(var(--motion-slow) * 1ms) calc(var(--motion-medium) * 1ms) cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+.toast-error .icon { flex: none; width: 18px; height: 18px; }
+/* 跟 `shake` 一樣，只是通知本身靠 translateX(-50%) 置中，要帶著它晃。 */
+@keyframes toast-shake {
+  15%, 85% { transform: translateX(calc(-50% - 1px)); }
+  30%, 70% { transform: translateX(calc(-50% + 3px)); }
+  45% { transform: translateX(calc(-50% - 5px)); }
+  60% { transform: translateX(calc(-50% + 5px)); }
 }
 
 @keyframes fade { from { opacity: 0; } }

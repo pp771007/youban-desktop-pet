@@ -48,6 +48,8 @@ const SPEEDS = [['slow', '慢', 0.6], ['normal', '普通', 1], ['fast', '快', 1
 const DEFAULT_VARIANT = 'default';
 const PLAYER_TICK_MS = 50;
 const TOAST_MS = 2200;
+/** 失敗的通知留久一點：要讀完「怎麼了、怎麼辦」兩段。 */
+const TOAST_ERROR_MS = 4500;
 const CORE_POLL_MS = 3000;
 const PREVIEW_DEBOUNCE_MS = 150;
 /** 時間格停手多久才存（`timeSwitch`）：要比 Chromium 時間格「等第二個數字」的時間長，打得慢一點的「1、7」才不會先存成 01。 */
@@ -199,12 +201,57 @@ function confirmDialog({ title, detail, confirm }) {
   });
 }
 
-function toast(text) {
+/** 底部的通知：做完了（`toast`）或失敗了（`toastError`）。跟哪一格設定有關的錯誤不用這個，用 `errorNote`。 */
+function toast(text, error = false) {
   const el = document.getElementById('toast');
-  el.textContent = text;
+  el.classList.toggle('toast-error', error);
+  el.setAttribute('role', error ? 'alert' : 'status');
+  el.replaceChildren(...(error ? [icon('triangle-alert')] : []), text);
+  // 先藏再出：上一則還在時，新的一樣從頭播出場（失敗的會再晃一次）。
+  el.hidden = true;
+  void el.offsetWidth;
   el.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { el.hidden = true; }, TOAST_MS);
+  toast.timer = setTimeout(() => { el.hidden = true; }, error ? TOAST_ERROR_MS : TOAST_MS);
+}
+
+/** 做了但沒成功、跟哪一格設定都無關的（下載、刪除、讀圖）：紅色的通知，晃一下。 */
+function toastError(text) {
+  toast(text, true);
+}
+
+// ---------- 錯誤訊息（設計系統「錯誤訊息」） ----------
+// 每次 render 整頁重建，所以「剛出現」要自己記：畫過的錯誤（id → 字）這次 render 沒再畫就忘掉，
+// 下次再出現（或換了字）才晃；重畫同一個錯誤不晃。
+
+const shownErrors = new Map();
+/** 這一輪 render 畫了哪幾個錯誤（不在 render 裡就是 null）。 */
+let drawnErrors = null;
+
+/** 這個錯誤是不是剛出現（畫出來時要晃）。 */
+function freshError(id, text) {
+  return shownErrors.get(id) !== text;
+}
+
+/**
+ * 跟某一格設定有關的錯誤：放在那一格的標題底下，取代說明。`id` 分辨是哪一格的錯（決定晃不晃）；
+ * `actions` 是接下來怎麼辦的按鈕，排在字後面。
+ */
+function errorNote(id, text, ...actions) {
+  const fresh = freshError(id, text);
+  shownErrors.set(id, text);
+  drawnErrors?.add(id);
+  const note = h('span', { class: `error-note${fresh ? ' shake' : ''}`, role: 'alert' }, icon('triangle-alert'), h('span', {}, text));
+  return h('div', { class: 'error-action' }, note, ...actions);
+}
+
+/** render 前後叫：這一輪沒畫到的錯誤忘掉。 */
+function beginErrors() {
+  drawnErrors = new Set();
+}
+function endErrors() {
+  for (const id of [...shownErrors.keys()]) if (!drawnErrors.has(id)) shownErrors.delete(id);
+  drawnErrors = null;
 }
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -972,7 +1019,7 @@ function renderPets(page) {
             await invoke('download_pet', { id: p.id });
             await reloadPets();
           } catch {
-            toast('下載失敗，請確認網路後再試');
+            toastError('下載失敗，請確認網路後再試');
             return;
           } finally {
             state.downloading = null;
@@ -1011,7 +1058,7 @@ async function removeDownload(p) {
   try {
     await invoke('remove_pet_download', { id: p.id });
   } catch (err) {
-    toast(`刪不掉：${err}`);
+    toastError(`刪不掉：${err}`);
     return;
   }
   await reloadPets();
@@ -1096,7 +1143,7 @@ function openNewPet() {
           draft.data = await readImage(file);
           draft.preview = await invoke('import_preview', { data: draft.data });
         } catch (err) {
-          toast(String(err.message || err));
+          toastError(String(err.message || err));
         }
         draft.busy = false;
         draw();
@@ -1131,7 +1178,7 @@ function openNewPet() {
               toast(`已換成 ${draft.name.trim()}`);
               await openPetEdit(id);
             } catch (err) {
-              toast(String(err));
+              toastError(String(err));
             }
           } }, icon('check'), '完成')));
     };
@@ -1161,7 +1208,7 @@ async function applyActions(promise, s) {
     if (state.config.pet === e.id && state.coreRunning) await invoke('send_core', { command: { cmd: 'switchPet', id: e.id } });
     if (s === 'idle') await reloadPets();
   } catch (err) {
-    toast(String(err.message || err));
+    toastError(String(err.message || err));
   }
   e.busy = null;
   render();
@@ -1180,7 +1227,7 @@ function renderPetEdit(page) {
       try {
         await invoke('delete_pet', { id: pet.id });
       } catch (err) {
-        toast(`刪不掉：${err}`);
+        toastError(`刪不掉：${err}`);
         return;
       }
       if (state.config.pet === pet.id) state.config.pet = state.pets.find((p) => p.id !== pet.id && !p.download)?.id || state.config.pet;
@@ -1264,7 +1311,7 @@ async function addFrames(s, variant, files) {
     await applyActions(invoke('add_frames', { id: e.id, state: s, variant, images }), s);
   } catch (err) {
     e.busy = null;
-    toast(String(err.message || err));
+    toastError(String(err.message || err));
     render();
   }
 }
@@ -1275,7 +1322,7 @@ function promptPanel(s, example) {
     h('pre', { class: 'prompt-text' }, text),
     h('div', { class: 'row' },
       h('button', { class: 'btn btn-primary btn-small', onclick: async () => { await navigator.clipboard.writeText(text); toast('已複製提示詞'); } }, icon('copy'), '複製提示詞'),
-      example.length ? h('button', { class: 'btn btn-secondary btn-small', onclick: () => invoke('save_example', { state: s, label: ACTIONS[s].label }).then(() => toast('範例圖已存到「下載」')).catch((err) => toast(String(err))) }, icon('download'), '下載範例圖') : null));
+      example.length ? h('button', { class: 'btn btn-secondary btn-small', onclick: () => invoke('save_example', { state: s, label: ACTIONS[s].label }).then(() => toast('範例圖已存到「下載」')).catch((err) => toastError(String(err))) }, icon('download'), '下載範例圖') : null));
 }
 
 /** 活動範圍選了「只在範圍內」或「避開這些地方」時，底下列出畫好的框。框由核心在螢幕上畫，畫好寫進設定檔。 */
@@ -1444,7 +1491,7 @@ const liveWorkspace = (ws) => state.workspaces.list.find((w) => w.id === ws.id);
 function workspaceGone() {
   closeEditor();
   render();
-  toast('這個工作區已經刪掉了');
+  toastError('這個工作區已經刪掉了');
 }
 
 /** 工作區沒取名時叫什麼：跟檔案總管的「新增資料夾」一樣，名字被用掉了就接「(2)」「(3)」。`self` 是正在改名的那套（不算重複）。 */
@@ -1711,7 +1758,7 @@ async function openCapture(ws) {
   try {
     capture = await invoke('capture_windows');
   } catch (e) {
-    toast(String(e));
+    toastError(String(e));
     return;
   }
   const { items: found, same } = capture;
@@ -1853,7 +1900,7 @@ async function openItemEdit(ws, original, isNew) {
       try {
         found = (await invoke('capture_windows')).items;
       } catch (e) {
-        toast(String(e));
+        toastError(String(e));
         return;
       }
       const folderNow = lastFolder && sameFolder(original.folder, d.folder) ? lastFolder : d.folder;
@@ -1862,7 +1909,7 @@ async function openItemEdit(ws, original, isNew) {
         : baseName(c.exe).toLowerCase() === baseName(d.exe).toLowerCase() && c.args === d.args))
         ?? found.find((c) => c.kind === d.kind && (isTerminal(d) ? sameFolder(c.folder, folderNow) : baseName(c.exe).toLowerCase() === baseName(d.exe).toLowerCase()));
       if (!match) {
-        toast('找不到這個視窗，先把它打開');
+        toastError('找不到這個視窗，先把它打開');
         return;
       }
       Object.assign(d, { left: match.left, top: match.top, width: match.width, height: match.height, state: match.state });
@@ -1906,7 +1953,7 @@ async function openItemEdit(ws, original, isNew) {
         ? (sessions.length
           ? h('select', { class: 'select', 'aria-label': '固定接哪一場', onchange: (e) => { d.session = e.target.value; refresh(); } },
             sessions.map((s) => h('option', { value: s.id, selected: s.id === d.session }, `${sessionLabel(s)}　${new Date(s.modified).toLocaleDateString()}`)))
-          : h('div', { class: 'setting-error' }, '這個資料夾還沒有對話'))
+          : errorNote('pinnedSession', '這個資料夾還沒有對話'))
         : d.resume === 'latest' && hint ? h('div', { class: 'row-meta' }, `上次：${sessionLabel(hint)}`) : null;
       drawer.replaceChildren(
         h('div', { class: 'drawer-head' },
@@ -2107,7 +2154,7 @@ function forecastCard() {
   const hasHours = f && (f.today.hours.length || f.tomorrow.hours.length);
   if (!hasHours) {
     const error = f?.error ? FORECAST_ERRORS[f.error] : null;
-    return h('div', { class: 'card forecast-empty' }, error ? h('span', { class: 'setting-error' }, error) : '正在看天氣…');
+    return h('div', { class: 'card forecast-empty' }, error ? errorNote('forecast', error) : '正在看天氣…');
   }
   // 今天剩的鐘點都沒資料（半夜剛過、資料還沒更新）就看明天。
   const pick = state.weatherDay === 'tomorrow' || !f.today.hours.length ? 'tomorrow' : 'today';
@@ -2231,10 +2278,10 @@ function locateError() {
   const e = state.locate.error;
   if (!e) return null;
   if (e === 'denied') {
-    return h('div', { class: 'error-action' }, h('span', { class: 'setting-error' }, 'Windows 的定位沒開'),
+    return errorNote('locate', 'Windows 的定位沒開',
       h('button', { class: 'btn btn-secondary btn-small', onclick: () => invoke('open_location_settings') }, icon('settings'), '打開定位設定'));
   }
-  return h('div', { class: 'setting-error' }, e === 'outsideTaiwan' ? '目前位置不在台灣，請直接選縣市' : '找不到目前位置，請直接選縣市');
+  return errorNote('locate', e === 'outsideTaiwan' ? '目前位置不在台灣，請直接選縣市' : '找不到目前位置，請直接選縣市');
 }
 
 /** 幾點講＋開關：關著時時間那格停用。
@@ -2289,7 +2336,7 @@ function cwaKeyRow() {
   return h('div', { class: 'setting' },
     h('div', { class: 'setting-main' },
       h('div', { class: 'setting-title' }, '授權碼'),
-      k.error ? h('div', { class: 'setting-error' }, k.error) : h('button', { class: 'btn btn-secondary btn-small setting-action', onclick: () => invoke('open_cwa_site') }, '去氣象署申請')),
+      k.error ? errorNote('cwaKey', k.error) : h('button', { class: 'btn btn-secondary btn-small setting-action', onclick: () => invoke('open_cwa_site') }, '去氣象署申請')),
     h('div', { class: 'row' }, input, h('button', { class: 'btn btn-primary btn-small', disabled: k.saving, onclick: save }, '儲存')));
 }
 
@@ -2316,7 +2363,7 @@ function renderGeneral(page) {
     h('div', { class: 'setting' },
       h('div', { class: 'setting-main' },
         h('div', { class: 'setting-title' }, '開機自動啟動'),
-        state.autostartError ? h('div', { class: 'setting-error' }, state.autostartError) : null),
+        state.autostartError ? errorNote('autostart', state.autostartError) : null),
       autostart),
     settingRow('自動更新', configSwitch('autoUpdate', '自動更新')),
     updateRow(),
@@ -2411,7 +2458,7 @@ function updateRow() {
   return h('div', { class: 'setting' },
     h('div', { class: 'setting-main' },
       h('div', { class: 'setting-title' }, `目前版本 ${state.version}`),
-      text ? h('div', { class: u.state === 'failed' ? 'setting-error' : 'setting-desc', role: 'status' }, text) : null),
+      text && u.state === 'failed' ? errorNote('update', text) : text ? h('div', { class: 'setting-desc', role: 'status' }, text) : null),
     button);
 }
 
@@ -2525,11 +2572,12 @@ function hotkeyRow(key, desc, title = HOTKEYS[key][1]) {
   const recording = state.recording === key;
   const error = state.hotkeyError[key] ?? (value && state.hotkeyStatus.includes(value) ? 'taken' : null);
   const caps = recording ? '按下新的組合鍵…' : value ? value.split('+').map((k) => h('kbd', {}, k)) : '不用快捷鍵';
-  const control = h('div', { class: 'row' },
-    h('button', { class: `btn btn-secondary hotkey${recording ? ' recording' : ''}${error ? ' invalid' : ''}`, 'aria-label': HOTKEYS[key][1], onclick: () => (recording ? cancelRecording() : startRecording(key)) }, caps),
-    value && !recording ? h('button', { class: 'btn btn-ghost btn-small', onclick: () => setHotkey(key, null) }, icon('x'), '清除') : null);
   const errorText = error === 'own' ? clashText(key, state.hotkeyClash[key]) : HOTKEY_ERRORS[error];
-  return settingRow(title, control, error ? h('span', { class: 'setting-error', role: 'alert' }, errorText) : desc);
+  const shake = error && freshError(key, errorText) ? ' shake' : '';
+  const control = h('div', { class: 'row' },
+    h('button', { class: `btn btn-secondary hotkey${recording ? ' recording' : ''}${error ? ' invalid' : ''}${shake}`, 'aria-label': HOTKEYS[key][1], onclick: () => (recording ? cancelRecording() : startRecording(key)) }, caps),
+    value && !recording ? h('button', { class: 'btn btn-ghost btn-small', onclick: () => setHotkey(key, null) }, icon('x'), '清除') : null);
+  return settingRow(title, control, error ? errorNote(key, errorText) : desc);
 }
 
 function renderSnip(page) {
@@ -2645,10 +2693,12 @@ function render() {
   }
   closeOpenMenu?.(false);
   const page = document.getElementById('page');
+  beginErrors();
   keepFocus(page, () => {
     page.replaceChildren();
     PAGES[state.page](page);
   });
+  endErrors();
   renderSubnav(nav);
 }
 
