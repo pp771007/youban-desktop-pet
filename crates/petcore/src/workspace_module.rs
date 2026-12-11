@@ -96,8 +96,10 @@ const EXPLORER_EXE: &str = "explorer.exe";
 const EXPLORER_TAB_CLASS: &str = "ShellTabWindowClass";
 /// 檔案總管自己的「新增索引標籤」選單指令代號（Windows 11 22H2 起有分頁）。
 const EXPLORER_NEW_TAB: usize = 0xA21B;
-/// 等檔案總管的分頁出現：實測新分頁 0.1～0.2 秒就出現，等不到就當這台沒有分頁。
-const TAB_WAIT: Duration = Duration::from_secs(3);
+/// 等檔案總管的分頁出現，等不到就當這台沒有分頁、改開一個視窗。平常 0.1～0.2 秒就出現，
+/// 但剛開機一次開一整套工作區時會慢上好幾秒：等太短的話分頁其實開了，只是空白地留在那裡，
+/// 資料夾又另外開成一個視窗。在背景等，等久一點只有沒有分頁的舊版 Windows 會晚點看到視窗。
+const TAB_WAIT: Duration = Duration::from_secs(20);
 const TAB_POLL: Duration = Duration::from_millis(50);
 
 pub struct WorkspaceModule {
