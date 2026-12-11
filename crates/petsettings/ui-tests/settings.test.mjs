@@ -1078,6 +1078,9 @@ for (const scheme of ['light', 'dark']) {
     check((await page.getByRole('alert').innerText()).includes('被別的程式用走了'), 'a hotkey the pet could not register is flagged');
     await page.locator('.setting', { has: hotkeyButton }).getByRole('button', { name: '清除' }).click();
     check(await page.evaluate(() => window.__mock.config.snipKey) === null && (await hotkeyButton.innerText()).includes('不用快捷鍵') && !(await page.getByRole('alert').count()), 'clearing the hotkey turns it off');
+    // 連點關著：它的鍵不算撞（打開連點時由它讓出來，見連點那段）
+    await press({ kind: 'key', text: 'F4' });
+    check(await page.evaluate(() => window.__mock.config.snipKey) === 'F4', 'the key of a feature that is off is free to take');
     // 快速存檔的資料夾：沒挑過也打得開（設定程式那邊會先建好）
     await page.getByRole('button', { name: '打開' }).click();
     check(await page.evaluate(() => JSON.stringify(window.__mock.calls.at(-1))) === JSON.stringify({ cmd: 'open_quick_save_dir', chosen: null }), 'the open button opens the quick-save folder');
@@ -1108,9 +1111,15 @@ for (const scheme of ['light', 'dark']) {
   await page.waitForFunction(() => state.page === 'clicker');
   if (scheme === 'light') {
     check(await page.getByText('連點已關閉').isVisible(), 'the clicker starts off');
+    await page.evaluate(() => { state.config.snipKey = 'F4'; state.hotkeyError = {}; });
     await page.locator('.page-head .switch').click();
     await page.waitForFunction(() => window.__mock.config.features.clicker === true);
-    const count = page.getByRole('spinbutton', { name: '點幾次' });
+    check(await page.evaluate(() => window.__mock.config.clickerKey) === null && (await page.getByRole('alert').innerText()) === '跟「截圖」頁的「截圖快捷鍵」一樣了，換一組試試', 'turning the clicker on gives up its key that the snip hotkey took meanwhile, and says why');
+    await page.evaluate(() => { state.config.snipKey = 'F1'; });
+    await page.getByRole('button', { name: '開始連點' }).click();
+    await page.evaluate(() => window.__mock.emit('hotkey-recorded', { kind: 'key', text: 'F4' }));
+    await page.waitForFunction(() => window.__mock.config.clickerKey === 'F4');
+    const count =page.getByRole('spinbutton', { name: '點幾次' });
     check(await count.inputValue() === '10', 'burst mode shows the click count');
     await count.fill('500');
     await count.press('Enter');

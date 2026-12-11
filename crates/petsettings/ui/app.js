@@ -332,6 +332,7 @@ function configSwitch(key, label) {
 
 async function setFeature(key, on) {
   state.config.features[key] = on;
+  if (on) yieldClashingHotkeys(key);
   await saveConfig();
   render();
 }
@@ -2433,7 +2434,24 @@ const HOTKEY_ERRORS = {
 /** 柚伴的快捷鍵：設定檔欄位名 → [在哪個功能的頁面（`FEATURES` 的 key）, 名字]。彼此不能一樣，撞到時講出撞到哪一個。 */
 const HOTKEYS = { snipKey: ['snip', '截圖快捷鍵'], pinKey: ['snip', '釘圖快捷鍵'], pinsHideKey: ['snip', '藏起全部釘圖'], clickerKey: ['clicker', '開始連點'], clickerStopKey: ['clicker', '停止連點'] };
 const HOTKEY_KEYS = Object.keys(HOTKEYS);
-/** 跟 `other` 撞了：同一頁只講名字，別頁的連頁名一起講（關著的功能的鍵也算，打開時才不會撞）。 */
+/**
+ * 柚伴自己的哪一組鍵已經是 `text`（`key` 自己不算）。關著的功能不登記快捷鍵，它的鍵不算撞，
+ * 打開時才由 `yieldClashingHotkeys` 讓出來（跟 `petkit::config::Config::drop_repeated_hotkeys` 同一條規則）。
+ */
+function hotkeyOwner(key, text) {
+  return HOTKEY_KEYS.find((k) => k !== key && state.config[k] === text && (HOTKEYS[k][0] === HOTKEYS[key][0] || state.config.features[HOTKEYS[k][0]]));
+}
+/** 功能剛打開：它的鍵跟開著的功能撞了就讓出來（改成不用快捷鍵），那一列講是跟哪一組撞的。 */
+function yieldClashingHotkeys(feature) {
+  for (const key of HOTKEY_KEYS.filter((k) => HOTKEYS[k][0] === feature)) {
+    const other = state.config[key] && hotkeyOwner(key, state.config[key]);
+    if (!other) continue;
+    state.config[key] = null;
+    state.hotkeyError[key] = 'own';
+    state.hotkeyClash[key] = other;
+  }
+}
+/** 跟 `other` 撞了：同一頁只講名字，別頁的連頁名一起講。 */
 function clashText(key, other) {
   const [page, name] = HOTKEYS[other];
   const where = page === HOTKEYS[key][0] ? '' : `「${FEATURES.find(([k]) => k === page)[1]}」頁的`;
@@ -2482,7 +2500,7 @@ async function onHotkeyRecorded({ kind, text }) {
   const key = state.recording;
   if (!key) return;
   if (kind === 'bad') state.hotkeyError[key] = 'bad';
-  const taken = HOTKEY_KEYS.find((k) => k !== key && state.config[k] === text);
+  const taken = hotkeyOwner(key, text);
   if (kind === 'key' && taken) {
     state.hotkeyError[key] = 'own';
     state.hotkeyClash[key] = taken;

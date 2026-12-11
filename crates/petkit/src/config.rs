@@ -388,24 +388,27 @@ impl Config {
         Ok(c)
     }
 
-    /// 柚伴自己的快捷鍵，照登記的順序（同一組鍵只登記得到第一個）。
+    /// 柚伴自己的快捷鍵與它的功能開著沒，照登記的順序（同一組鍵只登記得到第一個）。
     /// 停止連點的鍵跟別的撞了 → 變回「跟開始同一個鍵」。
-    fn hotkeys_mut(&mut self) -> [&mut Option<Hotkey>; 5] {
+    fn hotkeys_mut(&mut self) -> [(bool, &mut Option<Hotkey>); 5] {
+        let (snip, clicker) = (self.features.snip, self.features.clicker);
         [
-            &mut self.snip_key,
-            &mut self.pin_key,
-            &mut self.pins_hide_key,
-            &mut self.clicker_key,
-            &mut self.clicker_stop_key,
+            (snip, &mut self.snip_key),
+            (snip, &mut self.pin_key),
+            (snip, &mut self.pins_hide_key),
+            (clicker, &mut self.clicker_key),
+            (clicker, &mut self.clicker_stop_key),
         ]
     }
 
-    /// 同一組鍵出現兩次，後面那個改成不用快捷鍵：新功能的預設鍵補進舊設定檔時，
+    /// 開著的功能裡同一組鍵出現兩次，後面那個改成不用快捷鍵：新功能的預設鍵補進舊設定檔時，
     /// 可能剛好是使用者給別的功能設的鍵（設定程式本身不讓人設成一樣）。
+    /// 關著的功能不登記快捷鍵，它的鍵跟誰一樣都不算（打開時由設定程式讓出來）。
     fn drop_repeated_hotkeys(&mut self) {
         let mut seen = Vec::new();
-        for key in self.hotkeys_mut() {
+        for (on, key) in self.hotkeys_mut() {
             match *key {
+                Some(_) if !on => {}
                 Some(k) if seen.contains(&k) => *key = None,
                 Some(k) => seen.push(k),
                 None => {}
@@ -564,7 +567,11 @@ mod tests {
     #[test]
     fn an_old_file_whose_snip_key_is_f2_does_not_hand_f2_to_the_clicker_too() {
         let path = std::env::temp_dir().join(format!("petkit-dup-{}.json", std::process::id()));
-        fs::write(&path, r#"{ "snipKey": "F2" }"#).unwrap();
+        fs::write(
+            &path,
+            r#"{ "snipKey": "F2", "features": { "snip": true, "clicker": true } }"#,
+        )
+        .unwrap();
         let c = Config::load(&path).unwrap();
         let _ = fs::remove_file(path);
         assert_eq!(c.snip_key, Hotkey::parse("F2"));
@@ -572,6 +579,20 @@ mod tests {
             c.clicker_key, None,
             "the clicker's default F2 is already the snip key"
         );
+    }
+
+    #[test]
+    fn a_key_of_a_feature_that_is_off_clashes_with_nothing() {
+        let path = std::env::temp_dir().join(format!("petkit-off-{}.json", std::process::id()));
+        fs::write(
+            &path,
+            r#"{ "snipKey": "F2", "clickerKey": "F2", "features": { "snip": true, "clicker": false } }"#,
+        )
+        .unwrap();
+        let c = Config::load(&path).unwrap();
+        let _ = fs::remove_file(path);
+        assert_eq!(c.snip_key, Hotkey::parse("F2"));
+        assert_eq!(c.clicker_key, Hotkey::parse("F2"), "kept for when it is on");
     }
 
     #[test]
