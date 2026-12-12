@@ -635,7 +635,8 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.nav-item[data-page="weather"]').click();
     await page.getByRole('checkbox', { name: '天氣', exact: true }).click({ force: true });
     check(await page.evaluate(() => window.__mock.config.features.weather) === true, 'weather switch turns the feature on');
-    check(await page.getByRole('button', { name: '看看樣子' }).isDisabled(), 'weather preview waits until a place is picked');
+    check(await page.getByText('先選地點，才看得到天氣').isVisible() && await page.getByRole('button', { name: '目前位置' }).isVisible()
+      && !(await page.getByRole('button', { name: '看看樣子' }).count()) && !(await page.getByLabel('講今天的天氣的時間').count()), 'no place yet: only the pick-a-place step shows');
     await page.getByLabel('縣市').selectOption('臺中市');
     check(await page.evaluate(() => window.__mock.config.weatherTown) === '66000060', 'picking a county picks its first town');
     await page.getByLabel('縣市').selectOption('臺北市');

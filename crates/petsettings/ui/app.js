@@ -2129,12 +2129,23 @@ function renderWeather(page) {
     render();
   };
   const town = state.towns.find((t) => t.code === c.weatherTown);
+  const pickTown = (code) => { state.locate.error = null; set('weatherTown', code); };
+  if (!town) {
+    // 沒有地點，核心什麼都不會講（`WeatherModule::tick`）：這一步做完，其他設定才出現。
+    page.append(h('div', { class: 'page-head' }, featureTitle('weather')));
+    page.append(h('div', { class: 'card empty' },
+      h('img', { src: currentPetImage(), alt: '' }),
+      h('div', { class: 'empty-title' }, '先選地點，才看得到天氣'),
+      h('div', { class: 'row' }, locateButton(set, 'btn-primary'), townPicker(null, pickTown)),
+      locateError()));
+    return;
+  }
   page.append(h('div', { class: 'page-head' },
     featureTitle('weather'),
-    h('button', { class: 'btn btn-secondary btn-small', disabled: !state.coreRunning || !town, onclick: () => invoke('send_core', { command: { cmd: 'weather', day: 'today' } }) }, icon('play'), '看看樣子')));
-  if (town) page.append(subSection('預報', forecastCard()));
+    h('button', { class: 'btn btn-secondary btn-small', disabled: !state.coreRunning, onclick: () => invoke('send_core', { command: { cmd: 'weather', day: 'today' } }) }, icon('play'), '看看樣子')));
+  page.append(subSection('預報', forecastCard()));
   page.append(subSection('講天氣', h('div', { class: 'card' },
-    settingRow('地點', h('div', { class: 'row' }, townPicker(town, (code) => { state.locate.error = null; set('weatherTown', code); }), locateButton(set)), locateError()),
+    settingRow('地點', h('div', { class: 'row' }, townPicker(town, pickTown), locateButton(set)), locateError()),
     settingRow('講今天的天氣', timeSwitch('weatherToday', 'weatherTodayAt', '講今天的天氣')),
     settingRow('講明天的天氣', timeSwitch('weatherTomorrow', 'weatherTomorrowAt', '講明天的天氣')),
     settingRow('跳出方式', segmented(STYLE_CHOICES, c.weatherStyle, (v) => set('weatherStyle', v))))));
@@ -2258,8 +2269,8 @@ function townPicker(town, onPick) {
   return h('div', { class: 'row' }, countySelect, townSelect);
 }
 
-/** 問 Windows 目前在哪，選最近的鄉鎮。 */
-function locateButton(set) {
+/** 問 Windows 目前在哪，選最近的鄉鎮。還沒選過地點時它是那一頁的主要動作（`kind`）。 */
+function locateButton(set, kind = 'btn-secondary') {
   const l = state.locate;
   const locate = async () => {
     l.busy = true;
@@ -2273,7 +2284,7 @@ function locateButton(set) {
     l.busy = false;
     render();
   };
-  return h('button', { class: 'btn btn-secondary btn-small', disabled: l.busy, onclick: locate }, icon('map-pin'), l.busy ? '找位置中…' : '目前位置');
+  return h('button', { class: `btn ${kind} btn-small`, disabled: l.busy, onclick: locate }, icon('map-pin'), l.busy ? '找位置中…' : '目前位置');
 }
 
 /** 定位失敗的原因與接下來怎麼辦（`LocateError`）。 */
