@@ -1525,7 +1525,16 @@ fn monitor_dpi(monitor: HMONITOR) -> u32 {
     x
 }
 
+/// 測試用：設了就當作使用者一直在電腦前（不睡著、照常講話、提示框照常倒數），
+/// 實測時不用一直動滑鼠，也不用去改設定檔裡的 `sleepAfterSecs`。
+const USER_PRESENT_VAR: &str = "YOUBAN_DESKTOP_PET_USER_PRESENT";
+
 fn idle_input_secs() -> f32 {
+    static PRESENT: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os(USER_PRESENT_VAR).is_some_and(|v| !v.is_empty()));
+    if *PRESENT {
+        return 0.0;
+    }
     let mut info = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
@@ -2146,6 +2155,8 @@ impl App {
             "platforms": self.platforms.iter().map(|p| [p.left, p.right, p.y]).collect::<Vec<_>>(),
             "hidden": self.hidden,
             "userHidden": self.user_hidden,
+            // 滑鼠鍵盤多久沒動：牠睡著、不講話、提示框停住倒數都看這個。
+            "idleSecs": idle_input_secs(),
             "focus": self.modules.session(local_now()).map(|s| serde_json::json!({ "focusing": s.focusing, "secsLeft": s.secs_left })),
             "modules": self.modules.ids(),
             "eat": self.eat.status(),

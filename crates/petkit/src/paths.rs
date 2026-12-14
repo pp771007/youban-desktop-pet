@@ -19,10 +19,22 @@ const CARGO_TARGET_DIR: &str = "target";
 /// 開發版在設定視窗的標題、右鍵選單的「設定…」後面加的字。
 const DEV_BUILD_NOTE: &str = "（開發版）";
 
+/// 測試用：設了就把資料全放在這個資料夾底下（`<資料夾>\APPDATA\…`、`<資料夾>\LOCALAPPDATA\…`），
+/// 不碰使用者真正的設定與狀態。設定程式是核心開的，會繼承這個變數。
+/// 只隔開檔案：認證管理員（`secrets`）、開機啟動的登錄值還是跟正式的同一份。
+pub const HOME_VAR: &str = "YOUBAN_DESKTOP_PET_HOME";
+
 fn base_dir(var: &str) -> PathBuf {
-    env::var_os(var)
-        .map(PathBuf::from)
-        .unwrap_or_else(env::temp_dir)
+    base_dir_in(env::var_os(HOME_VAR), var)
+}
+
+fn base_dir_in(home: Option<std::ffi::OsString>, var: &str) -> PathBuf {
+    match home.filter(|h| !h.is_empty()) {
+        Some(home) => PathBuf::from(home).join(var),
+        None => env::var_os(var)
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir),
+    }
 }
 
 fn env_dir(var: &str) -> PathBuf {
@@ -217,6 +229,24 @@ mod tests {
         assert!(
             !is_dev_build(Path::new(r"D:\targets\Youban\Youban.exe")),
             "a folder that only starts with target is not the cargo output"
+        );
+    }
+
+    #[test]
+    fn a_test_home_keeps_roaming_and_local_data_apart_inside_it() {
+        let home = Some(r"D:\pet-home".into());
+        assert_eq!(
+            base_dir_in(home.clone(), "APPDATA"),
+            Path::new(r"D:\pet-home\APPDATA")
+        );
+        assert_eq!(
+            base_dir_in(home, "LOCALAPPDATA"),
+            Path::new(r"D:\pet-home\LOCALAPPDATA")
+        );
+        assert_ne!(
+            base_dir_in(Some("".into()), "APPDATA"),
+            Path::new("APPDATA"),
+            "an empty value means not set"
         );
     }
 }
