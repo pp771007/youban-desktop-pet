@@ -103,6 +103,15 @@ function mockBackend(tokens) {
       setTimeout(() => (listeners['data-changed'] || []).forEach((cb) => cb({ payload: kind })), DATA_CHANGED_DELAY_MS * i);
     }
   };
+  // 模擬後端慢：`db.hold(name)` 之後那個指令卡住，`db.release(name)` 才回。
+  const holds = {};
+  const held = (name) => (holds[name] ? new Promise((resolve) => { holds[name] = resolve; }) : null);
+  db.hold = (name) => { holds[name] = true; };
+  db.release = (name) => {
+    const resolve = holds[name];
+    holds[name] = false;
+    if (typeof resolve === 'function') resolve();
+  };
   const handlers = {
     initial_page: () => null,
     tokens: () => tokens,
@@ -242,9 +251,15 @@ function mockBackend(tokens) {
     save_workspaces: ({ list }) => { db.workspaces = structuredClone(list); },
     workspace_hints: () => structuredClone(db.workspaceHints),
     // 拿得到圖示的只有記事本（真的向系統要，見 src/app_icons.rs）。
-    workspace_icons: ({ items }) => Object.fromEntries(items.filter((i) => i.exe?.endsWith('notepad.exe')).map((i) => [i.id, png])),
+    workspace_icons: async ({ items }) => {
+      await held('icons');
+      return Object.fromEntries(items.filter((i) => i.exe?.endsWith('notepad.exe')).map((i) => [i.id, png]));
+    },
     // 核心掃之前先認領一次，綁定有變就寫 workspace-state.json，畫面會跟著重讀工作區（抽屜還開著）。
-    capture_windows: () => {
+    // `captureError` 設了就模擬核心一直沒掃完（src/workspaces.rs 等太久回的錯）。
+    capture_windows: async () => {
+      await held('capture');
+      if (db.captureError) throw db.captureError;
       dataChanged('workspaces');
       return structuredClone(db.captured);
     },
@@ -756,7 +771,26 @@ for (const scheme of ['light', 'dark']) {
     await page.getByRole('checkbox', { name: '選 記事本' }).check();
     await work.getByRole('button', { name: '開啟 1 項' }).click();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'openWorkspace' && c.items?.join() === 'np')), 'opening checked items sends only those');
-    // 存下目前的視窗：沒取名就叫「新增工作區」，被用掉了接「(2)」；掃到的全部先勾好，分頁跟著它的視窗
+    // 存下目前的視窗：一按就打開抽屜說正在看，掃完之前會掃視窗的按鈕都不能按；清單不等圖示
+    const saveCurrent = page.getByRole('button', { name: '存下目前的視窗' });
+    await page.evaluate(() => { window.__mock.hold('capture'); window.__mock.hold('icons'); });
+    await saveCurrent.click();
+    await page.waitForSelector('.drawer.open');
+    check(await page.locator('.drawer').getByText('正在看有哪些視窗…').isVisible() && await saveCurrent.isDisabled() && await work.getByRole('button', { name: '加入目前的視窗' }).isDisabled(), 'the drawer opens at once while windows are scanned, and a second scan cannot start');
+    await page.evaluate(() => window.__mock.release('capture'));
+    await page.locator('.drawer').getByRole('checkbox', { name: '選 小算盤' }).waitFor();
+    check(await page.locator('.drawer .list-row img').count() === 0 && !(await saveCurrent.isDisabled()), 'scanned windows are listed before their icons arrive');
+    await page.evaluate(() => window.__mock.release('icons'));
+    await page.locator('.drawer .list-row img').first().waitFor();
+    await page.locator('.drawer').getByRole('button', { name: '取消' }).click();
+    await drawerGone();
+    // 核心一直沒掃完：抽屜收起來、說怎麼辦，不拿舊的清單出來
+    await page.evaluate(() => { window.__mock.captureError = '柚伴一直沒看完視窗，等一下再按一次'; });
+    await saveCurrent.click();
+    await drawerGone();
+    check(await page.evaluate(() => document.getElementById('toast').textContent.includes('等一下再按一次')) && !(await saveCurrent.isDisabled()), 'a scan that never finishes closes the drawer and says to try again');
+    await page.evaluate(() => { window.__mock.captureError = null; });
+    // 沒取名就叫「新增工作區」，被用掉了接「(2)」；掃到的全部先勾好，分頁跟著它的視窗
     for (const expected of ['新增工作區', '新增工作區 (2)']) {
       await page.getByRole('button', { name: '存下目前的視窗' }).click();
       await page.waitForSelector('.drawer.open');

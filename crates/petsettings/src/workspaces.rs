@@ -1,6 +1,7 @@
 //! 工作區頁的後端：讀寫 `workspaces.json`、叫核心掃目前的視窗、列 Claude 的對話、挑檔案或資料夾。
 
 use std::collections::HashMap;
+use std::time::{Duration, SystemTime};
 
 use petkit::config::load_json;
 use petkit::ipc;
@@ -19,6 +20,10 @@ use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 use windows::core::{HSTRING, PCWSTR};
 
 type CmdResult<T> = Result<T, String>;
+
+/// 等核心掃完最多多久。平常不到一秒；畫面上一直顯示「正在看」，等久一點也比拿舊清單好。
+const CAPTURE_WAIT: Duration = Duration::from_secs(15);
+const CAPTURE_POLL: Duration = Duration::from_millis(50);
 
 #[tauri::command]
 pub fn load_workspaces() -> Workspaces {
@@ -76,13 +81,27 @@ pub fn workspace_hints() -> Hints {
     hints
 }
 
-/// 叫核心掃目前畫面上的視窗（`ipc::send` 等核心做完才回來），再讀它寫的結果。
+/// 叫核心掃目前畫面上的視窗，等它寫好這一次的結果再讀。
+/// `ipc::send` 等核心最多幾秒就回來，那時還沒寫好的話檔案裡是上一次掃的：看檔案時間認出是不是這一次的。
 #[tauri::command]
 pub async fn capture_windows() -> CmdResult<Capture> {
     tauri::async_runtime::spawn_blocking(|| {
+        let file = paths::workspace_capture_file();
+        let asked = SystemTime::now();
         let command = serde_json::json!({ "cmd": ipc::CMD_CAPTURE_WINDOWS }).to_string();
         ipc::send(&command).map_err(|_| "柚伴沒有在執行".to_string())?;
-        load_json(&paths::workspace_capture_file()).map_err(|e| e.to_string())
+        let written = || {
+            std::fs::metadata(&file)
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t >= asked)
+        };
+        while !written() {
+            if asked.elapsed().unwrap_or_default() >= CAPTURE_WAIT {
+                return Err("柚伴一直沒看完視窗，等一下再按一次".to_string());
+            }
+            std::thread::sleep(CAPTURE_POLL);
+        }
+        load_json(&file).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

@@ -63,6 +63,8 @@ const MENU_PARENT: u32 = 0;
 const MENU_MANAGE: u32 = 99;
 /// 多久看一次每個 Claude 現在在用哪一場（讀幾個小檔、掃一次視窗，很便宜）。
 const TRACK_EVERY: Duration = Duration::from_secs(10);
+/// 掃視窗花超過這麼久就在 log 記下每一步各花多久（平常 0.2～0.5 秒；設定程式那邊在等，慢了要查得出卡在哪）。
+const SLOW_CAPTURE: Duration = Duration::from_secs(1);
 /// 開了多久先跳結果框（還沒好的講「還在開」，照樣等）。只管什麼時候講，不管等多久。
 const REPORT_AFTER: Duration = Duration::from_secs(15);
 /// 程式連續幾次（每秒看一次）都不在開了，才算它結束了：
@@ -188,12 +190,18 @@ impl WorkspaceModule {
     /// 終端機視窗（含舊式的命令提示字元視窗）拆成每個分頁一項：跑 Claude 的、沒跑的命令列，照開的先後排；
     /// 檔案總管也是每個分頁一項。
     fn capture(&mut self) {
+        let started = Instant::now();
         // 先認領一次：工作區裡的每一項綁著哪個 Claude、哪個命令列要是現在的，才認得出掃到的哪些已經在裡面。
         self.track();
+        let t_track = started.elapsed();
         let scan = Scan::now();
+        let t_scan = started.elapsed();
         // 縮小的也存：位置記還原後的那個，開回來也縮著。
         let windows = window_restore::list_windows(true);
+        let t_windows = started.elapsed();
         let folders = explorer_folders();
+        let t_explorer = started.elapsed();
+        let mut web_apps = Duration::ZERO;
         let mut items = Vec::new();
         let mut same = HashMap::new();
         self.captured.clear();
@@ -283,10 +291,12 @@ impl WorkspaceModule {
                 }
                 continue;
             }
+            let web_app_started = Instant::now();
             let args = window_web_app(*hwnd)
                 .and_then(|key| petkit::shortcut::web_app_shortcut(&key))
                 .map(|s| s.args)
                 .unwrap_or_default();
+            web_apps += web_app_started.elapsed();
             items.push(item_at(
                 new_id(),
                 e.title.clone(),
@@ -304,6 +314,16 @@ impl WorkspaceModule {
             serde_json::to_vec_pretty(&Capture { items, same }).expect("capture serializes");
         if let Err(e) = write_atomic(&self.paths.capture, &bytes) {
             log!("save window capture failed: {e}");
+        }
+        let total = started.elapsed();
+        if total >= SLOW_CAPTURE {
+            log!(
+                "workspace: slow capture {total:?} ({} windows): track {t_track:?}, scan {:?}, list windows {:?}, explorer {:?}, web apps {web_apps:?}",
+                windows.len(),
+                t_scan - t_track,
+                t_windows - t_scan,
+                t_explorer - t_windows,
+            );
         }
     }
 

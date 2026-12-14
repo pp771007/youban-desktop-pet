@@ -117,6 +117,8 @@ const state = {
   workspaceHints: { sessions: {}, folders: {} },
   /** 項目 id → 那支程式自己的圖示（`workspace_icons`）；拿不到的用通用小圖示。 */
   workspaceIcons: {},
+  /** 正在叫核心掃視窗：掃完之前會掃視窗的按鈕都不能按。每掃一次核心就換掉上一次的編號，疊著掃的話先跳出來的那份會對不上。 */
+  capturing: false,
   /** 各工作區勾了哪幾項（工作區 id → Set）：只在畫面上，不存檔。 */
   workspaceChecked: {},
   autostart: null,
@@ -1126,7 +1128,9 @@ function openDrawer(build) {
   const drawer = document.getElementById('drawer');
   drawer.setAttribute('aria-hidden', 'false');
   build(drawer);
-  requestAnimationFrame(() => drawer.classList.add('open'));
+  // 下一格才滑出來：這之間被關掉（例：一打開就出錯）就不要再打開。
+  const mine = editor;
+  requestAnimationFrame(() => { if (editor === mine) drawer.classList.add('open'); });
 }
 
 async function reloadPets() {
@@ -1566,7 +1570,7 @@ function renderWorkspaces(page) {
   const full = state.workspaces.list.length >= state.workspacesMax;
   page.append(h('div', { class: 'page-head' },
     featureTitle('workspaces'),
-    h('button', { class: 'btn btn-primary', disabled: !state.coreRunning || full, onclick: () => openCapture(null) }, icon('save'), '存下目前的視窗')));
+    h('button', { class: 'btn btn-primary', disabled: !state.coreRunning || full || state.capturing, onclick: () => openCapture(null) }, icon('save'), '存下目前的視窗')));
   if (!state.workspaces.list.length) {
     page.append(h('div', { class: 'card empty' },
       h('img', { src: currentPetImage(), alt: '' }),
@@ -1628,7 +1632,7 @@ function workspaceSection(ws) {
         ws.items.length ? selectAll(ws.items.map((i) => i.id), checked, render) : null,
         h('span', { class: 'spacer' }),
         checked.size ? h('button', { class: 'btn btn-danger btn-small', onclick: () => removeChecked(ws, checked) }, icon('trash-2'), `刪除 ${checked.size} 項`) : null,
-        h('button', { class: 'btn btn-ghost btn-small', disabled: !state.coreRunning, onclick: () => openCapture(ws) }, icon('app-window'), '加入目前的視窗'),
+        h('button', { class: 'btn btn-ghost btn-small', disabled: !state.coreRunning || state.capturing, onclick: () => openCapture(ws) }, icon('app-window'), '加入目前的視窗'),
         menuButton('新增', 'plus', ITEM_KINDS.map(([kind, label]) => [KIND_ICON[kind], label, () => openItemEdit(ws, newWorkspaceItem(kind), true)]))),
       displayOrder(ws).map((item) => workspaceRow(ws, item, checked))));
 }
@@ -1755,22 +1759,19 @@ function placeTabs(ws, chosen, found, matched) {
   });
 }
 
-/** 存下目前的視窗（`ws` 是 null）或加進某一套：叫核心掃一次，勾要的。 */
+/** 存下目前的視窗（`ws` 是 null）或加進某一套：叫核心掃一次，勾要的。
+ * 抽屜一按就打開、掃完才列出來（`found` 是 null 時）；圖示另外向系統要，清單先出來再補上，不讓清單等它。 */
 async function openCapture(ws) {
-  let capture;
-  try {
-    capture = await invoke('capture_windows');
-  } catch (e) {
-    toastError(String(e));
-    return;
-  }
-  const { items: found, same } = capture;
-  Object.assign(state.workspaceIcons, await invoke('workspace_icons', { items: found }));
-  const matched = matchCaptured(ws, found, same);
-  const taken = new Set(matched.keys());
-  const free = found.filter((c) => !taken.has(c.id)).map((c) => c.id);
-  const picked = new Set(free);
+  if (state.capturing) return;
+  state.capturing = true;
+  render();
+  let found = null;
+  let matched = new Map();
+  let taken = new Set();
+  let free = [];
+  const picked = new Set();
   let name = '';
+  let draw = () => {};
   openDrawer((drawer) => {
     const valid = () => picked.size > 0;
     const save = async () => {
@@ -1803,7 +1804,7 @@ async function openCapture(ws) {
           h('div', { class: 'row-meta' }, h('span', { class: 'ws-meta' }, isTerminal(c) ? c.folder : baseName(c.exe)))),
         off ? h('span', { class: 'tag' }, '已加入') : tab ? h('span', { class: 'tag' }, '分頁') : null);
     };
-    const draw = () => keepFocus(drawer, () => {
+    draw = () => keepFocus(drawer, () => {
       const scroll = drawer.querySelector('.drawer-body')?.scrollTop ?? 0;
       drawer.replaceChildren(
         h('div', { class: 'drawer-head' },
@@ -1813,11 +1814,13 @@ async function openCapture(ws) {
           ws ? null : field('名稱', h('input', { id: 'ws-name', class: 'input', maxlength: NAME_MAX, placeholder: unnamedWorkspace(), value: name, oninput: (e) => {
             name = e.target.value;
           } }), 'ws-name'),
-          found.length
-            ? h('div', { class: 'card list' },
-              h('div', { class: 'list-row list-head' }, selectAll(free, picked, draw)),
-              found.map(row))
-            : h('div', { class: 'card empty' }, h('div', { class: 'empty-title' }, '現在沒有開著的視窗'))),
+          !found
+            ? h('div', { class: 'card empty' }, h('div', { class: 'empty-title' }, '正在看有哪些視窗…'))
+            : found.length
+              ? h('div', { class: 'card list' },
+                h('div', { class: 'list-row list-head' }, selectAll(free, picked, draw)),
+                found.map(row))
+              : h('div', { class: 'card empty' }, h('div', { class: 'empty-title' }, '現在沒有開著的視窗'))),
         h('div', { class: 'drawer-foot' },
           h('span', { class: 'spacer' }),
           h('button', { class: 'btn btn-ghost', onclick: closeEditor }, '取消'),
@@ -1827,6 +1830,28 @@ async function openCapture(ws) {
     draw();
     setTimeout(() => drawer.querySelector('#ws-name')?.focus(), 50);
   });
+  const mine = editor;
+  const stillOpen = () => editor === mine;
+  let capture;
+  try {
+    capture = await invoke('capture_windows');
+  } catch (e) {
+    if (stillOpen()) closeEditor();
+    toastError(String(e));
+    return;
+  } finally {
+    state.capturing = false;
+    render();
+  }
+  if (!stillOpen()) return;
+  found = capture.items;
+  matched = matchCaptured(ws, found, capture.same);
+  taken = new Set(matched.keys());
+  free = found.filter((c) => !taken.has(c.id)).map((c) => c.id);
+  free.forEach((id) => picked.add(id));
+  draw();
+  Object.assign(state.workspaceIcons, await invoke('workspace_icons', { items: found }));
+  if (stillOpen()) draw();
 }
 
 /** 工作區本身：改名、刪掉。 */
@@ -1899,12 +1924,18 @@ async function openItemEdit(ws, original, isNew) {
     const num = (key, label, min) => field(label, h('input', { id: `it-${key}`, class: 'input', type: 'number', step: 1, min, value: d[key],
       oninput: (e) => { d[key] = e.target.valueAsNumber; refresh(); } }), `it-${key}`);
     const grab = async () => {
+      if (state.capturing) return;
+      state.capturing = true;
+      draw();
       let found;
       try {
         found = (await invoke('capture_windows')).items;
       } catch (e) {
         toastError(String(e));
         return;
+      } finally {
+        state.capturing = false;
+        draw();
       }
       const folderNow = lastFolder && sameFolder(original.folder, d.folder) ? lastFolder : d.folder;
       const match = found.find((c) => c.kind === d.kind && (isTerminal(d)
@@ -1993,7 +2024,7 @@ async function openItemEdit(ws, original, isNew) {
               segmented(WINDOW_STATES, d.state, (v) => { d.state = v; draw(); })),
             h('div', { class: 'row ws-place' },
               h('span', { class: 'spacer' }),
-              h('button', { type: 'button', class: 'btn btn-secondary btn-small', disabled: !state.coreRunning, onclick: grab }, icon('window-pin'), '用它現在的位置')),
+              h('button', { type: 'button', class: 'btn btn-secondary btn-small', disabled: !state.coreRunning || state.capturing, onclick: grab }, icon('window-pin'), state.capturing ? '找視窗中…' : '用它現在的位置')),
           ]),
         h('div', { class: 'drawer-foot' },
           isNew ? null : h('button', { class: 'btn btn-danger', onclick: remove }, icon('trash-2'), '刪除'),
