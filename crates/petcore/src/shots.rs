@@ -100,9 +100,7 @@ pub fn capture(wic: &Wic, out: &Path, background: Option<Rgba>) -> Result<usize>
     if let Some(c) = background {
         let ch = |v: f32| (v * u8::MAX as f32).round() as u8;
         let bgra = [ch(c.b), ch(c.g), ch(c.r), u8::MAX];
-        for d in px.chunks_exact_mut(BYTES_PER_PIXEL) {
-            d.copy_from_slice(&bgra);
-        }
+        px.as_chunks_mut::<BYTES_PER_PIXEL>().0.fill(bgra);
     }
     for (rect, p) in &layers {
         let src = unsafe {
