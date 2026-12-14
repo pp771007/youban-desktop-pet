@@ -2168,6 +2168,8 @@ impl App {
             "userHidden": self.user_hidden,
             // 滑鼠鍵盤多久沒動：牠睡著、不講話、提示框停住倒數都看這個。
             "idleSecs": idle_input_secs(),
+            // log、狀態放在哪（開在測試用的資料夾時不是平常那個）。
+            "dataDir": paths::local_dir(),
             // 看得到的視窗在哪，由上往下排（`--shot` 合成的就是這幾個）。
             "windows": shots::windows_json(),
             "focus": self.modules.session(local_now()).map(|s| serde_json::json!({ "focusing": s.focusing, "secsLeft": s.secs_left })),
