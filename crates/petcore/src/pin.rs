@@ -15,15 +15,14 @@ use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{COLORREF, D2DERR_RECREATE_TARGET, HWND, POINT, RECT, SIZE};
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC,
-    HGDIOBJ, SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, HBITMAP, HDC, HGDIOBJ, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::Ime::{HIMC, ImmAssociateContextEx};
@@ -31,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, Result, w};
 
 use crate::pin_paint::{Bar, PinButton, PinPainter, PinScene, SHADOW_DIP, bar_layout};
+use crate::render::present_layered;
 use crate::snip_io::{Image, Turn};
 use crate::theme::Rgba;
 
@@ -139,6 +139,7 @@ struct Surface {
     rt: ID2D1DCRenderTarget,
     dc: HDC,
     dib: HBITMAP,
+    bits: *const u8,
     old: HGDIOBJ,
     w: i32,
     h: i32,
@@ -146,6 +147,7 @@ struct Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
+        crate::shots::forget(self.bits);
         unsafe {
             SelectObject(self.dc, self.old);
             let _ = DeleteObject(self.dib.into());
@@ -604,28 +606,17 @@ impl Pin {
             return Ok(());
         }
         drawn?;
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: (opacity(self.fade) * 255.0).round() as u8,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        unsafe {
-            UpdateLayeredWindow(
-                self.hwnd,
-                None,
-                Some(&POINT {
-                    x: f.x - m,
-                    y: f.y - m,
-                }),
-                Some(&SIZE { cx: w, cy: h }),
-                Some(surface.dc),
-                Some(&POINT::default()),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            )
-        }
+        present_layered(
+            self.hwnd,
+            surface.dc,
+            surface.bits,
+            (w, h),
+            POINT {
+                x: f.x - m,
+                y: f.y - m,
+            },
+            opacity(self.fade),
+        )
     }
 
     fn surface(&mut self, w: i32, h: i32) -> Result<Surface> {
@@ -666,6 +657,7 @@ impl Pin {
                 rt,
                 dc,
                 dib,
+                bits: bits as *const u8,
                 old,
                 w,
                 h,

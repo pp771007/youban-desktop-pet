@@ -76,7 +76,10 @@ pub const CMD_CAPTURE_WINDOWS: &str = "captureWindows";
 pub const CMD_TEST_REMINDER: &str = "testReminder";
 pub const CMD_SWITCH_PET: &str = "switchPet";
 pub const CMD_OPEN_SETTINGS: &str = "openSettings";
+/// 把目前狀態寫成 JSON：`path` 給了寫到那裡，沒給寫到 `paths::status_file`。
 pub const CMD_DUMP_STATUS: &str = "dumpStatus";
+/// 把柚伴現在畫面上的樣子存成 PNG：`{"cmd":"shot","path":"<絕對路徑>","background":"#RRGGBB"}`（底色可省略，省略是透明）。
+pub const CMD_SHOT: &str = "shot";
 pub const CMD_CARD_ACTION: &str = "cardAction";
 pub const CMD_QUIT: &str = "quit";
 /// 開始／停止專注（設定程式的「開始專注」；右鍵選單走模組自己的選單項目）。

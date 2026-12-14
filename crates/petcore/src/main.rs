@@ -41,6 +41,7 @@ mod preview;
 mod relay_module;
 mod reminder_module;
 mod render;
+mod shots;
 mod shows;
 mod slicer;
 mod snapshot;
@@ -80,6 +81,10 @@ const SNAPSHOT_SNIP_FLAG: &str = "--snapshot-snip";
 const FRAMES_FLAG: &str = "--frames";
 const SLICE_FLAG: &str = "--slice";
 const SEND_FLAG: &str = "--send";
+/// 印出執行中柚伴的目前狀態（`dumpStatus` 的 JSON），不用送指令再去找檔案讀。
+const STATUS_FLAG: &str = "--status";
+/// 把柚伴現在畫面上的樣子存成 PNG：`--shot <out.png> [#RRGGBB 底色，省略是透明]`。
+const SHOT_FLAG: &str = "--shot";
 /// 叫執行中的柚伴結束（解除安裝程式在刪檔前用；不用自己組 JSON）。
 const QUIT_FLAG: &str = "--quit";
 /// 傳話（給 AI 和其他程式用，用詞見 `CONTEXT.md`）：`--confirm` 跳確認框、`--notice` 跳提示框。
@@ -259,6 +264,8 @@ fn main() {
             }
         }
         Some(SEND_FLAG) => std::process::exit(if send(arg(2).unwrap_or("{}")) { 0 } else { 1 }),
+        Some(STATUS_FLAG) => std::process::exit(print_status()),
+        Some(SHOT_FLAG) => std::process::exit(shot(arg(2), arg(3))),
         // 吃檔案「用力咬」時開的系統管理員身分小幫手（`eat_work`）。
         Some(eat_work::FORCE_FLAG | eat_work::REBOOT_FLAG) => {
             std::process::exit(eat_work::helper_main(&args[1..]))
@@ -431,6 +438,64 @@ fn send(json: &str) -> bool {
         eprintln!("desktop pet is not running");
     }
     sent
+}
+
+/// 檔案位置由這邊給：執行中的柚伴可能開在測試用的資料夾（`paths::HOME_VAR`），
+/// 照這支程式自己的環境去找，會讀到另一份舊的。
+fn print_status() -> i32 {
+    let path = std::env::temp_dir().join(format!("youban-status-{}.json", std::process::id()));
+    let cmd = serde_json::json!({ "cmd": petkit::ipc::CMD_DUMP_STATUS, "path": path });
+    if !send(&cmd.to_string()) {
+        return 1;
+    }
+    let text = std::fs::read_to_string(&path);
+    let _ = std::fs::remove_file(&path);
+    match text {
+        Ok(json) => {
+            let _ = std::io::Write::write_all(&mut std::io::stdout(), ascii_json(&json).as_bytes());
+            0
+        }
+        Err(e) => {
+            eprintln!("status not written: {e}");
+            1
+        }
+    }
+}
+
+/// 非 ASCII 字元換成 `\uXXXX`：輸出只會進呼叫端的管線，繁中 Windows 的 PowerShell 5.1 會用 cp950 解讀 UTF-8（同 `relay_help`）。
+/// JSON 字串以外的地方本來就只有 ASCII，所以換完還是同一份 JSON。
+fn ascii_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
+}
+
+fn shot(out: Option<&str>, background: Option<&str>) -> i32 {
+    let Some(out) = out.and_then(|o| std::path::absolute(o).ok()) else {
+        eprintln!("usage: Youban.exe --shot <out.png> [#RRGGBB]");
+        return 2;
+    };
+    // 先刪掉舊的：沒寫出新檔就看得出來。
+    let _ = std::fs::remove_file(&out);
+    let cmd =
+        serde_json::json!({ "cmd": petkit::ipc::CMD_SHOT, "path": out, "background": background });
+    if !send(&cmd.to_string()) {
+        return 1;
+    }
+    if out.is_file() {
+        0
+    } else {
+        eprintln!("nothing written (is any of Youban on screen?); see petcore.log");
+        1
+    }
 }
 
 #[cfg(test)]

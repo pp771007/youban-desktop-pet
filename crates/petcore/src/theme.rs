@@ -96,7 +96,8 @@ pub fn with_accent(base: &Palette, accent: Option<&str>) -> Palette {
 /// 強調色比這個亮，按鈕上的字改用深色（白字會看不清）。
 const ON_ACCENT_DARK_ABOVE: f32 = 0.55;
 
-fn parse_hex(s: &str) -> Option<Rgba> {
+/// `#RRGGBB` → 顏色（不透明）；格式不對回 `None`。
+pub fn parse_hex(s: &str) -> Option<Rgba> {
     let hex = s.strip_prefix('#')?;
     if hex.len() != 6 {
         return None;

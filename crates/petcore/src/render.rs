@@ -52,6 +52,7 @@ struct Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
+        crate::shots::forget(self.bits);
         unsafe {
             SelectObject(self.dc, self.previous);
             let _ = DeleteObject(self.bitmap.into());
@@ -142,30 +143,8 @@ impl Canvas {
 
     /// 把畫好的內容貼到螢幕上；`origin` 是視窗左上角，`opacity` 0～1 整體透明度。
     pub fn present(&self, hwnd: HWND, origin: POINT, opacity: f32) -> Result<()> {
-        let surface = self.surface.as_ref().expect("ensure_size before present");
-        let size = SIZE {
-            cx: surface.width,
-            cy: surface.height,
-        };
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: (opacity.clamp(0.0, 1.0) * u8::MAX as f32).round() as u8,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        unsafe {
-            UpdateLayeredWindow(
-                hwnd,
-                None,
-                Some(&origin),
-                Some(&size),
-                Some(surface.dc),
-                Some(&POINT { x: 0, y: 0 }),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            )
-        }
+        let s = self.surface.as_ref().expect("ensure_size before present");
+        present_layered(hwnd, s.dc, s.bits, (s.width, s.height), origin, opacity)
     }
 
     /// 目前畫好的內容（預乘 BGRA，由上往下），給截圖工具用。
@@ -173,6 +152,43 @@ impl Canvas {
         let s = self.surface.as_ref().expect("ensure_size before pixels");
         unsafe { std::slice::from_raw_parts(s.bits, (s.width * s.height * 4) as usize) }
     }
+}
+
+/// 把 `dc` 裡的點陣圖（`bits` 是它的像素，預乘 BGRA）整張貼成分層視窗，`origin` 是視窗左上角、`opacity` 0～1 整體透明度。
+/// 順便記下來給 `--shot` 合成（`shots`）；點陣圖釋放前要呼叫 `shots::forget`。
+pub fn present_layered(
+    hwnd: HWND,
+    dc: HDC,
+    bits: *const u8,
+    (width, height): (i32, i32),
+    origin: POINT,
+    opacity: f32,
+) -> Result<()> {
+    let alpha = (opacity.clamp(0.0, 1.0) * u8::MAX as f32).round() as u8;
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: alpha,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+    unsafe {
+        UpdateLayeredWindow(
+            hwnd,
+            None,
+            Some(&origin),
+            Some(&SIZE {
+                cx: width,
+                cy: height,
+            }),
+            Some(dc),
+            Some(&POINT { x: 0, y: 0 }),
+            COLORREF(0),
+            Some(&blend),
+            ULW_ALPHA,
+        )?;
+    }
+    crate::shots::posted(hwnd, bits, width, height, alpha);
+    Ok(())
 }
 
 /// 這一格桌寵要畫什麼。

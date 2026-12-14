@@ -67,6 +67,7 @@ use crate::popup_menu::{Entry, Item, MenuInput, Outcome as MenuOutcome, PopupMen
 use crate::relay_module::{self, RelayModule};
 use crate::reminder_module::{self, ReminderModule};
 use crate::render::{self, Gfx, PetRenderer, Scene};
+use crate::shots;
 use crate::shows::{Show, Shows};
 use crate::soak::{Action, Soak};
 use crate::sprites::{SpriteSet, Wic};
@@ -1968,7 +1969,15 @@ impl App {
                 }
             }
             ipc::CMD_OPEN_SETTINGS => self.open_settings(v["page"].as_str()),
-            ipc::CMD_DUMP_STATUS => self.dump_status(),
+            ipc::CMD_DUMP_STATUS => self.dump_status(v["path"].as_str()),
+            ipc::CMD_SHOT => {
+                let path = PathBuf::from(v["path"].as_str().unwrap_or_default());
+                let background = v["background"].as_str().and_then(theme::parse_hex);
+                match shots::capture(&self.wic, &path, background) {
+                    Ok(n) => log!("shot: {n} windows -> {}", path.display()),
+                    Err(e) => log!("shot failed: {e}"),
+                }
+            }
             ipc::CMD_EAT => {
                 let paths: Vec<PathBuf> = v["paths"]
                     .as_array()
@@ -2099,8 +2108,10 @@ impl App {
         Ok(())
     }
 
-    fn dump_status(&self) {
-        if let Err(e) = write_atomic(&paths::status_file(), self.status().to_string().as_bytes()) {
+    /// 寫到 `path`（`--status` 給的），沒給就是 `paths::status_file`。
+    fn dump_status(&self, path: Option<&str>) {
+        let path = path.map_or_else(paths::status_file, PathBuf::from);
+        if let Err(e) = write_atomic(&path, self.status().to_string().as_bytes()) {
             log!("write status failed: {e}");
         }
     }
@@ -2157,6 +2168,8 @@ impl App {
             "userHidden": self.user_hidden,
             // 滑鼠鍵盤多久沒動：牠睡著、不講話、提示框停住倒數都看這個。
             "idleSecs": idle_input_secs(),
+            // 看得到的視窗在哪，由上往下排（`--shot` 合成的就是這幾個）。
+            "windows": shots::windows_json(),
             "focus": self.modules.session(local_now()).map(|s| serde_json::json!({ "focusing": s.focusing, "secsLeft": s.secs_left })),
             "modules": self.modules.ids(),
             "eat": self.eat.status(),
