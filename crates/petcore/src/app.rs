@@ -4142,7 +4142,8 @@ impl App {
                 self.swap_pet(&target, save)?;
                 self.transition = Some(Transition {
                     phase: Phase::In,
-                    start: now,
+                    // 讀圖要 0.1 秒以上，用這一格開頭的 `now` 起算的話，彈出來最明顯的前半段會被跳過。
+                    start: self.now(),
                     target,
                     save,
                     arrived: self.pack.id != before,
