@@ -25,6 +25,22 @@ target\debug\Youban.exe           # 桌寵（crate 名稱是 petcore）
 target\debug\YoubanSettings.exe   # 設定（crate 名稱是 petsettings；也可以從桌寵右鍵選單開）
 ```
 
+日常改完要看，用 `scripts\dev.ps1`（從 Git Bash 叫是 `powershell -NoProfile -File scripts/dev.ps1 …`）：
+
+| 指令 | 用途 |
+|---|---|
+| `restart [-Isolated] [-Fresh] [-Release]` | 關掉開發版 → 整個專案一起編（核心與設定程式要一起新）→ 開起來 → 等它能接指令 → 印狀態。`start`、`stop` 只做其中一段 |
+| `status` | 印目前狀態（同 `Youban.exe --status`） |
+| `log [-Tail 40]`、`wait-log <文字> [-Timeout 30]` | 看 log；等 log 出現含這段文字的一行（往前算 5 秒，剛觸發的也算；文字用英文那段比較穩） |
+
+平常開法是用檔案總管開，拿到桌面的乾淨環境：從 Claude Code 這類工具直接開，柚伴會繼承工具的環境變數（`NO_COLOR`、`CLAUDE_CODE_*`），牠開出來的程式也跟著變。
+`-Isolated` 是給自己實測的：資料放 `.scratch\pet-home`，不動真正的設定與狀態，並當作使用者一直在（不睡著、照常講話、提示框照常倒數）；`-Fresh` 先清空那個資料夾。背後是兩個環境變數，直接設也可以：
+
+| 環境變數 | 作用 |
+|---|---|
+| `YOUBAN_DESKTOP_PET_HOME` | 設定、狀態、log 全放在這個資料夾底下（`petkit::paths::HOME_VAR`）。認證管理員、開機啟動的登錄值還是跟正式的同一份 |
+| `YOUBAN_DESKTOP_PET_USER_PRESENT` | 當作使用者一直在電腦前（`app.rs` 的 `idle_input_secs`） |
+
 開發版也不開主控台視窗。即時 log：`Get-Content -Wait -Encoding UTF8 $env:LOCALAPPDATA\youban-desktop-pet\logs\petcore.log`（超過 1MB 換成 `.log.old`，只留一份）。
 
 `Youban.exe` 的其他用法：
@@ -32,11 +48,13 @@ target\debug\YoubanSettings.exe   # 設定（crate 名稱是 petsettings；也�
 | 指令 | 用途 |
 |---|---|
 | `--send '{"cmd":"testReminder"}'` | 送指令給執行中的桌寵（指令名稱見 `petkit::ipc`）。`demo` 讓牠馬上演某個動作；每個動作輪流演一遍用 `sh scripts/demo-all.sh [輪數]`；`{"cmd":"eat","paths":[…]}` 當作把那些檔案拖到牠身上，框上的鈕用 `cardAction` 按 |
+| `--status` | 印出執行中桌寵的狀態（JSON，非 ASCII 換成 `\uXXXX`）：在做什麼、框、講的話、每個看得到的視窗在哪（`windows`，排前面的在上面）、資料放在哪（`dataDir`） |
+| `--shot <out.png> [#RRGGBB]` | 把桌寵現在畫面上的樣子（桌寵、框、泡泡、球、釘圖…）照上下順序合成一張 PNG；不擷取螢幕，拍不到其他視窗。底色省略是透明 |
 | `--confirm\|--notice <話> […]` | 傳話（給 AI 和其他程式用）；參數、結束碼、給 AI 的用法都在 `--relay-help`（`main.rs` 的 `relay_help`，印出來的字要維持純 ASCII，原因寫在那裡） |
 | `--autostart on\|off\|status` | 開機自動啟動（寫進目前使用者的「執行」登錄，不用系統管理員權限；設定 →「一般」的開關也是這個） |
 | `--snapshot <out.png> [dpi]` | 不開視窗，輸出各狀態的桌寵截圖 |
 | `--snapshot-cards <out.png> [dpi]` | 不開視窗，輸出確認框、提示框等各種框（淺色＋深色）、講話泡泡、點心與球 |
-| `--frames <資料夾> [dpi]` | 不開視窗，每個動作輸出 25fps 的 PNG 序列（檢查動態用） |
+| `--frames <資料夾> [dpi] [桌寵] [動作]` | 不開視窗，每個動作輸出 25fps 的 PNG 序列（全部要一分多鐘；給動作名稱的一段就只輸出那些，桌寵用預設的話那格給 `""`）。要給人看用 `sh scripts/frames-video.sh -a <動作>`，疊底色、裁好轉成 mp4 |
 | `--slice <多格圖.png> <桌寵> <名稱…>` | 把 AI 一次畫的多個姿勢自動切成單張，放進桌寵包（名稱寫 `-` 的那格不要）；切完還要調色、削外框，流程見 `art-prompts.md` 的「拿到圖之後」 |
 | `--soak <秒>` | 記憶體壓力測試，結果寫到 `%LOCALAPPDATA%\youban-desktop-pet\soak-result.json` |
 
@@ -73,6 +91,7 @@ repo 的 `pets/` 一律放完整的桌寵包，開發時跑的就是完整版，
 ```
 cargo test                                         # 規則與邏輯（排程、假日、桌寵包、行為、模組）
 node crates/petsettings/ui-tests/settings.test.mjs # 設定畫面（無頭瀏覽器；沒裝 Playwright 就跑 scripts\ui-test.ps1）
+node crates/petsettings/ui-tests/shoot.mjs <out.png> --page snip --theme both  # 設定畫面截圖，選項寫在檔頭
 target\debug\Youban.exe --soak 600                # 記憶體曲線要平
 ```
 

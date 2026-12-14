@@ -47,10 +47,10 @@ repo 公開在 GitHub 上，這份檔、其他文件、程式註解、commit 訊
 - **commit 前跑 `cargo fmt`**：沒有自動檢查，漏了不會有人發現（原因見 `docs/DEVELOPMENT.md` 的「排版」）。
 - **改了 `crates/petsettings/ui/` 一定要重新 `cargo build -p petsettings`**：Tauri 把前端打包進執行檔，只改檔案的話實機看到的還是舊版。換了 `crates/petsettings/icons/icon.ico` 則要先 `cargo clean -p petsettings`，不然執行檔圖示不會更新。
 - 程式圖示（柚子）的原圖去背後放在四處：`docs/media/logo.png`（README）、`crates/petsettings/icons/icon.ico`、`crates/petcore/assets/app.ico`（`app.rc` 編進 Youban.exe）、`crates/petsettings/ui/logo.png`（設定側邊欄左下角，64px）。托盤圖示另外用目前這隻桌寵的站姿圖。
-- 看畫面不用動到使用者的螢幕：`Youban.exe --snapshot`（各狀態＋頭上特效）、`--snapshot-cards`（確認框、提示框、講話泡泡、點心與球）、`--frames`（每個動作 25fps PNG 序列）。
-- **動作要給影片看，不要給逐格拼圖**：`--frames` 的序列用 ffmpeg 疊到純色底轉 mp4，再裁到桌寵附近。
-- 實機端對端：`Youban.exe --send '{"cmd":"..."}'` 送測試指令（`say`、`toy`、`drop`、`dumpStatus`…，名稱在 `petkit::ipc`），`dumpStatus` 寫到 `%LOCALAPPDATA%\youban-desktop-pet\status.json`。`--send` 從 Bash 下；Windows PowerShell 5.1 會吃掉 JSON 的雙引號。
-- **使用者不在電腦前時，桌寵會睡著、也不講話**（看滑鼠鍵盤多久沒動）。這時要實測行為，就暫時把 `config.json` 的 `sleepAfterSecs` 調大，測完還原；或用測試指令直接觸發。需要一個能移動又不搶焦點的測試視窗：PowerShell 開 WinForms，`ShowWindow(h, 4)`＋`SetWindowPos(..., SWP_NOACTIVATE)`。
+- **關掉、編、開開發版一律用 `scripts\dev.ps1 restart`**（用法見 `docs/DEVELOPMENT.md` 的「執行」）：它用檔案總管開，柚伴才不會帶著工具的環境變數；核心與設定程式一起編。自己實測加 `-Isolated`：資料在 `.scratch\pet-home`、當作使用者一直在，不用去改使用者的 `config.json`，也不用怕桌寵睡著不講話。
+- 看畫面不用動到使用者的螢幕：`Youban.exe --snapshot`（各狀態＋頭上特效）、`--snapshot-cards`（確認框、提示框、講話泡泡、點心與球）、`--shot <out.png>`（執行中的柚伴現在畫面上的樣子）；設定畫面用 `crates/petsettings/ui-tests/shoot.mjs`（改了按鈕加 `--el <選擇器> --states --theme both`）。
+- **動作要給影片看，不要給逐格拼圖**：`sh scripts/frames-video.sh -a <動作>`。
+- 實機端對端：`Youban.exe --send '{"cmd":"..."}'` 送測試指令（`say`、`toy`、`drop`…，名稱在 `petkit::ipc`），`Youban.exe --status` 直接印出狀態，`dev.ps1 wait-log <文字>` 等 log。`--send` 從 Bash 下；Windows PowerShell 5.1 會吃掉 JSON 的雙引號。需要一個能移動又不搶焦點的測試視窗：PowerShell 開 WinForms，`ShowWindow(h, 4)`＋`SetWindowPos(..., SWP_NOACTIVATE)`。
 
 ## 安裝程式
 
