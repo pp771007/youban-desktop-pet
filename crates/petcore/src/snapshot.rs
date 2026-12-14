@@ -697,7 +697,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let samples = [
         (Card::Confirm { title: "喝水時間".into(), time: "14:00".into(), snooze_open: false, icon: Icon::BellRing, rain: None }, Some(0)),
         (Card::Notice { title: "看看遠方，讓眼睛休息".into(), time: "14:30".into(), icon: Icon::BellRing, rain: None }, None),
-        (Card::Notice { title: "已經連續用電腦 50 分鐘了，起來走走吧".into(), time: "15:20".into(), icon: Icon::Cup, rain: None }, None),
+        (crate::app::rest_card("已經連續用電腦 50 分鐘了，起來走走吧".into(), "15:20".into(), petkit::reminders::Style::Notice), None),
         (Card::Confirm { title: "再 3 天就是媽媽生日囉～".into(), time: "5/21（四） · 農曆四月初五 · 滿 60 年".into(), snooze_open: false, icon: Icon::Cake, rain: None }, None),
         (Card::Confirm { title: "繳信用卡費：這個月記得用網銀轉帳，順便確認自動扣款有沒有設定成功".into(), time: "10:30".into(), snooze_open: true, icon: Icon::BellRing, rain: None }, None),
         // 滑過框本身（完成、稍後之後的第三顆）：外框變深。
@@ -754,8 +754,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             },
             None,
         ),
-        (Card::success("已把 12 個視窗放回原位", Some("2 個需要以系統管理員身分執行柚伴才能移動".into())), None),
-        (Card::warning("這隻桌寵讀不進來", Some("缺少站姿圖：frames/ 裡至少要有一張 idle_01.png".into())), None),
+        (crate::window_restore::restored_card(12, 2), None),
+        (crate::app::pack_failed_card(&petkit::pack::PackError::MissingIdle), None),
         // 截圖快速存檔：底下一顆鈕打開資料夾；第二張滑過那顆鈕（上面那區的鈕依序是 ✕、它、整個框）。
         (saved_card(), None),
         (saved_card(), Some(1)),

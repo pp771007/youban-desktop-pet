@@ -374,17 +374,7 @@ impl WindowRestore {
     /// `asked`：使用者按了「恢復」（插隊馬上顯示）；螢幕重新接上自動搬回的不插隊。
     fn report_restore(&mut self, ctx: &mut Ctx, asked: bool) {
         let (restored, denied) = self.restore();
-        let title = if restored == 0 {
-            "沒有要搬的視窗喔".to_owned()
-        } else {
-            format!("幫你把 {restored} 個視窗搬回原位囉～")
-        };
-        let post = if denied > 0 {
-            let detail = format!("有 {denied} 個太重搬不動，要用系統管理員身分開柚伴才行");
-            ctx.warning(title, Some(detail))
-        } else {
-            ctx.info(title, None)
-        };
+        let post = ctx.card("info", restored_card(restored, denied));
         if asked {
             post.reply();
         }
@@ -602,6 +592,21 @@ pub fn list_windows(include_minimized: bool) -> Vec<(i64, Entry)> {
         }
     }
     out
+}
+
+/// 按了「恢復」之後的框：搬回幾個；有搬不動的（要系統管理員身分）就變成警告、講怎麼辦。
+pub fn restored_card(restored: usize, denied: usize) -> crate::bubble::Card {
+    let title = if restored == 0 {
+        "沒有要搬的視窗喔".to_owned()
+    } else {
+        format!("幫你把 {restored} 個視窗搬回原位囉～")
+    };
+    if denied > 0 {
+        let detail = format!("有 {denied} 個太重搬不動，要用系統管理員身分開柚伴才行");
+        crate::bubble::Card::warning(title, Some(detail))
+    } else {
+        crate::bubble::Card::success(title, None)
+    }
 }
 
 #[cfg(test)]

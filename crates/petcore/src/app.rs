@@ -92,6 +92,30 @@ use decide_glue::{DecideSlot, NoteInput, PaperInput};
 use petkit::relay_log::RelayLog;
 pub use snip_glue::{hotkey_taken_card, snip_saved_card};
 
+/// 休息提醒的框：照設定跳確認框或提示框，圖示是杯子。
+pub fn rest_card(title: String, time: String, style: Style) -> Card {
+    match style {
+        Style::Confirm => Card::Confirm {
+            title,
+            time,
+            snooze_open: false,
+            icon: REST_CARD_ICON,
+            rain: None,
+        },
+        Style::Notice => Card::Notice {
+            title,
+            time,
+            icon: REST_CARD_ICON,
+            rain: None,
+        },
+    }
+}
+
+/// 換桌寵時那隻讀不進來。
+pub fn pack_failed_card(e: &pack::PackError) -> Card {
+    Card::warning("這隻桌寵讀不進來", Some(e.to_string()))
+}
+
 /// 設定程式靠這個類別名稱找到核心（`petkit::ipc::PET_WINDOW_CLASS`）。
 static PET_CLASS_NAME: LazyLock<HSTRING> = LazyLock::new(|| HSTRING::from(ipc::PET_WINDOW_CLASS));
 const CARD_CLASS: PCWSTR = w!("YoubanDesktopPet.Card");
@@ -3501,21 +3525,7 @@ impl App {
             let at = local_now();
             self.rest_at = Some(at);
             let time = bubble::card_time(at, at.date());
-            let card = match self.config.rest_style {
-                Style::Confirm => Card::Confirm {
-                    title: text,
-                    time,
-                    snooze_open: false,
-                    icon: REST_CARD_ICON,
-                    rain: None,
-                },
-                Style::Notice => Card::Notice {
-                    title: text,
-                    time,
-                    icon: REST_CARD_ICON,
-                    rain: None,
-                },
-            };
+            let card = rest_card(text, time, self.config.rest_style);
             self.enqueue(CORE_OWNER, REST_CARD_KEY.into(), card);
         }
         self.count_day(now);
@@ -3976,12 +3986,7 @@ impl App {
             list.push(Upcoming {
                 kind: UpcomingKind::Rest,
                 at,
-                card: Card::Notice {
-                    title,
-                    time,
-                    icon: REST_CARD_ICON,
-                    rain: None,
-                },
+                card: rest_card(title, time, Style::Notice),
             });
         }
         list.sort_by_key(|u| (u.kind, u.at));
@@ -4186,11 +4191,7 @@ impl App {
         let pack = match pack::load(&self.pets_dir.join(id)) {
             Ok(p) => p,
             Err(e) => {
-                self.enqueue_reply(
-                    "core",
-                    "info".into(),
-                    Card::warning("這隻桌寵讀不進來", Some(e.to_string())),
-                );
+                self.enqueue_reply("core", "info".into(), pack_failed_card(&e));
                 return Ok(());
             }
         };
