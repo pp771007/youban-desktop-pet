@@ -51,6 +51,7 @@ repo 公開在 GitHub 上，這份檔、其他文件、程式註解、commit 訊
 - 看畫面不用動到使用者的螢幕：`Youban.exe --snapshot`（各狀態＋頭上特效）、`--snapshot-cards`（確認框、提示框、講話泡泡、點心與球）、`--shot <out.png>`（執行中的柚伴現在畫面上的樣子）；設定畫面用 `crates/petsettings/ui-tests/shoot.mjs`（改了按鈕加 `--el <選擇器> --states --theme both`）。
 - **動作要給影片看，不要給逐格拼圖**：`sh scripts/frames-video.sh -a <動作>`。
 - 實機端對端：`Youban.exe --send '{"cmd":"..."}'` 送測試指令（`say`、`toy`、`drop`…，名稱在 `petkit::ipc`），`Youban.exe --status` 直接印出狀態，`dev.ps1 wait-log <文字>` 等 log。`--send` 從 Bash 下；Windows PowerShell 5.1 會吃掉 JSON 的雙引號。需要一個能移動又不搶焦點的測試視窗：PowerShell 開 WinForms，`ShowWindow(h, 4)`＋`SetWindowPos(..., SWP_NOACTIVATE)`。
+- 驗證時用了臨時湊的做法（手動查座標、錄螢幕、一串拼起來的指令），而且下次還會用到 → 問使用者要不要做成 `Youban.exe` 的命令列選項或 `scripts/` 的腳本，講清楚現在的做法哪裡麻煩、做成工具大概多大。
 
 ## 安裝程式
 
