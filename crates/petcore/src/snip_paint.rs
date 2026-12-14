@@ -34,8 +34,11 @@ const BORDER_DIP: f32 = 1.5;
 const HANDLE_DIP: f32 = 9.0;
 /// 把手外圍一圈淡淡的暗邊：白色畫面上也找得到。
 const HANDLE_HALO_ALPHA: f32 = 0.3;
-/// 尺寸標籤、工具列離框多遠。
+/// 尺寸標籤離框多遠。
 const MARGIN_DIP: f32 = 6.0;
+/// 工具列離框多遠：框線往外 6 是拉大小的把手抓得到的範圍（`snip.rs` 的 `GRIP_REACH_DIP`），
+/// 再留 10 的空隙，拉框邊時才不會按到工具列。
+const TOOLBAR_MARGIN_DIP: f32 = 16.0;
 /// 排在滑鼠旁邊的工具列離滑鼠多遠：游標箭頭往下長約 20，太近會蓋住按鈕。
 const NEAR_CURSOR_DIP: f32 = 28.0;
 const LABEL_PAD_X_DIP: f32 = 6.0;
@@ -430,7 +433,7 @@ pub fn toolbar_layout(
 ) -> Vec<Row> {
     let height = BUTTON_DIP * scale + 2.0 * TOOLBAR_PAD_DIP * scale;
     let gap = ROW_GAP_DIP * scale;
-    let margin = MARGIN_DIP * scale;
+    let margin = TOOLBAR_MARGIN_DIP * scale;
     let rows = if kind.is_some() { 2.0 } else { 1.0 };
     let stack = rows * height + (rows - 1.0) * gap;
     let (mt, mb) = (monitor.top as f32, monitor.bottom as f32);
