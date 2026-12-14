@@ -49,7 +49,7 @@ repo 公開在 GitHub 上，這份檔、其他文件、程式註解、commit 訊
 - 程式圖示（柚子）的原圖去背後放在四處：`docs/media/logo.png`（README）、`crates/petsettings/icons/icon.ico`、`crates/petcore/assets/app.ico`（`app.rc` 編進 Youban.exe）、`crates/petsettings/ui/logo.png`（設定側邊欄左下角，64px）。托盤圖示另外用目前這隻桌寵的站姿圖。
 - **關掉、編、開開發版一律用 `scripts\dev.ps1 restart`**（用法見 `docs/DEVELOPMENT.md` 的「執行」）：它用檔案總管開，柚伴才不會帶著工具的環境變數；核心與設定程式一起編。自己實測加 `-Isolated`：資料在 `.scratch\pet-home`、當作使用者一直在，不用去改使用者的 `config.json`，也不用怕桌寵睡著不講話。
 - 看畫面不用動到使用者的螢幕：`Youban.exe --snapshot`（各狀態＋頭上特效）、`--snapshot-cards`（確認框、提示框、講話泡泡、點心與球）、`--shot <out.png>`（執行中的柚伴現在畫面上的樣子）；設定畫面用 `crates/petsettings/ui-tests/shoot.mjs`（改了按鈕加 `--el <選擇器> --states --theme both`）。
-- **動作要給影片看，不要給逐格拼圖**：`sh scripts/frames-video.sh -a <動作>`。
+- **動作要給影片看，不要給逐格拼圖**：單一動作用 `sh scripts/frames-video.sh -a <動作>`；執行中的柚伴（過場、泡泡、框、點心與球）用 `sh scripts/record-video.sh -t <秒> '<要 --send 的 JSON>'`，不要錄螢幕。
 - 實機端對端：`Youban.exe --send '{"cmd":"..."}'` 送測試指令（`say`、`toy`、`drop`…，名稱在 `petkit::ipc`），`Youban.exe --status` 直接印出狀態，`dev.ps1 wait-log <文字>` 等 log。`--send` 從 Bash 下；Windows PowerShell 5.1 會吃掉 JSON 的雙引號。需要一個能移動又不搶焦點的測試視窗：PowerShell 開 WinForms，`ShowWindow(h, 4)`＋`SetWindowPos(..., SWP_NOACTIVATE)`。
 - 驗證時用了臨時湊的做法（手動查座標、錄螢幕、一串拼起來的指令），而且下次還會用到 → 問使用者要不要做成 `Youban.exe` 的命令列選項或 `scripts/` 的腳本，講清楚現在的做法哪裡麻煩、做成工具大概多大。
 

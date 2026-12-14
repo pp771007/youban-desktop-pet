@@ -80,6 +80,8 @@ pub const CMD_OPEN_SETTINGS: &str = "openSettings";
 pub const CMD_DUMP_STATUS: &str = "dumpStatus";
 /// 把柚伴現在畫面上的樣子存成 PNG：`{"cmd":"shot","path":"<絕對路徑>","background":"#RRGGBB"}`（底色可省略，省略是透明）。
 pub const CMD_SHOT: &str = "shot";
+/// 錄下柚伴畫面上的樣子：`{"cmd":"record","path":"<絕對路徑的資料夾>","secs":5}`，存成透明底的 PNG 序列。
+pub const CMD_RECORD: &str = "record";
 pub const CMD_CARD_ACTION: &str = "cardAction";
 pub const CMD_QUIT: &str = "quit";
 /// 開始／停止專注（設定程式的「開始專注」；右鍵選單走模組自己的選單項目）。

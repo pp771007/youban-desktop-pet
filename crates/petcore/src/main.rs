@@ -38,6 +38,7 @@ mod pin_paint;
 mod platforms;
 mod popup_menu;
 mod preview;
+mod record;
 mod relay_module;
 mod reminder_module;
 mod render;
@@ -85,6 +86,9 @@ const SEND_FLAG: &str = "--send";
 const STATUS_FLAG: &str = "--status";
 /// 把柚伴現在畫面上的樣子存成 PNG：`--shot <out.png> [#RRGGBB 底色，省略是透明]`。
 const SHOT_FLAG: &str = "--shot";
+/// 錄下柚伴畫面上的樣子：`--record <資料夾> <秒數>`，送出就回來，錄好時資料夾裡多一個 `done`。
+/// 轉成 mp4、邊錄邊送指令用 `scripts/record-video.sh`。
+const RECORD_FLAG: &str = "--record";
 /// 叫執行中的柚伴結束（解除安裝程式在刪檔前用；不用自己組 JSON）。
 const QUIT_FLAG: &str = "--quit";
 /// 傳話（給 AI 和其他程式用，用詞見 `CONTEXT.md`）：`--confirm` 跳確認框、`--notice` 跳提示框。
@@ -268,6 +272,7 @@ fn main() {
         Some(SEND_FLAG) => std::process::exit(if send(arg(2).unwrap_or("{}")) { 0 } else { 1 }),
         Some(STATUS_FLAG) => std::process::exit(print_status()),
         Some(SHOT_FLAG) => std::process::exit(shot(arg(2), arg(3))),
+        Some(RECORD_FLAG) => std::process::exit(record(arg(2), arg(3))),
         // 吃檔案「用力咬」時開的系統管理員身分小幫手（`eat_work`）。
         Some(eat_work::FORCE_FLAG | eat_work::REBOOT_FLAG) => {
             std::process::exit(eat_work::helper_main(&args[1..]))
@@ -497,6 +502,42 @@ fn shot(out: Option<&str>, background: Option<&str>) -> i32 {
     } else {
         eprintln!("nothing written (is any of Youban on screen?); see petcore.log");
         1
+    }
+}
+
+fn record(dir: Option<&str>, secs: Option<&str>) -> i32 {
+    let (Some(dir), Some(secs)) = (
+        dir.and_then(|d| std::path::absolute(d).ok()),
+        secs.and_then(|s| s.parse::<f64>().ok()),
+    ) else {
+        eprintln!(
+            "usage: Youban.exe --record <folder> <seconds, at most {}>",
+            record::MAX_SECS
+        );
+        return 2;
+    };
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("cannot create {}: {e}", dir.display());
+        return 1;
+    }
+    // 張數變少時不會混到舊的，`done` 也要等這次寫完才出現。
+    clear_previous_frames(&dir);
+    let cmd = serde_json::json!({ "cmd": petkit::ipc::CMD_RECORD, "path": dir, "secs": secs });
+    if send(&cmd.to_string()) { 0 } else { 1 }
+}
+
+/// 刪掉 `dir` 裡上一次 `--record` 留下的檔：檔名全是數字的 `.png` 和 `done`。
+/// 資料夾是使用者給的（可能是 `.`），其他檔案與子資料夾一律不碰。
+fn clear_previous_frames(dir: &std::path::Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let frame = name
+            .strip_suffix(".png")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if (frame || name == record::DONE_FILE) && entry.path().is_file() {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! 柚伴「現在」畫面上的樣子（`Youban.exe --shot`）：每個分層視窗最後一次貼上去的點陣圖記在這裡，
 //! 截圖時照視窗疊放的順序合成一張。不擷取螢幕：拍不到使用者的其他視窗，也不用把柚伴拉到最上層。
-//! 不開視窗、畫假資料的截圖在 `snapshot`。
+//! 不開視窗、畫假資料的截圖在 `snapshot`；連拍成影片在 `record`。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -79,22 +79,50 @@ pub fn windows_json() -> serde_json::Value {
         .collect()
 }
 
-/// 合成成一張存成 PNG，回傳合成了幾個視窗。`background` 給了就鋪滿這個底色，沒給是透明。
-pub fn capture(wic: &Wic, out: &Path, background: Option<Rgba>) -> Result<usize> {
+/// 一個視窗這一格的樣子：像素複製了一份，拿去合成不用拿著鎖（錄影在另一條執行緒合成）。
+pub struct Layer {
+    rect: RECT,
+    px: Vec<u8>,
+    width: i32,
+    height: i32,
+    alpha: u8,
+}
+
+/// 現在看得到、貼過圖的視窗，由下往上。
+pub fn layers() -> Vec<Layer> {
     let posted = POSTED.lock().unwrap();
-    // 由下往上疊。
-    let layers: Vec<(RECT, &Posted)> = shown()
+    shown()
         .into_iter()
         .rev()
-        .filter_map(|(hwnd, r)| posted.get(&(hwnd.0 as isize)).map(|p| (r, p)))
-        .collect();
-    if layers.is_empty() {
-        return Err(Error::new(E_FAIL, "nothing of Youban is on screen"));
-    }
-    let left = layers.iter().map(|(r, _)| r.left).min().unwrap() - MARGIN;
-    let top = layers.iter().map(|(r, _)| r.top).min().unwrap() - MARGIN;
-    let right = layers.iter().map(|(r, _)| r.right).max().unwrap() + MARGIN;
-    let bottom = layers.iter().map(|(r, _)| r.bottom).max().unwrap() + MARGIN;
+        .filter_map(|(hwnd, rect)| {
+            let p = posted.get(&(hwnd.0 as isize))?;
+            let len = p.width as usize * p.height as usize * BYTES_PER_PIXEL;
+            Some(Layer {
+                rect,
+                px: unsafe { std::slice::from_raw_parts(p.bits as *const u8, len) }.to_vec(),
+                width: p.width,
+                height: p.height,
+                alpha: p.alpha,
+            })
+        })
+        .collect()
+}
+
+/// 疊好的一張：左上角在螢幕上的位置（實體像素）、大小、預乘 BGRA。
+pub struct Composite {
+    pub left: i32,
+    pub top: i32,
+    pub width: usize,
+    pub height: usize,
+    pub px: Vec<u8>,
+}
+
+/// 由下往上疊成一張，範圍是所有視窗合起來再往外留 `margin`。沒有視窗回傳 `None`。
+pub fn compose(layers: &[Layer], margin: i32, background: Option<Rgba>) -> Option<Composite> {
+    let left = layers.iter().map(|l| l.rect.left).min()? - margin;
+    let top = layers.iter().map(|l| l.rect.top).min()? - margin;
+    let right = layers.iter().map(|l| l.rect.right).max()? + margin;
+    let bottom = layers.iter().map(|l| l.rect.bottom).max()? + margin;
     let (w, h) = ((right - left) as usize, (bottom - top) as usize);
     let mut px = vec![0u8; w * h * BYTES_PER_PIXEL];
     if let Some(c) = background {
@@ -102,21 +130,30 @@ pub fn capture(wic: &Wic, out: &Path, background: Option<Rgba>) -> Result<usize>
         let bgra = [ch(c.b), ch(c.g), ch(c.r), u8::MAX];
         px.as_chunks_mut::<BYTES_PER_PIXEL>().0.fill(bgra);
     }
-    for (rect, p) in &layers {
-        let src = unsafe {
-            std::slice::from_raw_parts(
-                p.bits as *const u8,
-                p.width as usize * p.height as usize * BYTES_PER_PIXEL,
-            )
-        };
-        blend(&mut px, w, src, p, (rect.left - left, rect.top - top));
+    for l in layers {
+        blend(&mut px, w, l, (l.rect.left - left, l.rect.top - top));
     }
-    wic.save_png(out, w as u32, h as u32, &px)?;
+    Some(Composite {
+        left,
+        top,
+        width: w,
+        height: h,
+        px,
+    })
+}
+
+/// 合成成一張存成 PNG，回傳合成了幾個視窗。`background` 給了就鋪滿這個底色，沒給是透明。
+pub fn capture(wic: &Wic, out: &Path, background: Option<Rgba>) -> Result<usize> {
+    let layers = layers();
+    let c = compose(&layers, MARGIN, background)
+        .ok_or_else(|| Error::new(E_FAIL, "nothing of Youban is on screen"))?;
+    wic.save_png(out, c.width as u32, c.height as u32, &c.px)?;
     Ok(layers.len())
 }
 
 /// 預乘 BGRA 的「疊在上面」：結果 = 上層 + 下層 ×（1 − 上層不透明度）。
-fn blend(dst: &mut [u8], dst_width: usize, src: &[u8], p: &Posted, (x0, y0): (i32, i32)) {
+fn blend(dst: &mut [u8], dst_width: usize, p: &Layer, (x0, y0): (i32, i32)) {
+    let src = &p.px;
     let k = p.alpha as u32;
     let max = u8::MAX as u32;
     for y in 0..p.height as usize {

@@ -588,6 +588,8 @@ struct App {
     /// 測試指令指定的變化款：下一次挑變化款時用它（挑過就清掉）。
     forced_variant: Option<String>,
     soak: Option<Soak>,
+    /// `--record` 錄影中。
+    recorder: Option<crate::record::Recorder>,
     chatter: Chatter,
     speech: Option<Speech>,
     /// 今天要不要上班、是什麼節日：一天算一次，日曆不常駐記憶體。
@@ -799,6 +801,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
         forced_variant: None,
         soak: soak_secs.map(|s| Soak::new(s, 0.0)),
+        recorder: None,
         chatter,
         speech: None,
         day_info: None,
@@ -1980,6 +1983,12 @@ impl App {
                     Err(e) => log!("shot failed: {e}"),
                 }
             }
+            ipc::CMD_RECORD => {
+                let dir = PathBuf::from(v["path"].as_str().unwrap_or_default());
+                let secs = v["secs"].as_f64().unwrap_or_default();
+                log!("record: {secs}s -> {}", dir.display());
+                self.recorder = Some(crate::record::Recorder::start(dir, secs, self.now()));
+            }
             ipc::CMD_EAT => {
                 let paths: Vec<PathBuf> = v["paths"]
                     .as_array()
@@ -2506,7 +2515,8 @@ impl App {
     fn desired_fps(&self) -> u32 {
         if self.hidden {
             FPS_HIDDEN
-        } else if self.effects.active()
+        } else if self.recorder.is_some()
+            || self.effects.active()
             || self.puff.active()
             || self.transition.is_some()
             || self
@@ -2900,6 +2910,12 @@ impl App {
         let now = self.now();
         let dt = ((now - self.last_tick) as f32).clamp(0.0, MAX_DT);
         self.last_tick = now;
+        // 拍的是上一格貼上去的樣子：這一格中途 return 的話也拍得到。
+        if let Some(r) = self.recorder.as_mut()
+            && !r.sample(now)
+        {
+            self.recorder = None;
+        }
         if self
             .area_preview
             .as_ref()

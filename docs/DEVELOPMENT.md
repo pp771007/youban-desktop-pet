@@ -50,6 +50,7 @@ target\debug\YoubanSettings.exe   # 設定（crate 名稱是 petsettings；也�
 | `--send '{"cmd":"testReminder"}'` | 送指令給執行中的桌寵（指令名稱見 `petkit::ipc`）。`demo` 讓牠馬上演某個動作；每個動作輪流演一遍用 `sh scripts/demo-all.sh [輪數]`；`{"cmd":"eat","paths":[…]}` 當作把那些檔案拖到牠身上，框上的鈕用 `cardAction` 按 |
 | `--status` | 印出執行中桌寵的狀態（JSON，非 ASCII 換成 `\uXXXX`）：在做什麼、框、講的話、每個看得到的視窗在哪（`windows`，排前面的在上面）、資料放在哪（`dataDir`） |
 | `--shot <out.png> [#RRGGBB]` | 把桌寵現在畫面上的樣子（桌寵、框、泡泡、球、釘圖…）照上下順序合成一張 PNG；不擷取螢幕，拍不到其他視窗。底色省略是透明 |
+| `--record <資料夾> <秒數>` | 同 `--shot`，但連拍成 25fps 的透明底 PNG 序列（最長 30 秒），錄好時資料夾裡多一個 `done`；只清掉資料夾裡上一次錄的 `000.png`…與 `done`。要給人看用 `sh scripts/record-video.sh [-t 秒數] '<要 --send 的 JSON>' …`：開始錄、依序送出指令、轉成 mp4（換桌寵的過場、講話泡泡、框這些 `--frames` 錄不到的） |
 | `--confirm\|--notice <話> […]` | 傳話（給 AI 和其他程式用）；參數、結束碼、給 AI 的用法都在 `--relay-help`（`main.rs` 的 `relay_help`，印出來的字要維持純 ASCII，原因寫在那裡） |
 | `--autostart on\|off\|status` | 開機自動啟動（寫進目前使用者的「執行」登錄，不用系統管理員權限；設定 →「一般」的開關也是這個） |
 | `--snapshot <out.png> [dpi]` | 不開視窗，輸出各狀態的桌寵截圖 |
