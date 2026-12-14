@@ -261,12 +261,7 @@ fn sample_rain(wet: &[(usize, u8)], past: usize) -> HourlyRain {
 
 /// 框選畫面的假底圖：桌面底色上一個淺色視窗（標題列、側欄、按鈕、幾行字的色條）。
 fn saved_card() -> Card {
-    Card::Info {
-        title: "幫你存好囉～".into(),
-        detail: None,
-        tone: crate::bubble::Tone::Success,
-        link: Some("打開「Desktop」資料夾".into()),
-    }
+    crate::app::snip_saved_card(Path::new(r"C:\Users\me\Desktop\截圖_20261214_093000.png"))
 }
 
 fn snip_backdrop(w: i32, h: i32) -> crate::snip_io::Image {

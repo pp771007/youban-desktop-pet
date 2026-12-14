@@ -49,16 +49,16 @@ pub fn hotkey_taken_card(keys: &[Hotkey]) -> Card {
 fn snip_file_stem() -> String {
     format!("截圖_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"))
 }
-/// 快速存檔後的「存好囉」：底下一顆鈕講存在哪、點了打開（`SNIP_SAVED_KEY`）。
+/// 快速存檔後的「存好囉」：檔名寫在標題底下（跟吃檔案的框一樣），底下一顆鈕講存在哪、點了打開（`SNIP_SAVED_KEY`）。
 /// 只寫資料夾名稱：整條路徑太長，還會露出使用者名稱（截圖分享出去時）。
-pub(super) fn snip_saved_card(path: &Path) -> Card {
+pub fn snip_saved_card(path: &Path) -> Card {
     let link = match path.parent().and_then(|p| p.file_name()) {
         Some(name) => format!("打開「{}」資料夾", name.to_string_lossy()),
         None => "打開資料夾".to_owned(),
     };
     Card::Info {
         title: "幫你存好囉～".into(),
-        detail: None,
+        detail: path.file_name().map(|n| n.to_string_lossy().into_owned()),
         tone: crate::bubble::Tone::Success,
         link: Some(link),
     }

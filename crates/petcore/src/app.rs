@@ -90,7 +90,7 @@ mod snip_glue;
 use crate::snip::{Snip, SnipInput};
 use decide_glue::{DecideSlot, NoteInput, PaperInput};
 use petkit::relay_log::RelayLog;
-pub use snip_glue::hotkey_taken_card;
+pub use snip_glue::{hotkey_taken_card, snip_saved_card};
 
 /// 設定程式靠這個類別名稱找到核心（`petkit::ipc::PET_WINDOW_CLASS`）。
 static PET_CLASS_NAME: LazyLock<HSTRING> = LazyLock::new(|| HSTRING::from(ipc::PET_WINDOW_CLASS));
