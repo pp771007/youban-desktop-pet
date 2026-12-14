@@ -765,6 +765,22 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         (saved_card(), None),
         (saved_card(), Some(1)),
         (crate::clicker::blocked_card(), None),
+        // 吃檔案：問要不要吃（字最短的鈕）、吃完可以吐回來。
+        (crate::eat::ask_card(&[std::path::PathBuf::from(r"C:\Users\me\Desktop\舊報告.docx")], false), None),
+        (
+            crate::eat::outcome(
+                &crate::eat::Report {
+                    eaten: vec![crate::eat::Eaten {
+                        original: std::path::PathBuf::from(r"C:\Users\me\Desktop\舊報告.docx"),
+                        recycled: Some(std::path::PathBuf::from(r"C:\$Recycle.Bin\S\$R1.docx")),
+                    }],
+                    ..Default::default()
+                },
+                false,
+            )
+            .0,
+            None,
+        ),
         (
             crate::app::hotkey_taken_card(&[
                 petkit::hotkey::Hotkey::parse("F1").unwrap(),

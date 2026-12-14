@@ -167,7 +167,7 @@ pub enum Card {
         title: String,
         detail: Option<String>,
         tone: Tone,
-        /// 字底下一顆小一號的次要鈕（箭頭在後），點了跟點框本身一樣（`Press::Open`）：
+        /// 字底下一顆次要鈕（跟確認框的鈕一樣大），點了跟點框本身一樣（`Press::Open`）：
         /// 框點得下去時，讓人看得出來點了會做什麼。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         link: Option<String>,
@@ -1094,11 +1094,12 @@ impl CardPainter {
         let mut rain_cells = Vec::new();
         let mut rain_glyphs = Vec::new();
         let f = self.formats.as_ref().expect("formats ready");
-        let (caption, body_bold, subtitle, title_fmt) = (
+        let (caption, body_bold, subtitle, title_fmt, button_fmt) = (
             f.caption.clone(),
             f.body_bold.clone(),
             f.subtitle.clone(),
             f.title.clone(),
+            f.button.clone(),
         );
         let wrap = |action: CardAction| match zone {
             Zone::Top => Press::Top(action),
@@ -1379,19 +1380,8 @@ impl CardPainter {
                     Some(d) => Some(self.text(d, &caption, text_w, None)?),
                     None => None,
                 };
-                let link_layout = match link {
-                    Some(l) => Some((l, self.text(l, &caption, text_w, Some(1.0))?)),
-                    None => None,
-                };
                 let gap = theme::SPACE_1 * s;
-                // 鈕是字高加上下各一個 `SPACE_1`，跟上面的字再隔一個 `SPACE_2`。
-                let chip_pad = theme::SPACE_1 * s;
-                let link_gap = theme::SPACE_2 * s;
-                let block_h = title_h
-                    + detail_layout.as_ref().map_or(0.0, |(_, _, h)| gap + h)
-                    + link_layout
-                        .as_ref()
-                        .map_or(0.0, |(_, (_, _, h))| link_gap + h + chip_pad * 2.0);
+                let block_h = title_h + detail_layout.as_ref().map_or(0.0, |(_, _, h)| gap + h);
                 // 文字比圖示矮時，整塊文字跟圖示垂直置中。
                 let mut ty = y + ((tile_size - block_h) / 2.0).max(0.0);
                 let (from, top) = (texts.len(), ty);
@@ -1416,30 +1406,31 @@ impl CardPainter {
                     ));
                     ty += dh;
                 }
-                if let Some((label, (_, w, h))) = link_layout {
-                    ty += link_gap;
-                    let bottom = ty + h + chip_pad * 2.0;
+                mark(top, ty, from, &texts);
+                y = ty.max(tile_rect.bottom);
+                // 擺法跟確認框的鈕一樣：圖示與字底下、靠左，寬度同兩顆並排時的一顆，字長就跟著變寬。
+                if let Some(label) = link {
+                    let (_, label_w, _) = self.text(label, &button_fmt, inner_w, Some(1.0))?;
+                    let pair_w = (inner_w - theme::SPACE_2 * s) / 2.0;
+                    let w = (label_w + theme::SPACE_4 * s * 2.0).clamp(pair_w, inner_w);
+                    let top = y + theme::SPACE_4 * s;
+                    let bottom = top + BUTTON_HEIGHT_DIP * s;
                     buttons.push(Button {
                         rect: D2D_RECT_F {
-                            left: text_left,
-                            top: ty,
-                            right: text_left + chip_width(w, s),
+                            left,
+                            top,
+                            right: left + w,
                             bottom,
                         },
                         label: label.clone(),
                         press: Press::Open {
                             top: zone == Zone::Top,
                         },
-                        look: Look::Chip {
-                            icon: Icon::ChevronRight,
-                            trailing: true,
-                        },
+                        look: Look::Secondary,
                         clip: None,
                     });
-                    ty = bottom;
+                    y = bottom;
                 }
-                mark(top, ty, from, &texts);
-                y = ty.max(tile_rect.bottom);
                 match tone {
                     Tone::Success => (Icon::Check, Tint::Success),
                     Tone::Warning => (Icon::Alert, Tint::Warning),
