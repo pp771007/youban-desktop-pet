@@ -511,6 +511,8 @@ struct Transition {
     start: f64,
     target: String,
     save: bool,
+    /// 換上的是另一隻（不是同一隻重新縮圖、也不是新的讀不進來退回舊的）：彈出來後打聲招呼。
+    arrived: bool,
 }
 
 /// 某一天在辦公日曆上的樣子（講話系統用）。
@@ -4117,6 +4119,7 @@ impl App {
             start: self.now(),
             target,
             save,
+            arrived: false,
         });
     }
 
@@ -4135,18 +4138,27 @@ impl App {
             Phase::Out if p < 1.0 => Ok(1.0 - theme::ease(theme::MOTION_EASE_IN, p)),
             Phase::Out => {
                 let (target, save) = (t.target.clone(), t.save);
+                let before = self.pack.id.clone();
                 self.swap_pet(&target, save)?;
                 self.transition = Some(Transition {
                     phase: Phase::In,
                     start: now,
                     target,
                     save,
+                    arrived: self.pack.id != before,
                 });
                 Ok(0.0)
             }
             Phase::In if p < 1.0 => Ok(theme::ease(theme::MOTION_SPRING, p).max(0.0)),
             Phase::In => {
+                let arrived = t.arrived;
                 self.transition = None;
+                if arrived {
+                    let ctx = self.talk_ctx(now);
+                    if let Some(say) = self.chatter.arrived(&ctx) {
+                        self.say(say, now);
+                    }
+                }
                 Ok(1.0)
             }
         }

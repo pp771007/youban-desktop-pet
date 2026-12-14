@@ -392,6 +392,17 @@ const RIDING: &[&str] = &[
 ];
 
 /// 自動更新要換新版、桌寵消失十幾秒之前講的：讓人知道牠是去更新、等一下就回來，不是當掉。
+/// 換桌寵：新的那隻彈出來後講的第一句。
+const ARRIVED: &[&str] = &[
+    "換我來陪你囉～",
+    "我來啦！接下來換我陪你喔～",
+    "嘿嘿，輪到我上場了耶～",
+    "被你選到了，好開心喔！",
+    "登場！請多多指教喔～",
+    "換班時間到～交給我吧！",
+];
+/// 換上的這隻有名字時。
+const NAMED_ARRIVED: &[&str] = &["{name}來囉～換我陪你！", "我是{name}，請多多指教喔～"];
 const UPDATE_LEAVING: &[&str] = &[
     "我去換新衣服囉～等我一下下！",
     "要變得更厲害了！馬上回來喔～",
@@ -1200,6 +1211,20 @@ impl Chatter {
         }
     }
 
+    /// 換了一隻桌寵，新的那隻彈出來了：使用者選的，照「講話」設定以外一律講（跟被點一下一樣）。
+    pub fn arrived(&mut self, ctx: &Ctx) -> Option<Say> {
+        if ctx.talk == Talk::Never {
+            return None;
+        }
+        match ctx.name.as_deref() {
+            Some(name) => self.react(NAMED_ARRIVED, None, ctx, true).map(|say| Say {
+                text: say.text.replace(NAME_SLOT, name),
+                ..say
+            }),
+            None => self.react(ARRIVED, None, ctx, true),
+        }
+    }
+
     /// 牠自己拿出便當來吃。
     pub fn bento_start(&mut self, ctx: &Ctx) -> Option<Say> {
         self.remark(BENTO_START, ctx)
@@ -1821,6 +1846,26 @@ mod tests {
             back.text.starts_with("小明，") && WELCOME_BACK.iter().any(|l| back.text.ends_with(l)),
             "{back:?}"
         );
+    }
+
+    #[test]
+    fn a_newly_switched_pet_says_hello_by_its_name() {
+        let clock = at(2026, 11, 23, 10, 0);
+        let mut c = Chatter::new(0.0, 7, greeted(2026, 11, 23), clock);
+        let hello = c.arrived(&ctx(100.0, clock)).unwrap();
+        assert!(
+            ARRIVED.contains(&hello.text.as_str()) && hello.reply,
+            "{hello:?}"
+        );
+        let mut x = ctx(101.0, clock);
+        x.name = Some("圓圓".into());
+        let named = c.arrived(&x).unwrap();
+        assert!(
+            named.text.contains("圓圓") && !named.text.contains(NAME_SLOT),
+            "{named:?}"
+        );
+        x.talk = Talk::Never;
+        assert_eq!(c.arrived(&x), None, "talking turned off");
     }
 
     #[test]
