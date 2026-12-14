@@ -4157,6 +4157,7 @@ impl App {
                 if arrived {
                     let ctx = self.talk_ctx(now);
                     if let Some(say) = self.chatter.arrived(&ctx) {
+                        self.pet.cheer(now);
                         self.say(say, now);
                     }
                 }
