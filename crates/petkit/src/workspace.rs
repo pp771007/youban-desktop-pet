@@ -465,13 +465,23 @@ pub fn terminal_args(tabs: &[Tab], pos: (i32, i32)) -> String {
 }
 
 fn shell_command(t: &Tab) -> String {
+    let (shell, args) = shell_launch(t);
+    if args.is_empty() {
+        return shell.to_owned();
+    }
+    // 分號在 wt 的參數裡是「下一個子命令」，要跳脫。
+    format!("{shell} {}", args.replace(';', "\\;"))
+}
+
+/// 不經過 Windows Terminal、直接開這個分頁的命令列（執行檔, 參數）：沒有 Windows Terminal 的電腦上每個分頁各開一個視窗。
+pub fn shell_launch<'a>(t: &Tab<'a>) -> (&'a str, String) {
     let shell = if t.shell.trim().is_empty() {
         DEFAULT_SHELL
     } else {
         t.shell.trim()
     };
     let Some(c) = &t.claude else {
-        return shell.to_owned();
+        return (shell, String::new());
     };
     let cmd = file_name(shell) == CMD_SHELL;
     let mut words = vec![CLAUDE_CMD.to_owned()];
@@ -484,12 +494,11 @@ fn shell_command(t: &Tab) -> String {
             .iter()
             .map(|w| shell_quote(w, cmd)),
     );
-    // 分號在 wt 的參數裡是「下一個子命令」，要跳脫。
-    let claude = words.join(" ").replace(';', "\\;");
+    let claude = words.join(" ");
     if cmd {
-        format!("{shell} /k {claude}")
+        (shell, format!("/k {claude}"))
     } else {
-        format!("{shell} -NoExit -Command {}", quote(&claude))
+        (shell, format!("-NoExit -Command {}", quote(&claude)))
     }
 }
 
@@ -744,6 +753,7 @@ pub struct RunningClaude {
     pub folder: String,
     /// 啟動時間（毫秒），挑最新的那個用。
     pub started: i64,
+    /// 它所在的終端機視窗；VS Code 裡的、背景跑的沒有。
     pub window: Option<i64>,
 }
 
@@ -773,7 +783,7 @@ pub struct RunningShell {
 /// 同一套工作區裡，一個 Claude 只給一項。順序：
 /// 1. 綁著的那場還在跑 → 跟著它（它可能被拖到別的視窗、或變成分頁）。
 /// 2. 綁的視窗裡有同資料夾的 Claude（關掉重開、`/clear` 換了對話）→ 換成那場，有好幾個挑最新的。
-/// 3. 都沒有 → 認領同資料夾、還沒被認領的 Claude 裡最新的（例如重開機後自己手動開的）。
+/// 3. 都沒有 → 認領同資料夾、還沒被認領、開在終端機視窗裡的 Claude 裡最新的（例如重開機後自己手動開的）。
 ///
 /// 固定接某場的項目只做第 1 步，而且比的是它固定的那場。命令列見 `track_shells`。
 /// 不在任何工作區的綁定一併清掉。
@@ -831,12 +841,15 @@ pub fn track(
                 None => {}
             }
         }
+        // 只認領開在終端機視窗裡的：VS Code 裡的、背景跑的 Claude 不是這一項的視窗，
+        // 認領了這一項就被當成已經開著、不會再開。
         let newest = |claimed: &HashSet<u32>, folder: &str, window: Option<i64>| {
             running
                 .iter()
                 .filter(|r| {
                     !claimed.contains(&r.pid)
                         && same_folder(&r.folder, folder)
+                        && r.window.is_some()
                         && (window.is_none() || r.window == window)
                 })
                 .max_by_key(|r| r.started)
@@ -1141,6 +1154,8 @@ pub struct Launch {
     exe: String,
     /// 開出去的那支行程，加上它一路開出來的子孫（父行程結束了也還算）。
     family: HashSet<u32>,
+    /// 開出去之後至少等這麼久（毫秒），才可能算「不在開了」。
+    patience_ms: i64,
 }
 
 impl Launch {
@@ -1149,7 +1164,20 @@ impl Launch {
             at_ms,
             exe: exe.to_lowercase(),
             family: pid.into_iter().collect(),
+            patience_ms: 0,
         }
+    }
+
+    /// 視窗由早就開著的那份程式畫、開的那支馬上結束時（交給已經開著的 Windows Terminal 開新視窗），
+    /// 看行程看不出它還在開：至少等 `ms` 毫秒。
+    pub fn patient(mut self, ms: i64) -> Self {
+        self.patience_ms = ms;
+        self
+    }
+
+    /// 開出去多久了（毫秒）。
+    pub fn age_ms(&self, now_ms: i64) -> i64 {
+        now_ms - self.at_ms
     }
 
     /// 把它開出來的子孫算進來（`procs`：pid →（父行程, 執行檔名）；`started`：行程的建立時間）。
@@ -1188,7 +1216,11 @@ impl Launch {
         procs: &HashMap<u32, (u32, String)>,
         started: &mut impl FnMut(u32) -> Option<i64>,
         everyone: &HashSet<u32>,
+        now_ms: i64,
     ) -> bool {
+        if self.age_ms(now_ms) < self.patience_ms {
+            return true;
+        }
         let family_alive = self
             .family
             .iter()
@@ -1224,8 +1256,19 @@ mod tests {
         Some(if pid >= 100 { 2_000 } else { 500 })
     }
 
+    /// 開出去之後很久（`patient` 等的時間早就過了）才看。
+    const LATER_MS: i64 = 1_000_000;
+
     /// 一次看全部在等的程式，跟核心一樣：先各自算進子孫，再各自判斷。
     fn opening(launches: &mut [&mut Launch], list: &[(u32, u32, &str)]) -> Vec<bool> {
+        opening_at(launches, list, LATER_MS)
+    }
+
+    fn opening_at(
+        launches: &mut [&mut Launch],
+        list: &[(u32, u32, &str)],
+        now_ms: i64,
+    ) -> Vec<bool> {
         let p = procs(list);
         let mut started = started;
         for l in launches.iter_mut() {
@@ -1234,8 +1277,27 @@ mod tests {
         let everyone: HashSet<u32> = launches.iter().flat_map(|l| l.family().clone()).collect();
         launches
             .iter()
-            .map(|l| l.still_opening(&p, &mut started, &everyone))
+            .map(|l| l.still_opening(&p, &mut started, &everyone, now_ms))
             .collect()
+    }
+
+    #[test]
+    fn a_window_handed_to_a_running_program_is_waited_for_a_while() {
+        // wt.exe 把新視窗交給已經開著的 Windows Terminal 就結束了：視窗晚幾秒才畫出來也要等到。
+        let mut handoff = Launch::new(Some(110), 1_000, "windowsterminal.exe").patient(30_000);
+        let existing = [(10, 9, "WindowsTerminal.exe")];
+        assert_eq!(
+            opening_at(&mut [&mut handoff], &existing, 5_000),
+            [true],
+            "the launcher exited but the window can still come"
+        );
+        assert_eq!(
+            opening_at(&mut [&mut handoff], &existing, 31_000),
+            [false],
+            "after the wait it counts as not opening"
+        );
+        let mut plain = Launch::new(Some(111), 1_000, "windowsterminal.exe");
+        assert_eq!(opening_at(&mut [&mut plain], &existing, 5_000), [false]);
     }
 
     #[test]
@@ -1454,6 +1516,33 @@ mod tests {
         let args = terminal_args(&[tab], (0, 0));
         assert!(args.contains("-d \"D:\\.\""), "{args}");
         assert!(args.contains("--append-system-prompt 'a\\;b c'"), "{args}");
+    }
+
+    #[test]
+    fn without_windows_terminal_a_tab_runs_its_shell_directly() {
+        let claude = Tab {
+            folder: "D:\\a",
+            shell: DEFAULT_SHELL,
+            claude: Some(ClaudeRun {
+                args: "--append-system-prompt 'a;b c'",
+                session: Some("aaa"),
+            }),
+        };
+        assert_eq!(
+            shell_launch(&claude),
+            (
+                "powershell.exe",
+                "-NoExit -Command \"claude --resume aaa --append-system-prompt 'a;b c'\""
+                    .to_owned()
+            ),
+            "the semicolon is only escaped for wt"
+        );
+        let plain = Tab {
+            folder: "D:\\a",
+            shell: "",
+            claude: None,
+        };
+        assert_eq!(shell_launch(&plain), (DEFAULT_SHELL, String::new()));
     }
 
     #[test]
@@ -1793,6 +1882,34 @@ mod tests {
         track(&list, &mut state, &r, &[]);
         assert_eq!(state.items["c"].session.as_deref(), Some("newest"));
         assert_eq!(state.items["c"].window, Some(200));
+    }
+
+    #[test]
+    fn an_item_does_not_adopt_a_claude_outside_a_terminal_window() {
+        // VS Code 裡的、背景跑的 Claude：認領了這一項會被當成已經開著，開工作區時就不開它。
+        let list = one(vec![claude("c", "D:\\a", Resume::Latest, Some("old"))]);
+        let mut state = State::default();
+        let headless = RunningClaude {
+            window: None,
+            ..running(1, "headless", "D:\\a", 9, 0)
+        };
+        track(&list, &mut state, &[headless.clone()], &[]);
+        assert!(
+            !state.items.contains_key("c"),
+            "the item stays unbound: {:?}",
+            state.items.get("c")
+        );
+        assert_eq!(
+            resume_target(&list.list[0].items[0], &state, |_, _| true),
+            Some("old"),
+            "it still resumes its own conversation"
+        );
+        assert!(!is_running(
+            &list.list[0].items[0],
+            &state,
+            &[headless],
+            &[]
+        ));
     }
 
     #[test]

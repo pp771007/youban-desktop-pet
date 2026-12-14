@@ -63,6 +63,11 @@ const MENU_PARENT: u32 = 0;
 const MENU_MANAGE: u32 = 99;
 /// 多久看一次每個 Claude 現在在用哪一場（讀幾個小檔、掃一次視窗，很便宜）。
 const TRACK_EVERY: Duration = Duration::from_secs(10);
+/// 下一個終端機最多等上一個的視窗多久（毫秒）。平常一兩秒就出來；剛開機、電腦很忙時會慢到好幾秒。
+const TERMINAL_HOLD_MS: i64 = 10_000;
+/// 終端機視窗至少等多久（毫秒）才算沒開起來：Windows Terminal 已經開著時，`wt.exe` 把新視窗交給它就結束了，
+/// 看行程看不出還在開，視窗又可能晚好幾秒才畫出來。
+const TERMINAL_PATIENCE_MS: i64 = 30_000;
 /// 掃視窗花超過這麼久就在 log 記下每一步各花多久（平常 0.2～0.5 秒；設定程式那邊在等，慢了要查得出卡在哪）。
 const SLOW_CAPTURE: Duration = Duration::from_secs(1);
 /// 開了多久先跳結果框（還沒好的講「還在開」，照樣等）。只管什麼時候講，不管等多久。
@@ -717,6 +722,9 @@ struct Waiting {
     count: usize,
     /// 它那一次的結果框已經跳過了。
     late: bool,
+    /// 直接開的命令列（沒有 Windows Terminal 時）：它的 pid。視窗看主控台掛在誰名下認，
+    /// 不看執行檔：同一種命令列一次開好幾個，新出現的視窗分不出是誰的。
+    console: Option<u32>,
 }
 
 impl Job {
@@ -786,6 +794,7 @@ impl Job {
                     count: 1 + tabs.len(),
                     tabs,
                     late,
+                    console: None,
                 });
                 true
             }
@@ -829,27 +838,78 @@ impl Job {
         match shell_execute(workspace::WT_EXE, &args, "") {
             Ok(pid) => {
                 log!("workspace: launched terminal with {} tab(s)", tabs.len());
+                // 上一個終端機視窗等太久還沒認出來（`step` 不再擋著下一個）：改成跟一般程式一起等，不要丟掉。
+                if let Some(old) = self.terminal.take() {
+                    log!("workspace: still waiting for the previous terminal window");
+                    self.apps.push(old);
+                }
                 self.terminal = Some(Waiting {
                     item: t.owner,
                     before,
                     exe: TERMINAL_EXE.into(),
                     web_app: None,
-                    launch: Launch::new(pid, at, TERMINAL_EXE),
+                    launch: Launch::new(pid, at, TERMINAL_EXE).patient(TERMINAL_PATIENCE_MS),
                     gone: 0,
                     bind: t.tabs.iter().map(|p| p.item.id.clone()).collect(),
                     tabs: Vec::new(),
                     count: t.tabs.len(),
                     late: t.late,
+                    console: None,
                 });
                 true
             }
             Err(e) => {
-                log!("workspace: launch wt failed: {e}");
-                let titles = t.tabs.into_iter().map(|p| p.item.title);
-                if t.late {
-                    self.late_missing.extend(titles);
+                // 沒裝 Windows Terminal（Windows 10 常見）：每個分頁各開一個命令列視窗。
+                log!("workspace: launch wt failed ({e}), opening each tab in its own console");
+                let mut any = false;
+                for (p, tab) in t.tabs.iter().zip(&tabs) {
+                    any |= self.launch_console(&t.owner, p, tab, t.late);
+                }
+                any
+            }
+        }
+    }
+
+    /// 不經過 Windows Terminal，直接開一個分頁的命令列（放在它那個視窗的位置）。回傳有沒有開出去。
+    fn launch_console(&mut self, owner: &Item, p: &PlannedTab, tab: &Tab, late: bool) -> bool {
+        let (shell, args) = workspace::shell_launch(tab);
+        let at = now_ms();
+        let item = Item {
+            left: owner.left,
+            top: owner.top,
+            width: owner.width,
+            height: owner.height,
+            state: owner.state,
+            ..p.item.clone()
+        };
+        match shell_execute(shell, &args, &p.folder) {
+            Ok(Some(pid)) => {
+                log!("workspace: launched {shell} in its own console");
+                let exe = workspace::file_name(shell);
+                self.apps.push(Waiting {
+                    item,
+                    before: HashSet::new(),
+                    launch: Launch::new(Some(pid), at, &exe),
+                    exe,
+                    web_app: None,
+                    gone: 0,
+                    bind: vec![p.item.id.clone()],
+                    tabs: Vec::new(),
+                    count: 1,
+                    late,
+                    console: Some(pid),
+                });
+                true
+            }
+            result => {
+                match result {
+                    Err(e) => log!("workspace: launch {shell} failed: {e}"),
+                    _ => log!("workspace: launched {shell} but got no process"),
+                }
+                if late {
+                    self.late_missing.push(p.item.title.clone());
                 } else {
-                    self.failed.extend(titles);
+                    self.failed.push(p.item.title.clone());
                 }
                 false
             }
@@ -875,12 +935,24 @@ impl Job {
             .chain(self.terminal.iter())
             .flat_map(|w| w.launch.family().iter().copied())
             .collect();
+        let consoles = if self
+            .apps
+            .iter()
+            .chain(self.terminal.iter())
+            .any(|w| w.console.is_some())
+        {
+            console_windows()
+        } else {
+            HashMap::new()
+        };
         let mut look = Look {
             windows,
             procs,
+            consoles: &consoles,
             everyone: &everyone,
             started: &mut started,
             bound: &mut bound,
+            now_ms: now_ms(),
         };
         let mut apps = std::mem::take(&mut self.apps);
         apps.retain_mut(|w| self.watch(w, &mut look));
@@ -891,8 +963,13 @@ impl Job {
             self.terminal = Some(t);
         }
         let gap_passed = self.last_launch.is_none_or(|t| t.elapsed() >= LAUNCH_GAP);
-        let terminal_busy =
-            self.terminal.is_some() && matches!(self.queue.front(), Some(Queued::Terminal(_)));
+        // 下一個終端機等上一個的視窗出現再開（同一支程式的新視窗才分得出是誰的），但最多等 `TERMINAL_HOLD_MS`：
+        // 認不出來的話，後面的終端機永遠不會開。
+        let terminal_busy = self
+            .terminal
+            .as_ref()
+            .is_some_and(|t| t.launch.age_ms(look.now_ms) < TERMINAL_HOLD_MS)
+            && matches!(self.queue.front(), Some(Queued::Terminal(_)));
         let mut launched = None;
         if gap_passed
             && !terminal_busy
@@ -914,12 +991,19 @@ impl Job {
 
     /// 看一個在等的程式；回傳 `false` = 不用再等了（視窗出來搬好了，或程式結束了都沒有視窗）。
     fn watch<F: FnMut(u32) -> Option<i64>>(&mut self, w: &mut Waiting, look: &mut Look<F>) -> bool {
-        let found = look.windows.iter().find(|(h, e)| {
-            workspace::file_name(&e.exe) == w.exe
-                && !w.before.contains(h)
-                && !self.claimed.contains(h)
-                && window_web_app(*h) == w.web_app
-        });
+        let found = match w.console {
+            Some(pid) => look.consoles.get(&pid).and_then(|hwnd| {
+                look.windows
+                    .iter()
+                    .find(|(h, _)| h == hwnd && !self.claimed.contains(h))
+            }),
+            None => look.windows.iter().find(|(h, e)| {
+                workspace::file_name(&e.exe) == w.exe
+                    && !w.before.contains(h)
+                    && !self.claimed.contains(h)
+                    && window_web_app(*h) == w.web_app
+            }),
+        };
         if let Some((h, _)) = found {
             self.claimed.insert(*h);
             if let Some(target) = self.put(*h, &w.item) {
@@ -934,7 +1018,7 @@ impl Job {
             return false;
         }
         if w.launch
-            .still_opening(look.procs, look.started, look.everyone)
+            .still_opening(look.procs, look.started, look.everyone, look.now_ms)
         {
             w.gone = 0;
             return true;
@@ -1039,9 +1123,12 @@ impl Job {
 struct Look<'a, F: FnMut(u32) -> Option<i64>> {
     windows: &'a [(i64, Entry)],
     procs: &'a HashMap<u32, (u32, String)>,
+    /// 主控台所屬的行程 → 它的視窗（`console_windows`）；沒有在等直接開的命令列時是空的。
+    consoles: &'a HashMap<u32, i64>,
     everyone: &'a HashSet<u32>,
     started: &'a mut F,
     bound: &'a mut Vec<(String, i64)>,
+    now_ms: i64,
 }
 
 /// 最多念 `NAMES_IN_REPORT` 個名字，其餘講「等 N 個」。
@@ -1394,7 +1481,8 @@ impl Scan {
                 let mut window = None;
                 for _ in 0..PARENT_DEPTH {
                     if let Some(&w) = consoles.get(&pid) {
-                        window = Some(w);
+                        // VS Code 裡的終端機也有主控台，但不是終端機視窗：當成沒有視窗。
+                        window = is_terminal_window(w).then_some(w);
                         hosts.insert(pid);
                         break;
                     }
