@@ -6,7 +6,6 @@
 
 ROUNDS=${1:-1}
 EXE=${2:-target/debug/Youban.exe}
-STATUS="$LOCALAPPDATA/youban-desktop-pet/status.json"
 # 拎起來放手時抬多高（像素）：要比地面高才會掉。
 LIFT=300
 
@@ -18,10 +17,10 @@ step() {
 }
 drop() {
   # 從牠現在站的地方往上拎，放手讓牠掉下來（座標跟著螢幕配置走，不能寫死）。
-  send '{"cmd":"dumpStatus"}'
-  x=$(grep -o '"x":[-0-9.]*' "$STATUS" | cut -d: -f2)
-  y=$(grep -o '"y":[-0-9.]*' "$STATUS" | cut -d: -f2)
-  y=$(awk "BEGIN { print $y - $LIFT }")
+  # 狀態裡的球、視窗清單也有 x、y，要照 JSON 讀最外層那組。
+  pos=$("$EXE" --status | node -e "let s = ''; process.stdin.on('data', (d) => (s += d)).on('end', () => { const j = JSON.parse(s); console.log(j.x, j.y - $LIFT); });") || exit 1
+  x=${pos% *}
+  y=${pos#* }
   step drop "{\"cmd\":\"drop\",\"x\":$x,\"y\":$y}" 5
 }
 
