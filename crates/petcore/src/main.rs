@@ -241,7 +241,9 @@ fn main() {
             let dpi = arg(3)
                 .and_then(|d| d.parse().ok())
                 .unwrap_or(SNAPSHOT_DEFAULT_DPI);
-            if let Err(e) = preview::frames(&out, dpi, arg(4)) {
+            // 只要挑動作、不挑桌寵時，桌寵那格給空字串。
+            let pet = arg(4).filter(|p| !p.is_empty());
+            if let Err(e) = preview::frames(&out, dpi, pet, arg(5)) {
                 eprintln!("frames failed: {e}");
                 std::process::exit(1);
             }

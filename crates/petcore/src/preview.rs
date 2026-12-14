@@ -496,8 +496,8 @@ fn blit(
     }
 }
 
-/// `pet` 沒給就用預設的那一隻。
-pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
+/// `pet` 沒給就用預設的那一隻；`only` 給了就只輸出名稱含這段字的動作（全部輸出要一分多鐘）。
+pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>, only: Option<&str>) -> Result<()> {
     let config = Config::default();
     let pets_dir = paths::pets_dir().ok_or_else(|| Error::new(E_FAIL, "找不到 pets 資料夾"))?;
     let pack = pack::load(&pets_dir.join(pet.unwrap_or(&config.pet)))
@@ -557,6 +557,9 @@ pub fn frames(out_dir: &Path, dpi: u32, pet: Option<&str>) -> Result<()> {
             .d2d(),
     };
     for script in scripts() {
+        if only.is_some_and(|o| !script.name.contains(o)) {
+            continue;
+        }
         let dir = out_dir.join(script.name);
         fs::create_dir_all(&dir).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
         let mut env = env.clone();
