@@ -1094,12 +1094,11 @@ impl CardPainter {
         let mut rain_cells = Vec::new();
         let mut rain_glyphs = Vec::new();
         let f = self.formats.as_ref().expect("formats ready");
-        let (caption, body_bold, subtitle, title_fmt, button_fmt) = (
+        let (caption, body_bold, subtitle, title_fmt) = (
             f.caption.clone(),
             f.body_bold.clone(),
             f.subtitle.clone(),
             f.title.clone(),
-            f.button.clone(),
         );
         let wrap = |action: CardAction| match zone {
             Zone::Top => Press::Top(action),
@@ -1408,18 +1407,15 @@ impl CardPainter {
                 }
                 mark(top, ty, from, &texts);
                 y = ty.max(tile_rect.bottom);
-                // 擺法跟確認框的鈕一樣：圖示與字底下、靠左，寬度同兩顆並排時的一顆，字長就跟著變寬。
+                // 擺法跟確認框的鈕一樣（`button_row`）：圖示與字底下，一排只有這一顆就佔滿整排。
                 if let Some(label) = link {
-                    let (_, label_w, _) = self.text(label, &button_fmt, inner_w, Some(1.0))?;
-                    let pair_w = (inner_w - theme::SPACE_2 * s) / 2.0;
-                    let w = (label_w + theme::SPACE_4 * s * 2.0).clamp(pair_w, inner_w);
                     let top = y + theme::SPACE_4 * s;
                     let bottom = top + BUTTON_HEIGHT_DIP * s;
                     buttons.push(Button {
                         rect: D2D_RECT_F {
                             left,
                             top,
-                            right: left + w,
+                            right: left + inner_w,
                             bottom,
                         },
                         label: label.clone(),
