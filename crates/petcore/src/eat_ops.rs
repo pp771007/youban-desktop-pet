@@ -453,7 +453,7 @@ pub fn restore(items: &[Eaten]) -> Restored {
                     let _ = std::fs::remove_file(info);
                 }
                 log!("eat: spat back {}", e.original.display());
-                r.back += 1;
+                r.returned.push(e.original.clone());
             }
             Err(err) => {
                 log!("eat: could not spit back {}: {err}", e.original.display());
@@ -649,7 +649,7 @@ mod tests {
         assert_eq!(
             r,
             Restored {
-                back: 1,
+                returned: vec![root.join("kept").join("a.txt")],
                 taken: 0,
                 lost: 0
             }

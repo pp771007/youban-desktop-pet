@@ -72,7 +72,11 @@ pub enum Finished {
     },
     /// 請它關掉，等很久還沒放開。
     NotClosed(Vec<Holder>),
-    Rebooted(bool),
+    /// 排進下次開機吃了沒；`paths` 是要吃的那些。
+    Rebooted {
+        ok: bool,
+        paths: Vec<PathBuf>,
+    },
     Restored(Restored),
     /// 跳了「是否允許」，使用者按了「否」。
     Declined,
@@ -233,13 +237,20 @@ fn force(paths: &[PathBuf], permanent: bool, owner: isize) -> Finished {
 fn reboot(paths: &[PathBuf]) -> Finished {
     if elevation::is_elevated() {
         enable_privileges(&HELPER_PRIVILEGES);
-        return Finished::Rebooted(eat_ops::schedule_reboot(paths));
+        return Finished::Rebooted {
+            ok: eat_ops::schedule_reboot(paths),
+            paths: paths.to_vec(),
+        };
     }
     let args: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-    match helper(REBOOT_FLAG, &args) {
-        Helper::Declined => Finished::Declined,
-        Helper::Failed => Finished::Rebooted(false),
-        Helper::Done(_) => Finished::Rebooted(true),
+    let ok = match helper(REBOOT_FLAG, &args) {
+        Helper::Declined => return Finished::Declined,
+        Helper::Failed => false,
+        Helper::Done(_) => true,
+    };
+    Finished::Rebooted {
+        ok,
+        paths: paths.to_vec(),
     }
 }
 

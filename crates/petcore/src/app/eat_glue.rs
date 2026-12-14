@@ -232,8 +232,8 @@ impl App {
                 let who: Vec<&Holder> = holders.iter().collect();
                 self.eat_note(eat::not_closed_card(&who));
             }
-            Finished::Rebooted(ok) => self.eat_note(if ok {
-                eat::reboot_card()
+            Finished::Rebooted { ok, paths } => self.eat_note(if ok {
+                eat::reboot_card(&paths)
             } else {
                 eat::reboot_failed_card()
             }),

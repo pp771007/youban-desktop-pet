@@ -327,9 +327,10 @@ pub fn outcome(report: &Report, forced: bool) -> (Card, Option<Step>) {
         format!("吃掉 {eaten} 個囉～好飽")
     };
     let restorable = report.eaten.iter().any(|e| e.recycled.is_some());
+    let originals: Vec<PathBuf> = report.eaten.iter().map(|e| e.original.clone()).collect();
     let card = Card::Info {
         title,
-        detail: None,
+        detail: Some(names(&originals)),
         tone: Tone::Success,
         link: restorable.then(|| "吐回來".into()),
     };
@@ -440,8 +441,8 @@ fn next_step(report: &Report, forced: bool) -> (Card, Option<Step>) {
 }
 
 /// 排好下次開機吃。
-pub fn reboot_card() -> Card {
-    Card::success("下次開機就會不見囉～", None)
+pub fn reboot_card(paths: &[PathBuf]) -> Card {
+    Card::success("下次開機就會不見囉～", Some(names(paths)))
 }
 
 pub fn reboot_failed_card() -> Card {
@@ -451,10 +452,11 @@ pub fn reboot_failed_card() -> Card {
     )
 }
 
-/// 吐回來的結果，幾個。直接刪掉的（問過「吐不回來」的）不算在裡面。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// 吐回來的結果。直接刪掉的（問過「吐不回來」的）不算在裡面。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Restored {
-    pub back: usize,
+    /// 放回原處的（原本的路徑）。
+    pub returned: Vec<PathBuf>,
     /// 被吃掉之前的地方已經有同名的東西了，留在回收筒裡。
     pub taken: usize,
     /// 回收筒裡找不到了（被清掉了、使用者自己從回收筒拿回去了）。
@@ -462,9 +464,9 @@ pub struct Restored {
 }
 
 pub fn restored_card(r: Restored) -> Card {
-    let only = r.back + r.taken + r.lost == 1;
-    let rest = if r.back > 0 {
-        format!("（其他 {} 個吐回來囉）", r.back)
+    let only = r.returned.len() + r.taken + r.lost == 1;
+    let rest = if !r.returned.is_empty() {
+        format!("（其他 {} 個吐回來囉）", r.returned.len())
     } else {
         String::new()
     };
@@ -486,7 +488,7 @@ pub fn restored_card(r: Restored) -> Card {
             Some(format!("還在回收筒裡喔{rest}")),
         )
     } else {
-        Card::success("吐回來囉～", None)
+        Card::success("吐回來囉～", Some(names(&r.returned)))
     }
 }
 
@@ -678,6 +680,10 @@ mod tests {
         };
         let (card, step) = outcome(&report, false);
         assert_eq!(title(&card), "吃掉 2 個囉～好飽");
+        assert!(
+            matches!(&card, Card::Info { detail: Some(d), .. } if d == "x.txt、x.txt"),
+            "names what was eaten, like the card that asked: {card:?}"
+        );
         assert_eq!(step, Some(Step::Restore));
 
         let report = Report {
