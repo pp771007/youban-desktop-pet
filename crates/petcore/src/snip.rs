@@ -9,6 +9,16 @@
 //!   右鍵：選好了是重選，還沒選是取消；Esc 取消。
 //! - 選好之後可以在上面標註（`snip_mark`）：Ctrl+Z 復原、Ctrl+Y 重做；複製、存檔、釘起來的都是標註過的圖。
 //!
+//! 左鍵先在 `Snip::sort_press` 分好是點、拖還是點兩下，後面各功能照分好的處理（加新的滑鼠操作先對這張表）：
+//! - 點一下：按下到放開移動不超過 `DRAG_THRESHOLD_PX`；超過是拖。
+//! - 點兩下：兩下都是點才算（Windows 第一下拖過也報雙擊，這裡當成再按一次）。工具列上連點是按兩次。
+//!   - 文字標註上：回去改字。
+//!   - 其他：第一下畫出來的點、編號、剛開始打的字收回去，什麼都不選（不然拿著畫筆每點一下都留下一個
+//!     選著的點，永遠在編輯）。再看第一下按下去之前：
+//!     - 選著標註或正在打字（在編輯）：到這裡就好，是放開；要再點兩下才複製（手滑連點不會把整個畫面複製掉關了）。
+//!     - 不然框裡是複製，拿著工具也一樣。還沒選好時第一下選好視窗，第二下直接複製。
+//!   - 畫筆類畫好不選著（`Kind::is_pen`），所以拿著畫筆點兩下就是複製，第一下點出來的點馬上畫、複製前收回。
+//!
 //! 框選的規則（`Selector`）不碰視窗，可以直接測；畫面在 `snip_paint`。
 
 use petkit::config::Area;
@@ -165,6 +175,62 @@ fn turned_cursor(grip: Grip, angle: f32) -> PCWSTR {
         1 => IDC_SIZENWSE,
         2 => IDC_SIZENS,
         _ => IDC_SIZENESW,
+    }
+}
+
+/// 從 `a` 移到 `b` 算拖了（不然還是點一下）。
+fn beyond_drag(a: (i32, i32), b: (i32, i32)) -> bool {
+    (b.0 - a.0).abs() > DRAG_THRESHOLD_PX || (b.1 - a.1).abs() > DRAG_THRESHOLD_PX
+}
+
+/// 左鍵最近一次按下（見檔頭的點、拖、點兩下）：點兩下時拿來決定第二下算什麼、收回第一下畫的。
+#[derive(Debug, Default)]
+struct Press {
+    at: (i32, i32),
+    held: bool,
+    dragged: bool,
+    /// 按下去之前在編輯（`Annotator::editing`）。
+    editing: bool,
+    /// 這一下畫出一個標註（畫筆的點、編號）。
+    added: bool,
+}
+
+/// 點兩下的第二下算什麼（文字上改字另外先看）。
+#[derive(Debug, PartialEq, Eq)]
+enum Second {
+    /// 不算點兩下：當成再按一次。
+    Press,
+    /// 編輯中：收回第一下畫的就好（結果是放開）。
+    Ignore,
+    /// 交給框選（框裡是複製）。
+    Confirm,
+}
+
+impl Press {
+    fn down(at: (i32, i32), editing: bool) -> Self {
+        Self {
+            at,
+            held: true,
+            dragged: false,
+            editing,
+            added: false,
+        }
+    }
+
+    fn moved(&mut self, to: (i32, i32)) {
+        if self.held && beyond_drag(self.at, to) {
+            self.dragged = true;
+        }
+    }
+
+    fn second(&self, on_toolbar: bool) -> Second {
+        if self.dragged || on_toolbar {
+            Second::Press
+        } else if self.editing {
+            Second::Ignore
+        } else {
+            Second::Confirm
+        }
     }
 }
 
@@ -405,9 +471,7 @@ impl Selector {
             self.level = 0;
         }
         match self.stage {
-            Stage::Choosing { press: Some(p) }
-                if (x - p.0).abs() > DRAG_THRESHOLD_PX || (y - p.1).abs() > DRAG_THRESHOLD_PX =>
-            {
+            Stage::Choosing { press: Some(p) } if beyond_drag(p, (x, y)) => {
                 self.stage = Stage::Dragging { anchor: p };
             }
             Stage::Adjusting { grip, start, from } => {
@@ -638,6 +702,7 @@ pub struct Snip {
     hex: bool,
     hover_tool: Option<Tool>,
     pressed_tool: Option<Tool>,
+    press: Press,
     /// 游標停在選著的標註的哪個拉點上。
     hover_grip: Option<Handle>,
     /// 工具列被拖到哪：拖的時候是對哪個框（框改了就回到框旁邊）、平移多少。
@@ -747,6 +812,7 @@ impl Snip {
             hex: true,
             hover_tool: None,
             pressed_tool: None,
+            press: Press::default(),
             hover_grip: None,
             toolbar_moved: None,
             toolbar_drag: None,
@@ -832,7 +898,29 @@ impl Snip {
         self.annotator.tool.is_some() && self.selector.is_selected()
     }
 
+    /// 左鍵分成點、拖、點兩下（見檔頭）：不算點兩下的雙擊換成按下，順便記下這次按下。
+    fn sort_press(&mut self, input: SnipInput) -> SnipInput {
+        let input = match input {
+            SnipInput::DoubleClick(x, y, held)
+                if self.press.second(self.tool_at(x, y).is_some()) == Second::Press =>
+            {
+                SnipInput::Down(x, y, held)
+            }
+            other => other,
+        };
+        match input {
+            SnipInput::Down(x, y, _) => {
+                self.press = Press::down((x, y), self.annotator.editing());
+            }
+            SnipInput::Move(x, y, _) => self.press.moved((x, y)),
+            SnipInput::Up(..) => self.press.held = false,
+            _ => {}
+        }
+        input
+    }
+
     pub fn input(&mut self, input: SnipInput) -> Result<Option<Outcome>> {
+        let input = self.sort_press(input);
         let marking = self.marking();
         let action = match input {
             SnipInput::Paint => None,
@@ -908,9 +996,7 @@ impl Snip {
                 None
             }
             // 按在選著的標註的拉點上：拉它的寬高、頭尾，或轉它。
-            SnipInput::Down(x, y, _) | SnipInput::DoubleClick(x, y, _)
-                if self.grip_at(x, y).is_some() =>
-            {
+            SnipInput::Down(x, y, _) if self.grip_at(x, y).is_some() => {
                 let grip = self.grip_at(x, y).expect("checked");
                 self.annotator.grab_grip(grip, (x as f32, y as f32));
                 unsafe {
@@ -918,26 +1004,12 @@ impl Snip {
                 }
                 None
             }
-            // 點到選得到的標註：選起來搬；在文字上連點兩下是回去改字。
+            // 點到選得到的標註：選起來搬。
             SnipInput::Down(x, y, held) if self.over_mark_at(x, y, held) => {
                 self.grab_mark(x, y);
                 None
             }
-            SnipInput::DoubleClick(x, y, held) if self.over_mark_at(x, y, held) => {
-                let p = (x as f32, y as f32);
-                let scale = self.scale_at(x, y);
-                if !self
-                    .annotator
-                    .edit_text_at(p, MARK_SLACK_DIP * scale, scale)
-                {
-                    self.grab_mark(x, y);
-                }
-                None
-            }
-            // 雙擊的第二下取代了按下：畫畫時連點兩下也要算兩筆。
-            SnipInput::Down(x, y, _) | SnipInput::DoubleClick(x, y, _)
-                if marking && self.tool_at(x, y).is_none() =>
-            {
+            SnipInput::Down(x, y, _) if marking && self.tool_at(x, y).is_none() => {
                 self.annotator
                     .down((x as f32, y as f32), self.scale_at(x, y));
                 unsafe {
@@ -1001,7 +1073,7 @@ impl Snip {
                         self.annotator.moved(p, held.shift);
                         self.annotator
                             .refresh_mosaic(&self.shot.image, &mut self.mosaic);
-                        self.annotator.up(p, held.shift);
+                        self.press.added = self.annotator.up(p, held.shift);
                         None
                     }
                     None => {
@@ -1010,10 +1082,25 @@ impl Snip {
                     }
                 }
             }
-            SnipInput::DoubleClick(x, y, _) => match self.tool_at(x, y) {
-                Some(_) => None,
-                None => self.selector.double_click(x, y),
-            },
+            // 真的點兩下（不算的在 `sort_press` 換成按下了），見檔頭。
+            SnipInput::DoubleClick(x, y, held) => {
+                let scale = self.scale_at(x, y);
+                let on_text = self.over_mark_at(x, y, held)
+                    && self.annotator.edit_text_at(
+                        (x as f32, y as f32),
+                        MARK_SLACK_DIP * scale,
+                        scale,
+                    );
+                if on_text {
+                    None
+                } else {
+                    self.annotator.take_back(self.press.added);
+                    match self.press.second(false) {
+                        Second::Ignore => None,
+                        Second::Confirm | Second::Press => self.selector.double_click(x, y),
+                    }
+                }
+            }
             SnipInput::RightClick => {
                 if self.annotator.back() {
                     None
@@ -1829,5 +1916,25 @@ mod tests {
         assert_eq!(s.double_click(200, 200), Some(Action::Copy));
         assert_eq!(s.key(VK_RETURN, false, false), Some(Action::Copy));
         assert_eq!(s.key(VK_S, true, false), Some(Action::Save));
+    }
+
+    /// 點一下再點：`Press` 記下第一下，回傳第二下算什麼。
+    fn second_after(editing: bool, wobble: i32, on_toolbar: bool) -> Second {
+        let mut p = Press::down((100, 100), editing);
+        p.moved((100 + wobble, 100));
+        p.held = false;
+        p.second(on_toolbar)
+    }
+
+    #[test]
+    fn double_clicking_copies_unless_editing_and_never_draws_twice() {
+        assert_eq!(second_after(true, 2, false), Second::Ignore);
+        assert_eq!(second_after(false, 2, false), Second::Confirm);
+    }
+
+    #[test]
+    fn a_drag_then_a_quick_press_or_two_clicks_on_the_toolbar_are_two_presses() {
+        assert_eq!(second_after(false, 30, false), Second::Press);
+        assert_eq!(second_after(true, 0, true), Second::Press);
     }
 }

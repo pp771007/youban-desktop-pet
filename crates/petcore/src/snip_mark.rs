@@ -9,7 +9,7 @@
 //! 放大鏡：拉出一個圓，裡面是圓心附近放大的樣子。步驟編號：點一下放一個 1、2、3…（拖著可以挪位置）。
 //! 文字：點一下開始打（輸入法組字中的字畫在原地），Enter、Esc 或點別的地方打完；只有一行。
 //!
-//! 剛畫好的標註直接是選著的；之前畫的點一下選起來（游標停上去先圍一圈虛線）。
+//! 剛畫好的標註直接是選著的（畫筆類不選，`Kind::is_pen`）；之前畫的點一下選起來（游標停上去先圍一圈虛線）。
 //! 選著的：拖著搬、Delete 刪、調粗細、點顏色（文字還有樣子）就改它；
 //! 框形的（框、圈、馬賽克、模糊、聚光燈、放大鏡）與畫筆、螢光筆四角四邊有拉點，拖著改寬高（畫筆照比例縮放）；
 //! 直線、箭頭兩端各一個拉點（按著 Shift 鎖 45 度）。框、圈、直線、箭頭、畫筆、螢光筆、文字上面多一個旋轉鈕，
@@ -67,6 +67,12 @@ pub const KINDS: [Kind; KIND_COUNT] = [
 ];
 
 impl Kind {
+    /// 畫筆類（筆、螢光筆）：畫好不選著、拿著它也選不到別的（筆畫很密，一選就畫不下去）。
+    /// 所以拿著畫筆不會在編輯，點兩下就是複製（`snip` 檔頭）。
+    pub fn is_pen(self) -> bool {
+        matches!(self, Kind::Pen | Kind::Marker)
+    }
+
     /// 有顏色可以選（馬賽克、模糊的顏色來自底下的畫面，聚光燈是變暗）。
     pub fn has_color(self) -> bool {
         !matches!(self, Kind::Mosaic | Kind::Blur | Kind::Spotlight)
@@ -657,11 +663,11 @@ impl Annotator {
         }
     }
 
-    /// 放開：夠大的留下來（畫筆點一下也算，是一個點）。
-    pub fn up(&mut self, p: Point, shift: bool) {
+    /// 放開：夠大的留下來（畫筆點一下也算，是一個點），有留下來回傳 `true`。
+    pub fn up(&mut self, p: Point, shift: bool) -> bool {
         self.moved(p, shift);
         let Some(m) = self.drawing.take() else {
-            return;
+            return false;
         };
         let big = |a: Point, b: Point| {
             (a.0 - b.0).abs() >= MIN_SHAPE_PX && (a.1 - b.1).abs() >= MIN_SHAPE_PX
@@ -681,6 +687,24 @@ impl Annotator {
         if keep {
             self.add(m);
         }
+        keep
+    }
+
+    /// 點兩下（見 `snip` 檔頭）：收回第一下畫出來的標註（`added`）、剛開始打的字，什麼都不選。
+    pub fn take_back(&mut self, added: bool) {
+        if self
+            .typing
+            .as_ref()
+            .is_some_and(|t| t.replaces.is_none() && t.line.is_empty())
+        {
+            self.typing = None;
+        }
+        if added && let Some(prev) = self.past.pop() {
+            self.marks = prev;
+        }
+        self.selected = None;
+        self.hovered = None;
+        self.amount_edit = None;
     }
 
     /// 正在拉（或正在搬）的馬賽克、模糊、放大鏡照新的位置重算。
@@ -803,7 +827,7 @@ impl Annotator {
     fn grabbable(&self, m: &Mark) -> bool {
         match self.tool {
             None => true,
-            Some(Kind::Pen | Kind::Marker) => false,
+            Some(k) if k.is_pen() => false,
             Some(k) => m.kind() == k,
         }
     }
@@ -955,6 +979,11 @@ impl Annotator {
 
     pub fn has_selection(&self) -> bool {
         self.selected.is_some()
+    }
+
+    /// 在編輯：選著標註或正在打字（只拿著工具不算）。這時點兩下不複製（見 `snip` 檔頭）。
+    pub fn editing(&self) -> bool {
+        self.selected.is_some() || self.typing.is_some()
     }
 
     pub fn deselect(&mut self) {
@@ -1153,10 +1182,11 @@ impl Annotator {
         self.drawing = None;
     }
 
-    /// 畫好一筆：留下來並選著它，工具列第二排、拉點馬上對著它（不用再點一下才能調）。
+    /// 畫好一筆：留下來並選著它，工具列第二排、拉點馬上對著它（不用再點一下才能調）。畫筆類不選。
     fn add(&mut self, m: Mark) {
+        let pen = m.kind().is_pen();
         self.change(|marks| marks.push(m));
-        self.selected = Some(self.marks.len() - 1);
+        self.selected = (!pen).then(|| self.marks.len() - 1);
     }
 }
 
@@ -1956,6 +1986,43 @@ mod tests {
     }
 
     #[test]
+    fn holding_a_tool_is_not_editing_but_a_selected_mark_is() {
+        let mut a = picked(Kind::Rect);
+        assert!(!a.editing());
+        a.down((10.0, 10.0), 1.0);
+        a.up((60.0, 60.0), false);
+        assert!(a.editing());
+        a.down((300.0, 300.0), 1.0);
+        a.up((300.0, 300.0), false);
+        assert!(!a.editing(), "clicking off it lets go");
+    }
+
+    #[test]
+    fn taking_back_a_click_removes_its_number_or_new_text() {
+        let mut a = picked(Kind::Pen);
+        a.down((10.0, 10.0), 1.0);
+        a.up((60.0, 60.0), false);
+        a.down((200.0, 200.0), 1.0);
+        let added = a.up((200.0, 200.0), false);
+        a.take_back(added);
+        assert!(!a.editing(), "a pen's dot must not keep it editing forever");
+
+        let mut a = picked(Kind::Step);
+        a.down((10.0, 10.0), 1.0);
+        a.up((60.0, 60.0), false);
+        a.down((200.0, 200.0), 1.0);
+        let added = a.up((200.0, 200.0), false);
+        a.take_back(added);
+        assert_eq!(a.marks().count(), 1);
+
+        a.pick(Kind::Text);
+        a.down((300.0, 300.0), 1.0);
+        a.take_back(false);
+        assert!(a.typing().is_none());
+        assert_eq!(a.marks().count(), 1);
+    }
+
+    #[test]
     fn changing_the_amount_while_drawing_changes_the_mark_being_drawn() {
         let mut a = picked(Kind::Line);
         a.down((0.0, 0.0), 1.0);
@@ -2339,7 +2406,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_with_a_shape_tool_leaves_nothing_but_the_pen_leaves_a_dot() {
+    fn a_click_with_a_shape_tool_leaves_nothing_but_the_pen_leaves_a_dot_without_a_frame() {
         let mut a = picked(Kind::Arrow);
         drag(&mut a, (10.0, 10.0), (11.0, 10.0));
         assert!(a.is_empty());
@@ -2347,6 +2414,7 @@ mod tests {
         a.down((10.0, 10.0), 1.0);
         a.up((10.0, 10.0), false);
         assert_eq!(a.marks().count(), 1);
+        assert!(!a.editing(), "pen marks come without a frame");
     }
 
     #[test]
