@@ -215,29 +215,35 @@ impl Tool {
         }
     }
 
-    /// 滑過去浮出的名稱與按鍵（沒有按鍵就只有名稱）。`kind` 是手上的工具（粗細的名稱跟著它）。
-    fn tip(self, pin_key: Option<&str>, kind: Option<Kind>) -> (&'static str, Option<String>) {
+    /// 滑過去浮出的名稱與做得到同一件事的按鍵、滑鼠操作（一個一顆鍵帽，沒有就只有名稱）。
+    /// `kind` 是手上的工具（粗細的名稱跟著它）。
+    fn tip(self, pin_key: Option<&str>, kind: Option<Kind>) -> (&'static str, Vec<String>) {
+        let keys = |ks: &[&str]| ks.iter().map(|k| k.to_string()).collect();
         match self {
-            Tool::Move => ("拖著移動工具列", None),
-            Tool::Mark(k) => (kind_name(k), Some(k.key().to_string())),
-            Tool::Undo => ("復原", Some("Ctrl+Z".into())),
-            Tool::Redo => ("重做", Some("Ctrl+Y".into())),
-            Tool::Pin => ("釘在螢幕上", pin_key.map(str::to_owned)),
-            Tool::QuickSave => ("快速存檔", Some("Ctrl+Shift+S".into())),
-            Tool::Save => ("選地方存檔", Some("Ctrl+S".into())),
-            Tool::Cancel => ("取消", Some("Esc".into())),
-            Tool::Copy => ("複製", Some("Enter".into())),
-            Tool::Oval(false) => ("方形", None),
-            Tool::Oval(true) => ("橢圓", None),
-            Tool::Less => (amount_names(kind)[0], None),
-            Tool::More => (amount_names(kind)[1], None),
-            Tool::Slider => (amount_names(kind)[2], None),
-            Tool::Amount => (amount_names(kind)[3], None),
-            Tool::Color(i) => (COLOR_NAMES[i], None),
-            Tool::Custom => ("自訂顏色", None),
+            Tool::Move => ("拖著移動工具列", vec![]),
+            Tool::Mark(k) => (kind_name(k), vec![k.key().to_string()]),
+            Tool::Undo => ("復原", keys(&["Ctrl+Z"])),
+            Tool::Redo => ("重做", keys(&["Ctrl+Y"])),
+            Tool::Pin => (
+                "釘在螢幕上",
+                pin_key.into_iter().map(str::to_owned).collect(),
+            ),
+            Tool::QuickSave => ("快速存檔", keys(&["Ctrl+Shift+S"])),
+            Tool::Save => ("選地方存檔", keys(&["Ctrl+S"])),
+            Tool::Cancel => ("取消", keys(&["Esc"])),
+            // 點兩下複製見檔頭（`snip.rs`）的點、拖、點兩下。
+            Tool::Copy => ("複製", keys(&["Enter", "點兩下"])),
+            Tool::Oval(false) => ("方形", vec![]),
+            Tool::Oval(true) => ("橢圓", vec![]),
+            Tool::Less => (amount_names(kind)[0], vec![]),
+            Tool::More => (amount_names(kind)[1], vec![]),
+            Tool::Slider => (amount_names(kind)[2], vec![]),
+            Tool::Amount => (amount_names(kind)[3], vec![]),
+            Tool::Color(i) => (COLOR_NAMES[i], vec![]),
+            Tool::Custom => ("自訂顏色", vec![]),
             Tool::Look(l) => (
                 LOOK_NAMES[TEXT_LOOKS.iter().position(|&x| x == l).unwrap_or(0)],
-                None,
+                vec![],
             ),
         }
     }
@@ -1092,13 +1098,17 @@ impl SnipPainter {
             return Ok(());
         };
         let s = scene.scale;
-        let (name, key) = tool.tip(scene.pin_key, scene.annotator.style_kind());
+        let (name, keys) = tool.tip(scene.pin_key, scene.annotator.style_kind());
         let (name_layout, nw, nh) = self.text(name, s)?;
-        let key_layout = key.map(|k| self.key_text(&k, s)).transpose()?;
+        let key_layouts = keys
+            .iter()
+            .map(|k| self.key_text(k, s))
+            .collect::<Result<Vec<_>>>()?;
         let (px, py) = (LABEL_PAD_X_DIP * s, LABEL_PAD_Y_DIP * s);
-        let key_w = key_layout.as_ref().map_or(0.0, |(_, kw, kh)| {
-            CUE_GAP_DIP * s + keycap_size(*kw, *kh, s).0
-        });
+        let key_w: f32 = key_layouts
+            .iter()
+            .map(|(_, kw, kh)| CUE_GAP_DIP * s + keycap_size(*kw, *kh, s).0)
+            .sum();
         let line = nh + 2.0 * KEYCAP_PAD_Y_DIP * s;
         let (bw, bh) = (nw + key_w + 2.0 * px, line + 2.0 * py);
         let row = &scene.toolbar[ri];
@@ -1133,9 +1143,10 @@ impl SnipPainter {
                 &brush,
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
-            if let Some((layout, kw, kh)) = &key_layout {
-                let x = left + px + nw + CUE_GAP_DIP * s;
-                self.keycap(rt, layout, *kw, *kh, x, cy, s, WHITE);
+            let mut x = left + px + nw;
+            for (layout, kw, kh) in &key_layouts {
+                x += CUE_GAP_DIP * s;
+                x += self.keycap(rt, layout, *kw, *kh, x, cy, s, WHITE);
             }
         }
         Ok(())
