@@ -160,8 +160,21 @@ const FPS_HIDDEN: u32 = 2;
 const COPIED_SECS: f64 = 2.0;
 /// 滑鼠穿透時多久看一次 Ctrl：0.1 秒內有反應就像是馬上（Nielsen, Response Times: The 3 Important Limits）。
 const CTRL_POLL_MS: u32 = 50;
-/// 這幾顆按著時不切回穿透：拖到一半、右鍵還沒放就放開 Ctrl，放開那一下會落到後面的視窗。
+/// 這幾顆按著時穿透不切換（`wants_through`）。
 const MOUSE_BUTTONS: [VIRTUAL_KEY; 3] = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON];
+
+/// 桌寵這一刻該不該讓滑鼠穿過（`setting` = 設定開著，`now` = 現在是不是穿透）。
+/// 滑鼠鍵按著時兩個方向都不切：拖到一半放開 Ctrl，放開那一下會落到後面的視窗；
+/// 從別處拖檔案過來時按 Ctrl（複製），牠會突然接得住、把檔案吃掉。
+fn wants_through(setting: bool, ctrl: bool, button: bool, now: bool) -> bool {
+    if !setting {
+        false
+    } else if button {
+        now
+    } else {
+        !ctrl
+    }
+}
 /// 多久重新找一次可以站的視窗頂端、多久看一次有沒有全螢幕程式。
 const PLATFORM_SCAN_SECS: f64 = 0.25;
 const BUSY_CHECK_SECS: f64 = 0.5;
@@ -3804,13 +3817,12 @@ impl App {
     /// 滑鼠穿透（`Config::click_through`）：按住 Ctrl 時接得住滑鼠，放開就穿透。
     fn sync_pet_through(&mut self) {
         let held = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0;
-        let through = if !self.config.click_through || held(VK_CONTROL) {
-            false
-        } else if MOUSE_BUTTONS.into_iter().any(held) {
-            self.pet_through
-        } else {
-            true
-        };
+        let through = wants_through(
+            self.config.click_through,
+            held(VK_CONTROL),
+            MOUSE_BUTTONS.into_iter().any(held),
+            self.pet_through,
+        );
         if through == self.pet_through {
             return;
         }
@@ -4759,6 +4771,11 @@ mod tests {
     fn bubble_rises_with_poses_taller_than_standing() {
         assert_eq!(bubble_head_height(100.0, 1.82), 182.0, "海豚立起來說話");
         assert_eq!(bubble_head_height(100.0, 0.55), 100.0, "睡覺時泡泡不往下掉");
+    }
+
+    #[test]
+    fn pressing_ctrl_mid_drag_does_not_make_the_pet_catch_the_drop() {
+        assert!(wants_through(true, true, true, true));
     }
 
     #[test]
