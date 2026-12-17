@@ -1411,7 +1411,7 @@ function renderBehavior() {
       settingRow('全螢幕時躲起來', configSwitch('hideInFullscreen', '全螢幕時躲起來')))),
     subSection('不擋路', h('div', { class: 'card' },
       settingRow('透明度', segmented(state.petOpacityChoices, state.config.petOpacity, (v) => set('petOpacity', v))),
-      settingRow('滑鼠穿透', configSwitch('clickThrough', '滑鼠穿透'), '按住 Ctrl 就點得到牠'))),
+      settingRow('滑鼠穿透', configSwitch('clickThrough', '滑鼠穿透'), state.clickThroughHint))),
   ];
 }
 
@@ -2911,6 +2911,7 @@ async function main() {
   state.reminderTab = initialPage === 'reminders' || initialPage === ADD_REMINDER_PAGE ? DEFAULT_REMINDER_TAB : loadReminderTab();
   state.sizes = constants.sizes;
   state.petOpacityChoices = constants.petOpacityChoices;
+  state.clickThroughHint = constants.clickThroughHint;
   state.defaultPet = constants.defaultPet;
   state.lunarMonths = constants.lunarMonths;
   state.lunarDays = constants.lunarDays;

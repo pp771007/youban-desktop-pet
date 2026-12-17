@@ -128,6 +128,7 @@ fn constants() -> serde_json::Value {
     serde_json::json!({
         "sizes": petkit::config::SIZE_CHOICES_DIP,
         "petOpacityChoices": petkit::config::PET_OPACITY_CHOICES,
+        "clickThroughHint": petkit::config::CLICK_THROUGH_HINT,
         // 刪掉正在用的那隻下載的圖時，換回這隻（它的圖跟著程式發）。
         "defaultPet": petkit::config::DEFAULT_PET,
         "version": env!("CARGO_PKG_VERSION"),

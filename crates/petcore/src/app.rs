@@ -9,8 +9,8 @@ use std::time::{Instant, SystemTime};
 
 use petkit::companion::{self, CompanionFile};
 use petkit::config::{
-    Activity, Area, Config, Countdown as CountdownMode, PET_OPACITY_CHOICES, Roam, Talk, load_json,
-    write_atomic,
+    Activity, Area, CLICK_THROUGH_HINT, Config, Countdown as CountdownMode, PET_OPACITY_CHOICES,
+    Roam, Talk, load_json, write_atomic,
 };
 use petkit::focus_status::FocusStatus;
 use petkit::ipc;
@@ -2481,7 +2481,8 @@ impl App {
                 checked: self.config.click_through,
                 children: Vec::new(),
                 beside: false,
-                key: None,
+                // 開著時多半是按住 Ctrl 點進來的，關著時也先講：打開之後就點不到牠了。
+                key: Some(CLICK_THROUGH_HINT.into()),
             }),
             Entry::Header("透明度".into()),
         ];

@@ -1074,27 +1074,30 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Item::entry(32, "丟球", Icon::Ball),
     ];
     // 「不擋路」那一層：穿透開著、透明度選在「半透明」。
-    let choice = |id: u32, label: &str, icon: Option<Icon>, checked: bool| {
-        Entry::Item(Item {
-            id,
-            label: label.into(),
-            icon,
-            picture: None,
-            checked,
-            children: Vec::new(),
-            beside: false,
-            key: None,
-        })
+    let choice = |id: u32, label: &str, icon: Option<Icon>, checked: bool| Item {
+        id,
+        label: label.into(),
+        icon,
+        picture: None,
+        checked,
+        children: Vec::new(),
+        beside: false,
+        key: None,
     };
     /// 截圖裡選著的那檔。
     const SHOWN_OPACITY: u32 = 45;
     let mut unblock = vec![
         Item::entry(20, "隱藏桌寵", Icon::EyeOff),
-        choice(52, "滑鼠穿透", Some(Icon::ClickThrough), true),
+        Entry::Item(Item {
+            key: Some(petkit::config::CLICK_THROUGH_HINT.into()),
+            ..choice(52, "滑鼠穿透", Some(Icon::ClickThrough), true)
+        }),
         Entry::Header("透明度".into()),
     ];
     unblock.extend(petkit::config::PET_OPACITY_CHOICES.iter().enumerate().map(
-        |(i, &(percent, label))| choice(60 + i as u32, label, None, percent == SHOWN_OPACITY),
+        |(i, &(percent, label))| {
+            Entry::Item(choice(60 + i as u32, label, None, percent == SHOWN_OPACITY))
+        },
     ));
     // 功能全開：天氣、視窗歸位是名稱加一排小按鈕。
     let main = vec![

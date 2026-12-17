@@ -57,6 +57,8 @@ pub const DEFAULT_PET: &str = "capybara";
 pub const DEFAULT_SIZE_DIP: u32 = 128;
 /// 設定畫面的三種大小。
 pub const SIZE_CHOICES_DIP: [u32; 3] = [96, DEFAULT_SIZE_DIP, 176];
+/// 滑鼠穿透時怎麼點到牠（設定頁那一項底下、右鍵選單那一行右邊共用）。
+pub const CLICK_THROUGH_HINT: &str = "按住 Ctrl 就點得到牠";
 /// 桌寵不透明度（%）與它的名稱（設定頁、右鍵選單共用），第一個是預設。
 /// 最淡那檔還看得出牠在哪：淡到看不見就找不到牠了。
 pub const PET_OPACITY_CHOICES: [(u32, &str); 4] = [
