@@ -57,6 +57,11 @@ pub const DEFAULT_PET: &str = "capybara";
 pub const DEFAULT_SIZE_DIP: u32 = 128;
 /// 設定畫面的三種大小。
 pub const SIZE_CHOICES_DIP: [u32; 3] = [96, DEFAULT_SIZE_DIP, 176];
+/// 「不擋路」這一組：設定頁那一段與右鍵選單那一層同名、同順序（穿透、透明度、活潑程度）。
+pub const UNBLOCK_TITLE: &str = "不擋路";
+pub const CLICK_THROUGH_LABEL: &str = "滑鼠穿透";
+pub const OPACITY_LABEL: &str = "透明度";
+pub const ACTIVITY_LABEL: &str = "活潑程度";
 /// 滑鼠穿透時怎麼點到牠（設定頁那一項底下、右鍵選單那一行右邊共用）。
 pub const CLICK_THROUGH_HINT: &str = "按住 Ctrl 就點得到牠";
 /// 桌寵不透明度（%）與它的名稱（設定頁、右鍵選單共用），第一個是預設。

@@ -267,7 +267,7 @@ for (const scheme of ['light', 'dark']) {
     await nameBox().press('Enter');
     await page.locator('.pet-card', { hasText: '圓圓' }).waitFor();
     check(await page.evaluate(() => window.__mock.config.petNames?.['capybara-side']) === '圓圓' && await page.locator('#brand-name').innerText() === '圓圓', 'naming the pet writes config and shows the name');
-    if (shotDir) await page.locator('.section', { hasText: '活潑程度' }).screenshot({ path: path.join(shotDir, `settings-pet-name-${scheme}.png`) });
+    if (shotDir) await page.locator('.section', { hasText: '怎麼叫你' }).screenshot({ path: path.join(shotDir, `settings-pet-name-${scheme}.png`) });
     if (shotDir) await page.locator('.pet-grid').screenshot({ path: path.join(shotDir, `pets-grid-${scheme}.png`) });
     await nameBox().fill('');
     await nameBox().press('Enter');

@@ -9,8 +9,9 @@ use std::time::{Instant, SystemTime};
 
 use petkit::companion::{self, CompanionFile};
 use petkit::config::{
-    Activity, Area, CLICK_THROUGH_HINT, Config, Countdown as CountdownMode, PET_OPACITY_CHOICES,
-    Roam, Talk, load_json, write_atomic,
+    ACTIVITY_LABEL, Activity, Area, CLICK_THROUGH_HINT, CLICK_THROUGH_LABEL, Config,
+    Countdown as CountdownMode, OPACITY_LABEL, PET_OPACITY_CHOICES, Roam, Talk, UNBLOCK_TITLE,
+    load_json, write_atomic,
 };
 use petkit::focus_status::FocusStatus;
 use petkit::ipc;
@@ -1645,7 +1646,7 @@ pub(crate) fn unblock_entries(config: &Config) -> Vec<Entry> {
         ),
         Entry::Item(Item {
             id: MENU_CLICK_THROUGH,
-            label: "滑鼠穿透".into(),
+            label: CLICK_THROUGH_LABEL.into(),
             icon: Some(Icon::ClickThrough),
             picture: None,
             checked: config.click_through,
@@ -1655,7 +1656,7 @@ pub(crate) fn unblock_entries(config: &Config) -> Vec<Entry> {
             key: Some(CLICK_THROUGH_HINT.into()),
         }),
         Entry::Label {
-            text: "透明度".into(),
+            text: OPACITY_LABEL.into(),
             icon: Icon::Droplet,
         },
     ];
@@ -1673,7 +1674,7 @@ pub(crate) fn unblock_entries(config: &Config) -> Vec<Entry> {
     );
     // 「安靜」是待在原地，也是不擋路的一種。
     entries.push(Entry::Label {
-        text: "活潑程度".into(),
+        text: ACTIVITY_LABEL.into(),
         icon: Icon::PawPrint,
     });
     entries.extend(
@@ -2370,7 +2371,7 @@ impl App {
             } else {
                 Entry::Item(Item {
                     id: MENU_UNBLOCK,
-                    label: "不擋路".into(),
+                    label: UNBLOCK_TITLE.into(),
                     icon: Some(Icon::EyeOff),
                     picture: None,
                     checked: false,

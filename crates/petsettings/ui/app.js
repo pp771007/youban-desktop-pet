@@ -1396,11 +1396,11 @@ function userNameInput() {
 
 function renderBehavior() {
   const set = async (key, value) => { state.config[key] = value; await saveConfig(); render(); };
+  const L = state.unblockLabels;
   return [
     subSection('個性', h('div', { class: 'card' },
       settingRow('名字', petNameInput()),
       settingRow('怎麼叫你', userNameInput()),
-      settingRow('活潑程度', segmented(state.activityChoices, state.config.activity, (v) => set('activity', v))),
       settingRow('講話', segmented(TALK_CHOICES, state.config.talk, (v) => set('talk', v))))),
     subSection('活動', h('div', { class: 'card' },
       settingRow('活動範圍', segmented(ROAM_CHOICES, state.config.roam, (v) => set('roam', v))),
@@ -1408,9 +1408,11 @@ function renderBehavior() {
       settingRow('站到視窗上', configSwitch('standOnWindows', '站到視窗上')),
       settingRow('沒碰電腦多久就睡覺', segmented(SLEEP_CHOICES, state.config.sleepAfterSecs, (v) => set('sleepAfterSecs', v))),
       settingRow('全螢幕時躲起來', configSwitch('hideInFullscreen', '全螢幕時躲起來')))),
-    subSection('不擋路', h('div', { class: 'card' },
-      settingRow('透明度', segmented(state.petOpacityChoices, state.config.petOpacity, (v) => set('petOpacity', v))),
-      settingRow('滑鼠穿透', configSwitch('clickThrough', '滑鼠穿透'), state.clickThroughHint))),
+    // 跟右鍵選單「不擋路」那一層同名、同順序。
+    subSection(L.title, h('div', { class: 'card' },
+      settingRow(L.clickThrough, configSwitch('clickThrough', L.clickThrough), state.clickThroughHint),
+      settingRow(L.opacity, segmented(state.petOpacityChoices, state.config.petOpacity, (v) => set('petOpacity', v))),
+      settingRow(L.activity, segmented(state.activityChoices, state.config.activity, (v) => set('activity', v))))),
   ];
 }
 
@@ -2912,6 +2914,7 @@ async function main() {
   state.petOpacityChoices = constants.petOpacityChoices;
   state.clickThroughHint = constants.clickThroughHint;
   state.activityChoices = constants.activityChoices;
+  state.unblockLabels = constants.unblockLabels;
   state.defaultPet = constants.defaultPet;
   state.lunarMonths = constants.lunarMonths;
   state.lunarDays = constants.lunarDays;
