@@ -488,9 +488,15 @@ impl App {
                     log!("pin click-through failed: {e}");
                 }
                 let now = self.now();
+                // 桌寵自己也穿透時，直接按右鍵點不到牠。
+                let text = if self.config.click_through {
+                    "滑鼠會穿過這張囉～要再點它，按住 Ctrl 對我按右鍵就好"
+                } else {
+                    "滑鼠會穿過這張囉～要再點它，對我按右鍵就好"
+                };
                 self.say(
                     Say {
-                        text: "滑鼠會穿過這張囉～要再點它，對我按右鍵就好".into(),
+                        text: text.into(),
                         emote: None,
                         secs: THROUGH_SAY_SECS,
                         reply: true,
