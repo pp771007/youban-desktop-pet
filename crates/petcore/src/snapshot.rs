@@ -1073,10 +1073,42 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Item::entry(31, "餵點心", Icon::Cookie),
         Item::entry(32, "丟球", Icon::Ball),
     ];
+    // 「不擋路」那一層：穿透開著、透明度選在「半透明」。
+    let choice = |id: u32, label: &str, icon: Option<Icon>, checked: bool| {
+        Entry::Item(Item {
+            id,
+            label: label.into(),
+            icon,
+            picture: None,
+            checked,
+            children: Vec::new(),
+            beside: false,
+            key: None,
+        })
+    };
+    /// 截圖裡選著的那檔。
+    const SHOWN_OPACITY: u32 = 45;
+    let mut unblock = vec![
+        Item::entry(20, "隱藏桌寵", Icon::EyeOff),
+        choice(52, "滑鼠穿透", Some(Icon::ClickThrough), true),
+        Entry::Header("透明度".into()),
+    ];
+    unblock.extend(petkit::config::PET_OPACITY_CHOICES.iter().enumerate().map(
+        |(i, &(percent, label))| choice(60 + i as u32, label, None, percent == SHOWN_OPACITY),
+    ));
     // 功能全開：天氣、視窗歸位是名稱加一排小按鈕。
     let main = vec![
         Entry::Header("小柚・陪你第 12 天".into()),
-        Item::entry(20, "隱藏桌寵", Icon::EyeOff),
+        Entry::Item(Item {
+            id: 53,
+            label: "不擋路".into(),
+            icon: Some(Icon::EyeOff),
+            picture: None,
+            checked: false,
+            children: unblock.clone(),
+            beside: false,
+            key: None,
+        }),
         // 能點的一行後面接小按鈕：快捷鍵要靠在小按鈕左邊。
         Item::keyed(25, "截圖", Icon::Screenshot, Some("Ctrl+Shift+A".into())),
         Item::beside(27, "立即", Some(Icon::Screenshot)),
@@ -1176,6 +1208,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             (main.clone(), Some(12)),
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
+            (unblock.clone(), Some(1)),
             (hidden.clone(), Some(1)),
             (pin.clone(), Some(0)),
         ] {

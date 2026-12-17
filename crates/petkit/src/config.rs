@@ -57,8 +57,14 @@ pub const DEFAULT_PET: &str = "capybara";
 pub const DEFAULT_SIZE_DIP: u32 = 128;
 /// 設定畫面的三種大小。
 pub const SIZE_CHOICES_DIP: [u32; 3] = [96, DEFAULT_SIZE_DIP, 176];
-/// 設定畫面的桌寵不透明度（%），第一個是預設。最淡那檔還看得出牠在哪：淡到看不見就找不到牠了。
-pub const PET_OPACITY_CHOICES: [u32; 4] = [100, 70, 45, 25];
+/// 桌寵不透明度（%）與它的名稱（設定頁、右鍵選單共用），第一個是預設。
+/// 最淡那檔還看得出牠在哪：淡到看不見就找不到牠了。
+pub const PET_OPACITY_CHOICES: [(u32, &str); 4] = [
+    (100, "不透明"),
+    (70, "淡一點"),
+    (45, "半透明"),
+    (25, "很淡"),
+];
 /// 多久沒碰電腦就睡著。
 pub const DEFAULT_SLEEP_AFTER_SECS: u64 = 300;
 
@@ -344,7 +350,7 @@ impl Default for Config {
             talk: Talk::default(),
             stand_on_windows: true,
             hide_in_fullscreen: true,
-            pet_opacity: PET_OPACITY_CHOICES[0],
+            pet_opacity: PET_OPACITY_CHOICES[0].0,
             click_through: false,
             reminder_sound: true,
             remind_in_fullscreen: false,
@@ -520,8 +526,8 @@ impl Config {
     /// 桌寵的不透明度 0～1；設定檔被手改成範圍外的，照最近的那頭算。
     pub fn pet_alpha(&self) -> f32 {
         let (most, least) = (
-            PET_OPACITY_CHOICES[0],
-            PET_OPACITY_CHOICES[PET_OPACITY_CHOICES.len() - 1],
+            PET_OPACITY_CHOICES[0].0,
+            PET_OPACITY_CHOICES[PET_OPACITY_CHOICES.len() - 1].0,
         );
         self.pet_opacity.clamp(least, most) as f32 / 100.0
     }

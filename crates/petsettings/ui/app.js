@@ -37,8 +37,6 @@ const NAME_MAX = 20;
 const NEVER_SLEEP_SECS = 365 * 24 * 3600;
 const SLEEP_CHOICES = [[60, '1 分'], [180, '3 分'], [300, '5 分'], [600, '10 分'], [1800, '30 分'], [NEVER_SLEEP_SECS, '不睡']];
 const SIZE_LABELS = ['小', '中', '大'];
-/** 跟 `PET_OPACITY_CHOICES` 一一對應。 */
-const PET_OPACITY_LABELS = ['不透明', '淡一點', '半透明', '很淡'];
 const ACTIVITY_CHOICES = [['lively', '活潑'], ['normal', '普通'], ['calm', '安靜']];
 const ROAM_CHOICES = [['screen', '整個螢幕'], ['inside', '只在範圍內'], ['avoid', '避開這些地方']];
 const TALK_CHOICES = [['often', '常講'], ['sometimes', '偶爾'], ['never', '不講']];
@@ -1412,7 +1410,7 @@ function renderBehavior() {
       settingRow('沒碰電腦多久就睡覺', segmented(SLEEP_CHOICES, state.config.sleepAfterSecs, (v) => set('sleepAfterSecs', v))),
       settingRow('全螢幕時躲起來', configSwitch('hideInFullscreen', '全螢幕時躲起來')))),
     subSection('不擋路', h('div', { class: 'card' },
-      settingRow('透明度', segmented(state.petOpacityChoices.map((v, i) => [v, PET_OPACITY_LABELS[i]]), state.config.petOpacity, (v) => set('petOpacity', v))),
+      settingRow('透明度', segmented(state.petOpacityChoices, state.config.petOpacity, (v) => set('petOpacity', v))),
       settingRow('滑鼠穿透', configSwitch('clickThrough', '滑鼠穿透'), '按住 Ctrl 就點得到牠'))),
   ];
 }

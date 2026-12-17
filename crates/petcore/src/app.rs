@@ -9,7 +9,8 @@ use std::time::{Instant, SystemTime};
 
 use petkit::companion::{self, CompanionFile};
 use petkit::config::{
-    Activity, Area, Config, Countdown as CountdownMode, Roam, Talk, load_json, write_atomic,
+    Activity, Area, Config, Countdown as CountdownMode, PET_OPACITY_CHOICES, Roam, Talk, load_json,
+    write_atomic,
 };
 use petkit::focus_status::FocusStatus;
 use petkit::ipc;
@@ -277,6 +278,13 @@ const MENU_PIN_EDIT: u32 = 37;
 const MENU_SNIP_SETTINGS: u32 = 38;
 /// 桌寵選單：「提醒」那幾個字，打開提醒頁（新增是右邊的小按鈕 `MENU_ADD_REMINDER`）。
 const MENU_REMINDERS: u32 = 39;
+/// 桌寵選單：「不擋路」那一層（本身點不了，滑上去展開隱藏、穿透、透明度）。
+const MENU_UNBLOCK: u32 = 40;
+const MENU_CLICK_THROUGH: u32 = 41;
+/// 透明度那幾檔：`MENU_OPACITY_BASE` 加上在 `PET_OPACITY_CHOICES` 的位置。
+const MENU_OPACITY_BASE: u32 = 42;
+/// 從選單打開滑鼠穿透時講的話留多久。
+const CLICK_THROUGH_SAY_SECS: f32 = 6.0;
 const SNIP_DELAY_SECS: u32 = 3;
 const MENU_PET_BASE: u32 = 100;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
@@ -2267,13 +2275,23 @@ impl App {
             key: None,
         }));
         // 隱藏／顯示是同一個開關，兩種狀態都在標題下第一格（藏著時選單從托盤打開，要一眼找到）。
+        // 沒藏著時放在「不擋路」那一層，跟穿透、透明度一起（名稱同設定頁那一段）。
         // 藏著時點心和球沒有桌寵接，不放。
         entries.insert(
             1,
             if self.user_hidden {
                 Item::entry(MENU_SHOW_PET, "顯示桌寵", Icon::Eye)
             } else {
-                Item::entry(MENU_HIDE_PET, "隱藏桌寵", Icon::EyeOff)
+                Entry::Item(Item {
+                    id: MENU_UNBLOCK,
+                    label: "不擋路".into(),
+                    icon: Some(Icon::EyeOff),
+                    picture: None,
+                    checked: false,
+                    children: self.unblock_entries(),
+                    beside: false,
+                    key: None,
+                })
             },
         );
         // 「截圖｜立即｜3 秒後」：點名稱打開設定頁，跟天氣、視窗歸位那幾行一樣。
@@ -2451,6 +2469,68 @@ impl App {
         Ok(())
     }
 
+    /// 「不擋路」那一層：隱藏、滑鼠穿透（開著打勾）、透明度幾檔（現在這檔打勾）。
+    fn unblock_entries(&self) -> Vec<Entry> {
+        let mut entries = vec![
+            Item::entry(MENU_HIDE_PET, "隱藏桌寵", Icon::EyeOff),
+            Entry::Item(Item {
+                id: MENU_CLICK_THROUGH,
+                label: "滑鼠穿透".into(),
+                icon: Some(Icon::ClickThrough),
+                picture: None,
+                checked: self.config.click_through,
+                children: Vec::new(),
+                beside: false,
+                key: None,
+            }),
+            Entry::Header("透明度".into()),
+        ];
+        entries.extend(
+            PET_OPACITY_CHOICES
+                .iter()
+                .enumerate()
+                .map(|(i, &(percent, label))| {
+                    Entry::Item(Item {
+                        id: MENU_OPACITY_BASE + i as u32,
+                        label: label.into(),
+                        icon: None,
+                        picture: None,
+                        checked: percent == self.config.pet_opacity,
+                        children: Vec::new(),
+                        beside: false,
+                        key: None,
+                    })
+                }),
+        );
+        entries
+    }
+
+    /// 選單改了穿透或透明度：存回設定檔（設定頁看得到同一個值）。
+    fn save_unblock(&mut self) {
+        let path = paths::config_file();
+        if let Err(e) = self.config.save(&path) {
+            log!("save config failed: {e}");
+        }
+        self.config_stamp = stamp(&path);
+    }
+
+    fn set_click_through(&mut self, on: bool) {
+        self.config.click_through = on;
+        self.save_unblock();
+        if on {
+            let now = self.now();
+            self.say(
+                Say {
+                    text: "滑鼠會穿過我囉～要點我的話按住 Ctrl 喔".into(),
+                    emote: None,
+                    secs: CLICK_THROUGH_SAY_SECS,
+                    reply: true,
+                },
+                now,
+            );
+        }
+    }
+
     fn menu_pick(&mut self, id: u32) {
         let pets = std::mem::take(&mut self.menu_pets);
         log!("menu pick {id}");
@@ -2472,6 +2552,13 @@ impl App {
             MENU_SNIP_LATER => self.snip_later(),
             MENU_HIDE_PET => self.set_user_hidden(true),
             MENU_SHOW_PET => self.set_user_hidden(false),
+            MENU_CLICK_THROUGH => self.set_click_through(!self.config.click_through),
+            id if (MENU_OPACITY_BASE..MENU_OPACITY_BASE + PET_OPACITY_CHOICES.len() as u32)
+                .contains(&id) =>
+            {
+                self.config.pet_opacity = PET_OPACITY_CHOICES[(id - MENU_OPACITY_BASE) as usize].0;
+                self.save_unblock();
+            }
             id if (MENU_PET_BASE..crate::modules::MENU_BASE).contains(&id) => {
                 if let Some(pet) = pets.get((id - MENU_PET_BASE) as usize) {
                     self.begin_switch(pet.id.clone(), true);
