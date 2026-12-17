@@ -495,9 +495,10 @@ impl MenuPainter {
                     continue;
                 }
             };
+            // 小按鈕選中靠底色與外框表示，不換成勾（字前面沒留圖示的位置）。
             let lead = if item.picture.is_some() {
                 None
-            } else if item.checked {
+            } else if item.checked && !item.beside {
                 Some(Icon::Check)
             } else {
                 item.icon
@@ -614,13 +615,17 @@ impl MenuPainter {
                         }
                     }
                     Entry::Item(item) if item.beside => {
-                        // 小按鈕：平常只有外框，滑過才填色。
+                        // 小按鈕：平常只有外框，滑過才填色；選中的那顆（一組裡選一個）一直帶主題色。
                         let rr = theme::RADIUS_SM * s;
                         let chip = D2D1_ROUNDED_RECT {
                             rect: r,
                             radiusX: rr,
                             radiusY: rr,
                         };
+                        if item.checked {
+                            brush.SetColor(&palette.accent.with_alpha(theme::TINT_ALPHA));
+                            rt.FillRoundedRectangle(&chip, brush);
+                        }
                         if hover == Some(i) || pressed == Some(i) {
                             let fill = if pressed == Some(i) {
                                 palette.border
@@ -640,7 +645,14 @@ impl MenuPainter {
                             },
                             ..chip
                         };
-                        brush.SetColor(&palette.border.d2d());
+                        brush.SetColor(
+                            &if item.checked {
+                                palette.accent
+                            } else {
+                                palette.border
+                            }
+                            .d2d(),
+                        );
                         rt.DrawRoundedRectangle(&edge, brush, s, None);
                         if let Some((layout, at)) = &row.text {
                             if let Some(doc) = lead {

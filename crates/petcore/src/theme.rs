@@ -37,6 +37,9 @@ impl Rgba {
 
 include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
 
+/// 帶主題色的底（頭上的膠囊、選單裡選中的小按鈕）：表面色上疊多少那個顏色（0～1）。
+pub const TINT_ALPHA: f32 = 0.18;
+
 /// 設定選的深淺色；跟著系統時看 Windows「應用程式模式」。
 pub fn current(scheme: ColorScheme) -> &'static Palette {
     match scheme {

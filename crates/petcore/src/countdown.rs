@@ -21,8 +21,7 @@ const PAD_DIP: f32 = 11.0;
 const GAP_DIP: f32 = 5.0;
 /// 膠囊底部離桌寵頭頂多遠。
 const ABOVE_HEAD_DIP: f32 = 8.0;
-/// 底色疊多少主題色（0～1）、外框粗細。
-const TINT_ALPHA: f32 = 0.18;
+/// 外框粗細（底色疊多少顏色是 `theme::TINT_ALPHA`）。
 const BORDER_DIP: f32 = 1.5;
 /// 倒數用最寬的數字量寬度：跳秒時膠囊不會一直伸縮。
 const WIDEST: &str = "00:00";
@@ -217,7 +216,7 @@ impl Countdown {
             };
             brush.SetColor(&palette.surface_raised.d2d());
             rt.FillRoundedRectangle(&rounded, brush);
-            brush.SetColor(&tint.with_alpha(TINT_ALPHA));
+            brush.SetColor(&tint.with_alpha(theme::TINT_ALPHA));
             rt.FillRoundedRectangle(&rounded, brush);
             brush.SetColor(&tint.d2d());
             rt.DrawRoundedRectangle(&rounded, brush, BORDER_DIP * s, None);

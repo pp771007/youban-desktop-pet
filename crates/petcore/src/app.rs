@@ -288,7 +288,7 @@ const MENU_OPACITY_BASE: u32 = 42;
 /// 活潑程度那幾檔：`MENU_ACTIVITY_BASE` 加上在 `Activity::CHOICES` 的位置。
 const MENU_ACTIVITY_BASE: u32 = MENU_OPACITY_BASE + PET_OPACITY_CHOICES.len() as u32;
 /// 「隱藏桌寵」右邊寫的：藏起來之後去哪叫回來（托盤圖示的選單第一格是「顯示桌寵」）。
-pub(crate) const SHOW_PET_HINT: &str = "從右下角圖示叫回來";
+const SHOW_PET_HINT: &str = "從右下角圖示叫回來";
 /// 從選單打開滑鼠穿透時講的話留多久。
 const CLICK_THROUGH_SAY_SECS: f32 = 6.0;
 const SNIP_DELAY_SECS: u32 = 3;
@@ -1621,6 +1621,76 @@ fn local_now() -> chrono::NaiveDateTime {
     chrono::Local::now().naive_local()
 }
 
+/// 右鍵選單「不擋路」那一層：隱藏、滑鼠穿透（開著打勾）；透明度、活潑程度各一行小按鈕（現在這檔帶主題色）。
+pub(crate) fn unblock_entries(config: &Config) -> Vec<Entry> {
+    let choice = |id: u32, label: &str, checked: bool| {
+        Entry::Item(Item {
+            id,
+            label: label.into(),
+            icon: None,
+            picture: None,
+            checked,
+            children: Vec::new(),
+            beside: true,
+            key: None,
+        })
+    };
+    let mut entries = vec![
+        // 藏起來之後桌寵身上點不到選單了，先講好去哪叫回來。
+        Item::keyed(
+            MENU_HIDE_PET,
+            "隱藏桌寵",
+            Icon::EyeOff,
+            Some(SHOW_PET_HINT.into()),
+        ),
+        Entry::Item(Item {
+            id: MENU_CLICK_THROUGH,
+            label: "滑鼠穿透".into(),
+            icon: Some(Icon::ClickThrough),
+            picture: None,
+            checked: config.click_through,
+            children: Vec::new(),
+            beside: false,
+            // 開著時多半是按住 Ctrl 點進來的，關著時也先講：打開之後就點不到牠了。
+            key: Some(CLICK_THROUGH_HINT.into()),
+        }),
+        Entry::Label {
+            text: "透明度".into(),
+            icon: Icon::Droplet,
+        },
+    ];
+    entries.extend(
+        PET_OPACITY_CHOICES
+            .iter()
+            .enumerate()
+            .map(|(i, &(percent, label))| {
+                choice(
+                    MENU_OPACITY_BASE + i as u32,
+                    label,
+                    percent == config.pet_opacity,
+                )
+            }),
+    );
+    // 「安靜」是待在原地，也是不擋路的一種。
+    entries.push(Entry::Label {
+        text: "活潑程度".into(),
+        icon: Icon::PawPrint,
+    });
+    entries.extend(
+        Activity::CHOICES
+            .iter()
+            .enumerate()
+            .map(|(i, &(activity, label))| {
+                choice(
+                    MENU_ACTIVITY_BASE + i as u32,
+                    label,
+                    activity == config.activity,
+                )
+            }),
+    );
+    entries
+}
+
 impl App {
     fn run_loop(&mut self) -> Result<()> {
         let timer = unsafe {
@@ -2304,7 +2374,7 @@ impl App {
                     icon: Some(Icon::EyeOff),
                     picture: None,
                     checked: false,
-                    children: self.unblock_entries(),
+                    children: unblock_entries(&self.config),
                     beside: false,
                     key: None,
                 })
@@ -2483,70 +2553,6 @@ impl App {
             None => {}
         }
         Ok(())
-    }
-
-    /// 「不擋路」那一層：隱藏、滑鼠穿透（開著打勾）、透明度與活潑程度各幾檔（現在這檔打勾）。
-    fn unblock_entries(&self) -> Vec<Entry> {
-        let choice = |id: u32, label: &str, checked: bool| {
-            Entry::Item(Item {
-                id,
-                label: label.into(),
-                icon: None,
-                picture: None,
-                checked,
-                children: Vec::new(),
-                beside: false,
-                key: None,
-            })
-        };
-        let mut entries = vec![
-            // 藏起來之後桌寵身上點不到選單了，先講好去哪叫回來。
-            Item::keyed(
-                MENU_HIDE_PET,
-                "隱藏桌寵",
-                Icon::EyeOff,
-                Some(SHOW_PET_HINT.into()),
-            ),
-            Entry::Item(Item {
-                id: MENU_CLICK_THROUGH,
-                label: "滑鼠穿透".into(),
-                icon: Some(Icon::ClickThrough),
-                picture: None,
-                checked: self.config.click_through,
-                children: Vec::new(),
-                beside: false,
-                // 開著時多半是按住 Ctrl 點進來的，關著時也先講：打開之後就點不到牠了。
-                key: Some(CLICK_THROUGH_HINT.into()),
-            }),
-            Entry::Header("透明度".into()),
-        ];
-        entries.extend(
-            PET_OPACITY_CHOICES
-                .iter()
-                .enumerate()
-                .map(|(i, &(percent, label))| {
-                    choice(
-                        MENU_OPACITY_BASE + i as u32,
-                        label,
-                        percent == self.config.pet_opacity,
-                    )
-                }),
-        );
-        // 「安靜」是待在原地，也是不擋路的一種。
-        entries.push(Entry::Header("活潑程度".into()));
-        entries.extend(
-            Activity::CHOICES
-                .iter()
-                .enumerate()
-                .map(|(i, &(activity, label))| {
-                    choice(
-                        MENU_ACTIVITY_BASE + i as u32,
-                        label,
-                        activity == self.config.activity,
-                    )
-                }),
-        );
-        entries
     }
 
     /// 「不擋路」裡改了設定：存回設定檔（設定頁看得到同一個值）。

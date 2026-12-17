@@ -1073,48 +1073,15 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Item::entry(31, "餵點心", Icon::Cookie),
         Item::entry(32, "丟球", Icon::Ball),
     ];
-    // 「不擋路」那一層：穿透開著、透明度選在「半透明」、活潑程度選在「安靜」。
-    let choice = |id: u32, label: &str, icon: Option<Icon>, checked: bool| Item {
-        id,
-        label: label.into(),
-        icon,
-        picture: None,
-        checked,
-        children: Vec::new(),
-        beside: false,
-        key: None,
-    };
+    // 「不擋路」那一層（真的產生函式）：穿透開著、透明度選在「半透明」、活潑程度選在「安靜」。
     /// 截圖裡選著的那檔。
     const SHOWN_OPACITY: u32 = 45;
-    let mut unblock = vec![
-        Item::keyed(
-            20,
-            "隱藏桌寵",
-            Icon::EyeOff,
-            Some(crate::app::SHOW_PET_HINT.into()),
-        ),
-        Entry::Item(Item {
-            key: Some(petkit::config::CLICK_THROUGH_HINT.into()),
-            ..choice(52, "滑鼠穿透", Some(Icon::ClickThrough), true)
-        }),
-        Entry::Header("透明度".into()),
-    ];
-    unblock.extend(petkit::config::PET_OPACITY_CHOICES.iter().enumerate().map(
-        |(i, &(percent, label))| {
-            Entry::Item(choice(60 + i as u32, label, None, percent == SHOWN_OPACITY))
-        },
-    ));
-    unblock.push(Entry::Header("活潑程度".into()));
-    unblock.extend(petkit::config::Activity::CHOICES.iter().enumerate().map(
-        |(i, &(activity, label))| {
-            Entry::Item(choice(
-                70 + i as u32,
-                label,
-                None,
-                activity == petkit::config::Activity::Calm,
-            ))
-        },
-    ));
+    let unblock = crate::app::unblock_entries(&petkit::config::Config {
+        click_through: true,
+        pet_opacity: SHOWN_OPACITY,
+        activity: petkit::config::Activity::Calm,
+        ..Default::default()
+    });
     // 功能全開：天氣、視窗歸位是名稱加一排小按鈕。
     let main = vec![
         Entry::Header("小柚・陪你第 12 天".into()),
@@ -1229,6 +1196,9 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
             (unblock.clone(), Some(1)),
+            // 滑過沒選中、選中的小按鈕（透明度的「淡一點」「半透明」）。
+            (unblock.clone(), Some(4)),
+            (unblock.clone(), Some(5)),
             (hidden.clone(), Some(1)),
             (pin.clone(), Some(0)),
         ] {
