@@ -1087,7 +1087,12 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     /// 截圖裡選著的那檔。
     const SHOWN_OPACITY: u32 = 45;
     let mut unblock = vec![
-        Item::entry(20, "隱藏桌寵", Icon::EyeOff),
+        Item::keyed(
+            20,
+            "隱藏桌寵",
+            Icon::EyeOff,
+            Some(crate::app::SHOW_PET_HINT.into()),
+        ),
         Entry::Item(Item {
             key: Some(petkit::config::CLICK_THROUGH_HINT.into()),
             ..choice(52, "滑鼠穿透", Some(Icon::ClickThrough), true)
@@ -1181,12 +1186,13 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     let mut chip =
         crate::countdown::Countdown::new(&gfx, windows::Win32::Foundation::HWND::default())?;
     for palette in [&theme::LIGHT, &theme::DARK] {
-        use crate::countdown::{CLICKING_TEXT, Chip, PAUSED_TEXT};
+        use crate::countdown::{CLICKING_TEXT, COPIED_TEXT, Chip, PAUSED_TEXT};
         for (text, kind) in [
             ("24:59", Chip::Focus),
             ("03:07", Chip::Break),
             (CLICKING_TEXT, Chip::Clicking),
             (PAUSED_TEXT, Chip::Paused),
+            (COPIED_TEXT, Chip::Copied),
         ] {
             let shown = crate::countdown::Shown {
                 text: text.into(),

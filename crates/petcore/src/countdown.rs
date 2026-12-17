@@ -1,5 +1,6 @@
 //! 飄在桌寵頭上的小膠囊：專注時倒數（🍅 12:34），專注用主題色＋番茄，休息用綠色＋小茶杯；
 //! 連點時標「連點中」（離開那個視窗時「連點暫停」）。滑鼠點得穿過去；專注倒數可以一直顯示，或滑鼠移到桌寵上才淡入。
+//! 截圖複製好時，同一種膠囊在滑鼠上方標「已複製」（自己一個視窗，`App::copied_chip`）。
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -38,11 +39,14 @@ pub enum Chip {
     Clicking,
     /// 「一直點」中，但離開了那個視窗，先停著（回去就繼續）。
     Paused,
+    /// 截圖剛複製好（`head` 放滑鼠的位置）。
+    Copied,
 }
 
 /// 連點時膠囊上的字。
 pub const CLICKING_TEXT: &str = "連點中";
 pub const PAUSED_TEXT: &str = "連點暫停";
+pub const COPIED_TEXT: &str = "已複製";
 
 /// 這一格要顯示什麼。
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +91,11 @@ impl Countdown {
 
     pub fn hwnd(&self) -> HWND {
         self.hwnd
+    }
+
+    /// 還看得到（包括正在淡出）。
+    pub fn showing(&self) -> bool {
+        self.visible
     }
 
     fn format(&mut self, s: f32) -> Result<IDWriteTextFormat> {
@@ -160,7 +169,7 @@ impl Countdown {
     fn paint(&mut self, shown: &Shown, s: f32, palette: &Palette) -> Result<POINT> {
         let format = self.format(s)?;
         let measured = match shown.kind {
-            Chip::Clicking | Chip::Paused => shown.text.as_str(),
+            Chip::Clicking | Chip::Paused | Chip::Copied => shown.text.as_str(),
             Chip::Focus | Chip::Break => WIDEST,
         };
         let text_w = unsafe {
@@ -191,6 +200,7 @@ impl Countdown {
             Chip::Break => (palette.success, Icon::Cup),
             Chip::Clicking => (palette.accent, Icon::MouseClick),
             Chip::Paused => (palette.text_muted, Icon::MouseClick),
+            Chip::Copied => (palette.success, Icon::Check),
         };
         let doc = self.icons.doc(glyph, tint, icon);
         let rt = &self.canvas.rt;

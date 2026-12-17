@@ -486,9 +486,16 @@ impl App {
         }
         match outcome {
             Outcome::Cancel => log!("snip cancelled"),
-            Outcome::Copy(image) => self.copy_snip(&image),
+            Outcome::Copy(image) => {
+                if self.copy_snip(&image) {
+                    self.show_copied();
+                }
+            }
             Outcome::Text(text) => match snip_io::copy_text(self.hwnd, &text) {
-                Ok(()) => log!("color copied {text}"),
+                Ok(()) => {
+                    log!("color copied {text}");
+                    self.show_copied();
+                }
                 Err(e) => self.snip_error("剪貼簿被別的程式拿著，我放不進去耶～", e),
             },
             Outcome::Save(image) => self.save_snip(None, &image),
@@ -504,7 +511,9 @@ impl App {
         };
         let (image, at) = match outcome {
             Outcome::Copy(image) => {
-                self.copy_snip(&image);
+                if self.copy_snip(&image) {
+                    self.show_copied();
+                }
                 (image, None)
             }
             Outcome::Save(image) => {
@@ -535,14 +544,21 @@ impl App {
         }
     }
 
-    pub(super) fn copy_snip(&mut self, image: &Image) {
+    /// 回傳有沒有放進剪貼簿（放不進去已經跟使用者講了）。
+    pub(super) fn copy_snip(&mut self, image: &Image) -> bool {
         let copied = self
             .wic
             .png_bytes(image.width as u32, image.height as u32, &image.pixels)
             .and_then(|png| snip_io::copy_image(self.hwnd, image, png));
         match copied {
-            Ok(()) => log!("snip copied {}x{}", image.width, image.height),
-            Err(e) => self.snip_error("剪貼簿被別的程式拿著，我放不進去耶～", e),
+            Ok(()) => {
+                log!("snip copied {}x{}", image.width, image.height);
+                true
+            }
+            Err(e) => {
+                self.snip_error("剪貼簿被別的程式拿著，我放不進去耶～", e);
+                false
+            }
         }
     }
 

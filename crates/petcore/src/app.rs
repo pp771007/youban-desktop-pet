@@ -155,6 +155,8 @@ const CLIMB_MIN_WIDTH_PER_HEIGHT: f32 = 2.2;
 const FPS_ANIMATING: u32 = 60;
 /// 全螢幕程式在前面、桌寵躲起來時，只需要偶爾醒來看一下。
 const FPS_HIDDEN: u32 = 2;
+/// 「已複製」留多久（之後淡出）：簡單的確認 1～2 秒就夠（Shopify POS Toast API 的建議；Android 短提示也是 2 秒）。
+const COPIED_SECS: f64 = 2.0;
 /// 滑鼠穿透時多久看一次 Ctrl：0.1 秒內有反應就像是馬上（Nielsen, Response Times: The 3 Important Limits）。
 const CTRL_POLL_MS: u32 = 50;
 /// 這幾顆按著時不切回穿透：拖到一半、右鍵還沒放就放開 Ctrl，放開那一下會落到後面的視窗。
@@ -283,6 +285,8 @@ const MENU_UNBLOCK: u32 = 40;
 const MENU_CLICK_THROUGH: u32 = 41;
 /// 透明度那幾檔：`MENU_OPACITY_BASE` 加上在 `PET_OPACITY_CHOICES` 的位置。
 const MENU_OPACITY_BASE: u32 = 42;
+/// 「隱藏桌寵」右邊寫的：藏起來之後去哪叫回來（托盤圖示的選單第一格是「顯示桌寵」）。
+pub(crate) const SHOW_PET_HINT: &str = "從右下角圖示叫回來";
 /// 從選單打開滑鼠穿透時講的話留多久。
 const CLICK_THROUGH_SAY_SECS: f32 = 6.0;
 const SNIP_DELAY_SECS: u32 = 3;
@@ -675,6 +679,10 @@ struct App {
     glow: GlowPainter,
     /// 專注時桌寵頭上的倒數。
     countdown: Countdown,
+    /// 截圖複製好時滑鼠上方的「已複製」。
+    copied_chip: Countdown,
+    /// 什麼時候複製好、那時滑鼠在哪（膠囊留 `COPIED_SECS`，淡出後清掉）。
+    copied_at: Option<(f64, Vector2)>,
     gfx: Gfx,
     /// 正在畫範圍（設定程式按了「畫範圍」）。
     area_editor: Option<AreaEditor>,
@@ -746,6 +754,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         countdown: countdown_hwnd,
         critter: critter_hwnd,
         puff: puff_hwnd,
+        copied: copied_hwnd,
     } = create_windows()?;
     let gfx = Gfx::new()?;
     let wic = Wic::new()?;
@@ -871,6 +880,8 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         glow_hwnd,
         glow: GlowPainter::new(&gfx)?,
         countdown: Countdown::new(&gfx, countdown_hwnd)?,
+        copied_chip: Countdown::new(&gfx, copied_hwnd)?,
+        copied_at: None,
         gfx: gfx.clone(),
         area_editor: None,
         snip: None,
@@ -1217,10 +1228,11 @@ fn create_windows() -> Result<Windows> {
             GetWindowLongW(countdown, GWL_EXSTYLE) | WS_EX_TRANSPARENT.0 as i32,
         );
     }
-    // 飛來的小蟲、點心或球落地的煙：只是看的，滑鼠點下去穿過它。
+    // 飛來的小蟲、點心或球落地的煙、截圖複製好的「已複製」：只是看的，滑鼠點下去穿過它。
     let critter = create_layered(GLOW_CLASS, w!("柚伴小蟲"), instance)?;
     let puff = create_layered(GLOW_CLASS, w!("柚伴落地的煙"), instance)?;
-    for hwnd in [critter, puff] {
+    let copied = create_layered(GLOW_CLASS, w!("柚伴已複製"), instance)?;
+    for hwnd in [critter, puff, copied] {
         unsafe {
             SetWindowLongW(
                 hwnd,
@@ -1249,6 +1261,7 @@ fn create_windows() -> Result<Windows> {
         countdown,
         critter,
         puff,
+        copied,
     })
 }
 
@@ -1260,6 +1273,7 @@ struct Windows {
     countdown: HWND,
     critter: HWND,
     puff: HWND,
+    copied: HWND,
 }
 
 extern "system" fn glow_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -2472,7 +2486,13 @@ impl App {
     /// 「不擋路」那一層：隱藏、滑鼠穿透（開著打勾）、透明度幾檔（現在這檔打勾）。
     fn unblock_entries(&self) -> Vec<Entry> {
         let mut entries = vec![
-            Item::entry(MENU_HIDE_PET, "隱藏桌寵", Icon::EyeOff),
+            // 藏起來之後桌寵身上點不到選單了，先講好去哪叫回來。
+            Item::keyed(
+                MENU_HIDE_PET,
+                "隱藏桌寵",
+                Icon::EyeOff,
+                Some(SHOW_PET_HINT.into()),
+            ),
             Entry::Item(Item {
                 id: MENU_CLICK_THROUGH,
                 label: "滑鼠穿透".into(),
@@ -2640,7 +2660,9 @@ impl App {
     }
 
     fn desired_fps(&self) -> u32 {
-        if self.hidden {
+        if self.copied_at.is_some() {
+            FPS_ANIMATING
+        } else if self.hidden {
             FPS_HIDDEN
         } else if self.recorder.is_some()
             || self.effects.active()
@@ -2747,6 +2769,7 @@ impl App {
             // 釘圖浮在桌寵上面；從釘圖打開的右鍵選單要蓋在它上面。
             .chain(self.pin_hwnds())
             .chain(menu)
+            .chain([self.copied_chip.hwnd()])
             // 截圖的框選畫面蓋在所有東西上面（桌寵要不要截進去，在拍的那一刻已經決定了）。
             .chain(self.snip_hwnd())
         {
@@ -3029,6 +3052,30 @@ impl App {
             .update(shown, dt, self.dpi_scale(), &self.palette)
     }
 
+    /// 截圖複製好了：在滑鼠上方標「已複製」。
+    fn show_copied(&mut self) {
+        let (x, y) = cursor();
+        self.copied_at = Some((self.now(), Vector2 { X: x, Y: y }));
+    }
+
+    fn update_copied(&mut self, now: f64, dt: f32) -> Result<()> {
+        let Some((at, head)) = self.copied_at else {
+            return Ok(());
+        };
+        let expired = now - at >= COPIED_SECS;
+        let shown = (!expired).then(|| countdown::Shown {
+            text: countdown::COPIED_TEXT.into(),
+            kind: countdown::Chip::Copied,
+            head,
+        });
+        let s = monitor_dpi(monitor_at(head.X, head.Y)) as f32 / BASE_DPI as f32;
+        self.copied_chip.update(shown, dt, s, &self.palette)?;
+        if expired && !self.copied_chip.showing() {
+            self.copied_at = None;
+        }
+        Ok(())
+    }
+
     fn idle_width(&self) -> f32 {
         self.sprites.states[states::IDLE].variants[0].frames[0].width
     }
@@ -3067,6 +3114,8 @@ impl App {
             self.retry_hotkeys(now);
         }
         self.drive_soak(now)?;
+        // 桌寵躲著也要標：複製跟桌寵在不在無關。
+        self.update_copied(now, dt)?;
         if hidden {
             self.countdown
                 .update(None, dt, self.dpi_scale(), &self.palette)?;
