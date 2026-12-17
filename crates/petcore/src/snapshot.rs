@@ -1073,7 +1073,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Item::entry(31, "餵點心", Icon::Cookie),
         Item::entry(32, "丟球", Icon::Ball),
     ];
-    // 「不擋路」那一層：穿透開著、透明度選在「半透明」。
+    // 「不擋路」那一層：穿透開著、透明度選在「半透明」、活潑程度選在「安靜」。
     let choice = |id: u32, label: &str, icon: Option<Icon>, checked: bool| Item {
         id,
         label: label.into(),
@@ -1102,6 +1102,17 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     unblock.extend(petkit::config::PET_OPACITY_CHOICES.iter().enumerate().map(
         |(i, &(percent, label))| {
             Entry::Item(choice(60 + i as u32, label, None, percent == SHOWN_OPACITY))
+        },
+    ));
+    unblock.push(Entry::Header("活潑程度".into()));
+    unblock.extend(petkit::config::Activity::CHOICES.iter().enumerate().map(
+        |(i, &(activity, label))| {
+            Entry::Item(choice(
+                70 + i as u32,
+                label,
+                None,
+                activity == petkit::config::Activity::Calm,
+            ))
         },
     ));
     // 功能全開：天氣、視窗歸位是名稱加一排小按鈕。

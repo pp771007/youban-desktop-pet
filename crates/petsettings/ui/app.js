@@ -37,7 +37,6 @@ const NAME_MAX = 20;
 const NEVER_SLEEP_SECS = 365 * 24 * 3600;
 const SLEEP_CHOICES = [[60, '1 分'], [180, '3 分'], [300, '5 分'], [600, '10 分'], [1800, '30 分'], [NEVER_SLEEP_SECS, '不睡']];
 const SIZE_LABELS = ['小', '中', '大'];
-const ACTIVITY_CHOICES = [['lively', '活潑'], ['normal', '普通'], ['calm', '安靜']];
 const ROAM_CHOICES = [['screen', '整個螢幕'], ['inside', '只在範圍內'], ['avoid', '避開這些地方']];
 const TALK_CHOICES = [['often', '常講'], ['sometimes', '偶爾'], ['never', '不講']];
 /** 深淺色（`petkit::config::ColorScheme`）。 */
@@ -1401,7 +1400,7 @@ function renderBehavior() {
     subSection('個性', h('div', { class: 'card' },
       settingRow('名字', petNameInput()),
       settingRow('怎麼叫你', userNameInput()),
-      settingRow('活潑程度', segmented(ACTIVITY_CHOICES, state.config.activity, (v) => set('activity', v))),
+      settingRow('活潑程度', segmented(state.activityChoices, state.config.activity, (v) => set('activity', v))),
       settingRow('講話', segmented(TALK_CHOICES, state.config.talk, (v) => set('talk', v))))),
     subSection('活動', h('div', { class: 'card' },
       settingRow('活動範圍', segmented(ROAM_CHOICES, state.config.roam, (v) => set('roam', v))),
@@ -2912,6 +2911,7 @@ async function main() {
   state.sizes = constants.sizes;
   state.petOpacityChoices = constants.petOpacityChoices;
   state.clickThroughHint = constants.clickThroughHint;
+  state.activityChoices = constants.activityChoices;
   state.defaultPet = constants.defaultPet;
   state.lunarMonths = constants.lunarMonths;
   state.lunarDays = constants.lunarDays;

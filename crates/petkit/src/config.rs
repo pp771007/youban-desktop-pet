@@ -272,6 +272,15 @@ pub enum Activity {
     Calm,
 }
 
+impl Activity {
+    /// 設定頁、右鍵選單列出來的順序與名稱。
+    pub const CHOICES: [(Activity, &'static str); 3] = [
+        (Activity::Lively, "活潑"),
+        (Activity::Normal, "普通"),
+        (Activity::Calm, "安靜"),
+    ];
+}
+
 /// 活動範圍。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

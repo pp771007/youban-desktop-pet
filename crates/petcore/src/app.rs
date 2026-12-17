@@ -285,6 +285,8 @@ const MENU_UNBLOCK: u32 = 40;
 const MENU_CLICK_THROUGH: u32 = 41;
 /// 透明度那幾檔：`MENU_OPACITY_BASE` 加上在 `PET_OPACITY_CHOICES` 的位置。
 const MENU_OPACITY_BASE: u32 = 42;
+/// 活潑程度那幾檔：`MENU_ACTIVITY_BASE` 加上在 `Activity::CHOICES` 的位置。
+const MENU_ACTIVITY_BASE: u32 = MENU_OPACITY_BASE + PET_OPACITY_CHOICES.len() as u32;
 /// 「隱藏桌寵」右邊寫的：藏起來之後去哪叫回來（托盤圖示的選單第一格是「顯示桌寵」）。
 pub(crate) const SHOW_PET_HINT: &str = "從右下角圖示叫回來";
 /// 從選單打開滑鼠穿透時講的話留多久。
@@ -2483,8 +2485,20 @@ impl App {
         Ok(())
     }
 
-    /// 「不擋路」那一層：隱藏、滑鼠穿透（開著打勾）、透明度幾檔（現在這檔打勾）。
+    /// 「不擋路」那一層：隱藏、滑鼠穿透（開著打勾）、透明度與活潑程度各幾檔（現在這檔打勾）。
     fn unblock_entries(&self) -> Vec<Entry> {
+        let choice = |id: u32, label: &str, checked: bool| {
+            Entry::Item(Item {
+                id,
+                label: label.into(),
+                icon: None,
+                picture: None,
+                checked,
+                children: Vec::new(),
+                beside: false,
+                key: None,
+            })
+        };
         let mut entries = vec![
             // 藏起來之後桌寵身上點不到選單了，先講好去哪叫回來。
             Item::keyed(
@@ -2511,22 +2525,31 @@ impl App {
                 .iter()
                 .enumerate()
                 .map(|(i, &(percent, label))| {
-                    Entry::Item(Item {
-                        id: MENU_OPACITY_BASE + i as u32,
-                        label: label.into(),
-                        icon: None,
-                        picture: None,
-                        checked: percent == self.config.pet_opacity,
-                        children: Vec::new(),
-                        beside: false,
-                        key: None,
-                    })
+                    choice(
+                        MENU_OPACITY_BASE + i as u32,
+                        label,
+                        percent == self.config.pet_opacity,
+                    )
+                }),
+        );
+        // 「安靜」是待在原地，也是不擋路的一種。
+        entries.push(Entry::Header("活潑程度".into()));
+        entries.extend(
+            Activity::CHOICES
+                .iter()
+                .enumerate()
+                .map(|(i, &(activity, label))| {
+                    choice(
+                        MENU_ACTIVITY_BASE + i as u32,
+                        label,
+                        activity == self.config.activity,
+                    )
                 }),
         );
         entries
     }
 
-    /// 選單改了穿透或透明度：存回設定檔（設定頁看得到同一個值）。
+    /// 「不擋路」裡改了設定：存回設定檔（設定頁看得到同一個值）。
     fn save_unblock(&mut self) {
         let path = paths::config_file();
         if let Err(e) = self.config.save(&path) {
@@ -2578,6 +2601,12 @@ impl App {
                 .contains(&id) =>
             {
                 self.config.pet_opacity = PET_OPACITY_CHOICES[(id - MENU_OPACITY_BASE) as usize].0;
+                self.save_unblock();
+            }
+            id if (MENU_ACTIVITY_BASE..MENU_ACTIVITY_BASE + Activity::CHOICES.len() as u32)
+                .contains(&id) =>
+            {
+                self.config.activity = Activity::CHOICES[(id - MENU_ACTIVITY_BASE) as usize].0;
                 self.save_unblock();
             }
             id if (MENU_PET_BASE..crate::modules::MENU_BASE).contains(&id) => {
