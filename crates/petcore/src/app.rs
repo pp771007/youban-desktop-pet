@@ -36,8 +36,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetCapture, GetLastInputInfo, LASTINPUTINFO, ReleaseCapture, SetCapture, TME_LEAVE,
-    TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
+    GetAsyncKeyState, GetCapture, GetLastInputInfo, LASTINPUTINFO, ReleaseCapture, SetCapture,
+    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LBUTTON,
+    VK_MBUTTON, VK_RBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, HSTRING, PCWSTR, Result, w};
@@ -153,6 +154,10 @@ const CLIMB_MIN_WIDTH_PER_HEIGHT: f32 = 2.2;
 const FPS_ANIMATING: u32 = 60;
 /// 全螢幕程式在前面、桌寵躲起來時，只需要偶爾醒來看一下。
 const FPS_HIDDEN: u32 = 2;
+/// 滑鼠穿透時多久看一次 Ctrl：0.1 秒內有反應就像是馬上（Nielsen, Response Times: The 3 Important Limits）。
+const CTRL_POLL_MS: u32 = 50;
+/// 這幾顆按著時不切回穿透：拖到一半、右鍵還沒放就放開 Ctrl，放開那一下會落到後面的視窗。
+const MOUSE_BUTTONS: [VIRTUAL_KEY; 3] = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON];
 /// 多久重新找一次可以站的視窗頂端、多久看一次有沒有全螢幕程式。
 const PLATFORM_SCAN_SECS: f64 = 0.25;
 const BUSY_CHECK_SECS: f64 = 0.5;
@@ -603,6 +608,8 @@ struct App {
     hidden: bool,
     /// 使用者從選單藏起來的（跟全螢幕無關）。
     user_hidden: bool,
+    /// 桌寵視窗現在是不是滑鼠點得穿（`sync_pet_through` 設的）。
+    pet_through: bool,
     /// 全螢幕程式在前面。
     fullscreen: bool,
     last_busy_check: f64,
@@ -816,6 +823,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         last_platform_scan: f64::NEG_INFINITY,
         hidden: false,
         user_hidden: runtime.pet_hidden,
+        pet_through: false,
         fullscreen: false,
         last_busy_check: f64::NEG_INFINITY,
         last_topmost: f64::NEG_INFINITY,
@@ -1611,10 +1619,16 @@ impl App {
             let due = -((HUNDRED_NS_PER_SEC / self.desired_fps() as f32) as i64);
             unsafe { SetWaitableTimer(timer, &due, 0, None, None, false)? };
             loop {
+                // 滑鼠穿透時要看 Ctrl 有沒有按著：睡著時一秒才畫一兩格，等下一格才看會慢半拍。
+                let wait = if self.config.click_through {
+                    CTRL_POLL_MS
+                } else {
+                    INFINITE
+                };
                 let woke = unsafe {
                     MsgWaitForMultipleObjectsEx(
                         Some(&[timer]),
-                        INFINITE,
+                        wait,
                         QS_ALLINPUT,
                         MWMO_INPUTAVAILABLE,
                     )
@@ -1630,6 +1644,7 @@ impl App {
                     }
                 }
                 self.handle_events()?;
+                self.sync_pet_through();
                 if woke == WAIT_OBJECT_0 {
                     break;
                 }
@@ -3066,9 +3081,11 @@ impl App {
             own_frames: self.anim.own,
         };
         self.renderer.draw(anchor, &scene)?;
-        self.renderer
-            .canvas
-            .present(self.hwnd, origin, self.update_fade_opacity(now))?;
+        self.renderer.canvas.present(
+            self.hwnd,
+            origin,
+            self.update_fade_opacity(now) * self.config.pet_alpha(),
+        )?;
         self.update_decide(now, dt, &env)?;
         self.update_toy(now, dt)?;
         self.puff.update(self.puff_hwnd, now)?;
@@ -3609,6 +3626,31 @@ impl App {
         let say = self.chatter.update_leaving(now);
         self.update_fade_at = Some(now + f64::from(say.secs));
         self.say(say, now);
+    }
+
+    /// 滑鼠穿透（`Config::click_through`）：按住 Ctrl 時接得住滑鼠，放開就穿透。
+    fn sync_pet_through(&mut self) {
+        let held = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0;
+        let through = if !self.config.click_through || held(VK_CONTROL) {
+            false
+        } else if MOUSE_BUTTONS.into_iter().any(held) {
+            self.pet_through
+        } else {
+            true
+        };
+        if through == self.pet_through {
+            return;
+        }
+        self.pet_through = through;
+        unsafe {
+            let style = GetWindowLongW(self.hwnd, GWL_EXSTYLE);
+            let bit = WS_EX_TRANSPARENT.0 as i32;
+            SetWindowLongW(
+                self.hwnd,
+                GWL_EXSTYLE,
+                if through { style | bit } else { style & !bit },
+            );
+        }
     }
 
     /// 換新版前的淡出：講話時不透明，之後 `UPDATE_FADE_SECS` 內淡到看不見。

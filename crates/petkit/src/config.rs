@@ -57,6 +57,8 @@ pub const DEFAULT_PET: &str = "capybara";
 pub const DEFAULT_SIZE_DIP: u32 = 128;
 /// 設定畫面的三種大小。
 pub const SIZE_CHOICES_DIP: [u32; 3] = [96, DEFAULT_SIZE_DIP, 176];
+/// 設定畫面的桌寵不透明度（%），第一個是預設。最淡那檔還看得出牠在哪：淡到看不見就找不到牠了。
+pub const PET_OPACITY_CHOICES: [u32; 4] = [100, 70, 45, 25];
 /// 多久沒碰電腦就睡著。
 pub const DEFAULT_SLEEP_AFTER_SECS: u64 = 300;
 
@@ -104,6 +106,10 @@ pub struct Config {
     pub stand_on_windows: bool,
     /// 有全螢幕程式（影片、簡報、遊戲）時躲起來，提醒卡先排隊。
     pub hide_in_fullscreen: bool,
+    /// 桌寵本身多不透明（%，`PET_OPACITY_CHOICES` 其中一個）；用的時候讀 `pet_alpha`。
+    pub pet_opacity: u32,
+    /// 滑鼠點得穿桌寵，點到後面的東西；按住 Ctrl 時接得住（摸、拖、右鍵）。
+    pub click_through: bool,
     /// 提醒卡跳出來時響一聲（用 Windows 音效配置裡的「提醒」音效）。
     pub reminder_sound: bool,
     /// 全螢幕時桌寵躲起來了，提醒卡照樣跳（放在螢幕右下角）；關著就等離開全螢幕才跳。
@@ -338,6 +344,8 @@ impl Default for Config {
             talk: Talk::default(),
             stand_on_windows: true,
             hide_in_fullscreen: true,
+            pet_opacity: PET_OPACITY_CHOICES[0],
+            click_through: false,
             reminder_sound: true,
             remind_in_fullscreen: false,
             snooze_minutes: DEFAULT_SNOOZE_MINUTES.to_vec(),
@@ -509,6 +517,15 @@ impl Config {
         v
     }
 
+    /// 桌寵的不透明度 0～1；設定檔被手改成範圍外的，照最近的那頭算。
+    pub fn pet_alpha(&self) -> f32 {
+        let (most, least) = (
+            PET_OPACITY_CHOICES[0],
+            PET_OPACITY_CHOICES[PET_OPACITY_CHOICES.len() - 1],
+        );
+        self.pet_opacity.clamp(least, most) as f32 / 100.0
+    }
+
     pub fn notice_linger_secs(&self) -> u32 {
         self.notice_secs.clamp(
             NOTICE_SECS_CHOICES[0],
@@ -607,6 +624,8 @@ mod tests {
         let c: Config = serde_json::from_str(r#"{ "pet": "cat" }"#).unwrap();
         assert_eq!(c.pet, "cat");
         assert_eq!(c.size_dip, DEFAULT_SIZE_DIP);
+        assert_eq!(c.pet_alpha(), 1.0, "an old file keeps the pet opaque");
+        assert!(!c.click_through, "an old file keeps the pet clickable");
         assert_eq!(
             c.features,
             Features::default(),
@@ -634,6 +653,12 @@ mod tests {
             Roam::Screen,
             "the removed 'nearby' choice reads as the whole screen"
         );
+    }
+
+    #[test]
+    fn a_hand_edited_opacity_of_zero_still_leaves_the_pet_findable() {
+        let c: Config = serde_json::from_str(r#"{ "petOpacity": 0 }"#).unwrap();
+        assert!(c.pet_alpha() > 0.0);
     }
 
     #[test]
