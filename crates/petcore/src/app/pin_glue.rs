@@ -269,6 +269,28 @@ impl App {
         }
     }
 
+    /// 測試用的 `pin` 指令：圖檔直接釘上去，不碰剪貼簿。
+    pub(super) fn pin_file(&mut self, v: &serde_json::Value) {
+        let Some(path) = v["path"].as_str() else {
+            log!("pin: no path");
+            return;
+        };
+        match self.wic.decode_premultiplied(std::path::Path::new(path)) {
+            Ok((w, h, pixels)) => {
+                let image = Image::from_premultiplied(w as i32, h as i32, pixels);
+                let at = match (v["x"].as_i64(), v["y"].as_i64()) {
+                    (Some(x), Some(y)) => POINT {
+                        x: x as i32,
+                        y: y as i32,
+                    },
+                    _ => place_near_cursor(&image),
+                };
+                self.pin_image(image, at);
+            }
+            Err(e) => log!("pin {path} failed: {e}"),
+        }
+    }
+
     /// 在檔案總管複製的圖檔：第一個讀得出來的。
     fn copied_picture(&self) -> Result<Option<Image>> {
         Ok(snip_io::copied_files(self.hwnd)?.iter().find_map(|path| {

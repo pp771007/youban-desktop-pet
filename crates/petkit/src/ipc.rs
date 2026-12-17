@@ -125,6 +125,9 @@ pub const CMD_DECIDE_FORCE: &str = "decideForce";
 pub const CMD_DECIDE_CHOOSE: &str = "decideChoose";
 /// 開區域截圖的框選畫面（跟按快捷鍵一樣）。
 pub const CMD_SNIP: &str = "snip";
+/// 測試用：把圖檔釘到螢幕上 `{"path", "x", "y"}`（左上角，螢幕實體像素；沒給位置就放在滑鼠旁邊），
+/// 不碰剪貼簿。釘好的是第幾張看 `menuPick` 的 `"pin"`（照釘上去的先後）。
+pub const CMD_PIN: &str = "pin";
 /// 測試用：當作在右鍵選單點了 `{"id": 選單代號}`；`"pin": 第幾張` = 在那張釘圖的選單上點的。
 /// 不用去點會走來走去的桌寵。
 pub const CMD_MENU_PICK: &str = "menuPick";

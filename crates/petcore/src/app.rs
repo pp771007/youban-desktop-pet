@@ -2188,6 +2188,7 @@ impl App {
                 }
             }
             ipc::CMD_SNIP => self.open_snip(),
+            ipc::CMD_PIN => self.pin_file(&v),
             ipc::CMD_MENU_PICK => {
                 if let Some(i) = v["pin"].as_u64().and_then(|i| self.pins.get(i as usize)) {
                     self.menu_pin = Some(i.hwnd().0 as isize);
