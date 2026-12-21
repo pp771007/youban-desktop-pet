@@ -18,6 +18,9 @@ pub const DEFAULT_VARIANT: &str = "default";
 const DEFAULT_WEIGHT: u32 = 1;
 /// 替代鏈的最大長度；規範內建的鏈最長三步（talk → notify → idle），超過代表表格寫出了循環。
 const MAX_FALLBACK_HOPS: usize = 8;
+/// `mouth` 的 x 可以超出站姿圖一點：嘴巴在圖的最前緣（鳥喙尖）時，點心要叼在喙的前面，
+/// 點心的中心就落在圖外。
+const MOUTH_X_RANGE: (f32, f32) = (-0.5, 1.5);
 
 #[derive(Debug)]
 pub enum PackError {
@@ -86,7 +89,7 @@ pub struct PetPack {
     pub editable: bool,
     pub dir: PathBuf,
     pub states: BTreeMap<String, StateAnim>,
-    /// `pet.json` 的 `mouth`（夾在 0～1 之間）。
+    /// `pet.json` 的 `mouth`（y 夾在 0～1，x 夾在 `MOUTH_X_RANGE`）。
     pub mouth: Option<(f32, f32)>,
     /// `pet.json` 的 `chat`（空白的句子拿掉）。
     pub chat: Vec<String>,
@@ -193,7 +196,7 @@ pub fn load(dir: &Path) -> Result<PetPack, PackError> {
         states: anims,
         mouth: manifest
             .mouth
-            .map(|[x, y]| (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))),
+            .map(|[x, y]| (x.clamp(MOUTH_X_RANGE.0, MOUTH_X_RANGE.1), y.clamp(0.0, 1.0))),
         chat: manifest
             .chat
             .into_iter()
