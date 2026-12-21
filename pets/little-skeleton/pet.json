@@ -44,6 +44,6 @@
     "talk": { "frames": 2, "fps": 6, "heightRatio": 0.93 },
     "dizzy": { "frames": 2, "fps": 4, "heightRatio": 0.95 },
     "eat": { "frames": 1, "fps": 3, "heightRatio": 0.92 },
-    "hop": { "frames": 2, "durations": [200, 450], "heightRatio": 1.05, "procedural": false }
+    "hop": { "frames": 2, "durations": [200, 450], "heightRatio": 1.05 }
   }
 }
