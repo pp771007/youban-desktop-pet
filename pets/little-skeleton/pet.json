@@ -1,0 +1,49 @@
+{
+  "spec": 1,
+  "id": "little-skeleton",
+  "name": "小骷髏",
+  "author": "",
+  "accent": "#D9A441",
+  "cell": 512,
+  "anchor": [256, 496],
+  "mouth": [0.5, 0.42],
+  "chat": [
+    "咔噠咔噠，我來了",
+    "這把劍比我還高呢",
+    "骨頭也要休息一下",
+    "金甲亮晶晶，好看嗎",
+    "別怕，我只想陪你",
+    "肚子空空的，咔噠",
+    "披風飄起來最帥了",
+    "今天也要守護桌面",
+    "眼窩裡有小火苗喔",
+    "咔噠，休息時間到了"
+  ],
+  "states": {
+    "idle": {
+      "variants": [
+        { "id": "default", "weight": 6 },
+        { "id": "chew", "weight": 1, "fps": 3, "heightRatio": 1.0 },
+        { "id": "scratch", "weight": 1, "fps": 4, "heightRatio": 1.0 }
+      ]
+    },
+    "walk": { "frames": 4, "fps": 6, "speed": 48, "heightRatio": 0.97, "procedural": false },
+    "sleep": { "frames": 2, "fps": 1, "heightRatio": 0.55 },
+    "notify": { "frames": 2, "fps": 6, "heightRatio": 1.2 },
+    "drag": { "frames": 2, "fps": 4, "heightRatio": 1.2 },
+    "fall": { "frames": 1, "heightRatio": 1.15 },
+    "land": { "frames": 1, "heightRatio": 0.94 },
+    "happy": { "frames": 2, "fps": 5, "heightRatio": 1.25 },
+    "sit": { "frames": 1, "heightRatio": 0.85 },
+    "blink": { "frames": 1, "heightRatio": 1.0 },
+    "look": { "frames": 1, "heightRatio": 0.95 },
+    "doze": { "frames": 1, "heightRatio": 0.95 },
+    "yawn": { "frames": 1, "heightRatio": 0.95 },
+    "wake": { "frames": 1, "durations": [800], "heightRatio": 1.0, "procedural": false },
+    "climb": { "frames": 4, "fps": 6, "heightRatio": 1.0, "procedural": false },
+    "talk": { "frames": 2, "fps": 6, "heightRatio": 0.93 },
+    "dizzy": { "frames": 2, "fps": 4, "heightRatio": 0.95 },
+    "eat": { "frames": 1, "fps": 3, "heightRatio": 0.92 },
+    "hop": { "frames": 2, "durations": [200, 450], "heightRatio": 1.05, "procedural": false }
+  }
+}
