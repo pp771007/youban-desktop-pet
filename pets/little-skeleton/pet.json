@@ -23,7 +23,7 @@
     "idle": {
       "variants": [
         { "id": "default", "weight": 6 },
-        { "id": "scratch", "weight": 1, "fps": 7, "heightRatio": 1.08 },
+        { "id": "scratch", "weight": 1, "fps": 7, "heightRatio": 1.1 },
         { "id": "slash", "weight": 1, "fps": 6, "heightRatio": 1.1 }
       ]
     },
