@@ -29,7 +29,7 @@
       ]
     },
     "walk": { "frames": 4, "fps": 6, "speed": 52, "heightRatio": 1.15, "procedural": false },
-    "sleep": { "frames": 2, "fps": 1, "heightRatio": 0.95 },
+    "sleep": { "frames": 1, "heightRatio": 0.75 },
     "notify": { "frames": 2, "fps": 6, "heightRatio": 1.45 },
     "drag": { "frames": 4, "fps": 8, "heightRatio": 1.35 },
     "fall": { "frames": 1, "heightRatio": 1.45 },
