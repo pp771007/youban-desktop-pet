@@ -25,7 +25,7 @@
         { "id": "default", "weight": 6, "fps": 2 },
         { "id": "stuff", "weight": 1, "fps": 4, "heightRatio": 0.89 },
         { "id": "wash", "weight": 1, "fps": 5, "heightRatio": 0.87 },
-        { "id": "stand", "weight": 1, "fps": 3, "heightRatio": 0.96 }
+        { "id": "groom", "weight": 1, "fps": 4, "heightRatio": 1.05 }
       ]
     },
     "walk": { "frames": 4, "fps": 6, "speed": 38, "heightRatio": 1.04, "procedural": false },
@@ -50,6 +50,6 @@
     "talk": { "frames": 2, "fps": 6, "heightRatio": 0.89 },
     "dizzy": { "frames": 2, "fps": 4, "heightRatio": 0.97 },
     "eat": { "frames": 2, "fps": 4, "heightRatio": 0.89 },
-    "hop": { "frames": 2, "durations": [180, 350], "heightRatio": 0.93 }
+    "hop": { "frames": 2, "durations": [180, 350], "heightRatio": 1.25 }
   }
 }
