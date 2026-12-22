@@ -1,0 +1,9 @@
+512x512 PNG (wake_01.png), background already removed by the generator
+Reference: the previous seal frame wake_01
+
+海豹 wake_01：最左邊的後腳左側還是一條直的切邊。請把那一側畫成圓弧，
+外面有完整的藍色外框線，跟旁邊那隻後腳一樣。右邊臉上伸出去的鬍鬚也不見了，請畫回來。
+
+- 用生圖重畫，不要剪貼
+- 四周至少留 16px 透明，512×512 透明背景 PNG，檔名不變
+- 角色身體圍起來的縫隙也要透明，不要留白色
