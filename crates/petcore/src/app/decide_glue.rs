@@ -138,6 +138,19 @@ impl Drop for DecideSlot {
 }
 
 impl DecideSlot {
+    /// 畫布壞了，全部換新的；寫到一半的字、抽到哪都留著。
+    pub(super) fn remake_painters(&mut self, gfx: &Gfx) -> Result<()> {
+        self.paper = PaperPainter::new(gfx)?;
+        for (_, painter) in &mut self.slips {
+            *painter = ToyPainter::new(gfx)?;
+        }
+        if let Some(n) = self.note.as_mut() {
+            n.painter = NotePainter::new(gfx)?;
+            n.dirty = true;
+        }
+        Ok(())
+    }
+
     /// 佔著頭上那塊（`App::overhead`）：便條紙開著，或抽到的紙條打開著（開始收的那一刻就讓出來，
     /// 重抽、就這個的那句話才講得出來）。
     pub(super) fn overhead(&self) -> bool {
@@ -373,8 +386,20 @@ impl App {
                 }
             }
         }
-        self.draw_slips(&mut slot)?;
-        self.draw_paper(&mut slot, now)?;
+        // 畫失敗也要把這份放回去：丟掉的話桌寵停在演到一半，沒有人叫牠收工。
+        let drawn = self.draw_decide(&mut slot, now);
+        if slot.d.finished() {
+            log!("decide: done");
+            self.pet.end_script(now);
+        } else {
+            self.decide = Some(slot);
+        }
+        drawn
+    }
+
+    fn draw_decide(&mut self, slot: &mut DecideSlot, now: f64) -> Result<()> {
+        self.draw_slips(slot)?;
+        self.draw_paper(slot, now)?;
         if let Some(n) = slot.note.as_mut()
             && now - n.last_blink >= CARET_BLINK_SECS
         {
@@ -388,13 +413,7 @@ impl App {
             n.dirty = true;
         }
         if slot.note.as_ref().is_some_and(|n| n.dirty) {
-            self.draw_note(&mut slot)?;
-        }
-        if slot.d.finished() {
-            log!("decide: done");
-            self.pet.end_script(now);
-        } else {
-            self.decide = Some(slot);
+            self.draw_note(slot)?;
         }
         Ok(())
     }

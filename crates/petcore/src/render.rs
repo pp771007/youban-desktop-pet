@@ -1,6 +1,7 @@
 //! 畫圖：Direct2D（軟體算圖）畫進記憶體點陣圖，再用 `UpdateLayeredWindow` 貼成逐像素透明的視窗。
 //! 用分層視窗而不是 DirectComposition：透明的像素滑鼠會自動穿透到底下的視窗，不用自己切換穿透狀態；
-//! 桌寵與提醒卡都只有幾百像素見方，軟體算圖的成本很小，也沒有 GPU 裝置遺失要處理。
+//! 桌寵與提醒卡都只有幾百像素見方，軟體算圖的成本很小。畫布還是會壞（系統記憶體不夠時），
+//! 綁在上面的圖和筆刷要一起重做：見 `app::redraw_glue`。
 
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::*;

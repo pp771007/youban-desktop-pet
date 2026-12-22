@@ -89,10 +89,12 @@ mod decide_glue;
 mod eat_glue;
 mod ime;
 mod pin_glue;
+mod redraw_glue;
 mod snip_glue;
 use crate::snip::{Snip, SnipInput};
 use decide_glue::{DecideSlot, NoteInput, PaperInput};
 use petkit::relay_log::RelayLog;
+use redraw_glue::{Painters, Redraw};
 pub use snip_glue::{hotkey_taken_card, snip_saved_card};
 
 /// 休息提醒的框：照設定跳確認框或提示框，圖示是杯子。
@@ -700,6 +702,9 @@ struct App {
     /// 什麼時候複製好、那時滑鼠在哪（膠囊留 `COPIED_SECS`，淡出後清掉）。
     copied_at: Option<(f64, Vector2)>,
     gfx: Gfx,
+    redraw: Redraw,
+    /// 測試用：假裝畫布壞掉到這個時間。
+    draw_fault_until: Option<f64>,
     /// 正在畫範圍（設定程式按了「畫範圍」）。
     area_editor: Option<AreaEditor>,
     snip: Option<Snip>,
@@ -774,7 +779,16 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
     } = create_windows()?;
     let gfx = Gfx::new()?;
     let wic = Wic::new()?;
-    let renderer = PetRenderer::new(&gfx)?;
+    let Painters {
+        renderer,
+        card,
+        toy,
+        critter,
+        puff,
+        glow,
+        countdown,
+        copied,
+    } = Painters::new(&gfx, countdown_hwnd, copied_hwnd)?;
 
     let mut runtime: RuntimeState = load_json(&paths::state_file()).unwrap_or_default();
     let saved_cards = std::mem::take(&mut runtime.cards);
@@ -838,7 +852,7 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         memwatch: MemWatch::new(started),
         tray,
         sysload: SysLoad::default(),
-        bubble: Bubble::new(card_hwnd, &gfx)?,
+        bubble: Bubble::new(card_hwnd, card),
         cards: CardStack::default(),
         last_cards_tick: 0.0,
         cards_hovered: false,
@@ -881,24 +895,26 @@ pub fn run(soak_secs: Option<u64>, after_update: bool) -> Result<()> {
         last_ride_move: f64::NEG_INFINITY,
         toy: None,
         toy_hwnd,
-        toy_painter: ToyPainter::new(&gfx)?,
+        toy_painter: toy,
         bento_on: runtime.bento_on,
         critter: None,
         critter_hwnd,
-        critter_painter: CritterPainter::new(&gfx)?,
+        critter_painter: critter,
         puff_hwnd,
-        puff: GroundPuff::new(&gfx)?,
+        puff,
         next_weather_fx_at: WEATHER_FX_EVERY_SECS.0 as f64,
         shows: Shows::new(0.0, runtime.show_in_secs, runtime.last_show),
         last_critter: runtime.last_critter,
         toy_press: None,
         decide: None,
         glow_hwnd,
-        glow: GlowPainter::new(&gfx)?,
-        countdown: Countdown::new(&gfx, countdown_hwnd)?,
-        copied_chip: Countdown::new(&gfx, copied_hwnd)?,
+        glow,
+        countdown,
+        copied_chip: copied,
         copied_at: None,
-        gfx: gfx.clone(),
+        gfx,
+        redraw: Redraw::default(),
+        draw_fault_until: None,
         area_editor: None,
         snip: None,
         snip_style: crate::snip_mark::Style::with_custom(runtime.snip_color),
@@ -1751,13 +1767,24 @@ impl App {
                         DispatchMessageW(&msg);
                     }
                 }
-                self.handle_events()?;
-                self.sync_pet_through();
+                if !self.redraw.pending() {
+                    let handled = self.handle_events();
+                    self.check_drawn(handled)?;
+                }
+                if !self.redraw.pending() {
+                    self.sync_pet_through();
+                }
                 if woke == WAIT_OBJECT_0 {
                     break;
                 }
             }
-            self.tick()?;
+            if self.canvases_ready()? {
+                let ticked = self.tick();
+                if ticked.is_ok() {
+                    self.redraw.drew();
+                }
+                self.check_drawn(ticked)?;
+            }
         }
     }
 
@@ -2249,6 +2276,9 @@ impl App {
                     to_bytes: samples[samples.len() - 1],
                     samples,
                 });
+            }
+            ipc::CMD_TEST_DRAW_FAULT => {
+                self.draw_fault_until = Some(self.now() + v["secs"].as_f64().unwrap_or(0.0));
             }
             ipc::CMD_WEATHER_EFFECT => {
                 let fx = match v["sky"].as_str() {
@@ -3268,6 +3298,7 @@ impl App {
             own_frames: self.anim.own,
         };
         self.renderer.draw(anchor, &scene)?;
+        self.injected_fault(now)?;
         self.renderer.canvas.present(
             self.hwnd,
             origin,

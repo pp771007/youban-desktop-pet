@@ -2394,10 +2394,10 @@ pub struct Bubble {
 }
 
 impl Bubble {
-    pub fn new(hwnd: HWND, gfx: &Gfx) -> Result<Self> {
-        Ok(Self {
+    pub fn new(hwnd: HWND, painter: CardPainter) -> Self {
+        Self {
             hwnd,
-            painter: CardPainter::new(gfx)?,
+            painter,
             scene: None,
             shown_at: 0.0,
             since: [0.0; ZONES],
@@ -2419,7 +2419,13 @@ impl Bubble {
             scroll: [0.0; ZONES],
             room: f32::MAX,
             full_h: 0.0,
-        })
+        }
+    }
+
+    /// 換一張新的畫布（舊的壞了）：內容留著，下一格整張重排重畫。
+    pub fn set_painter(&mut self, painter: CardPainter) {
+        self.painter = painter;
+        self.dirty = true;
     }
 
     /// 淡出進度（1 = 完全不透明）；講話泡泡快到時間時用。

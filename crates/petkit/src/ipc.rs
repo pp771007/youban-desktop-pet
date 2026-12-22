@@ -98,6 +98,8 @@ pub const CMD_DROP: &str = "drop";
 pub const CMD_DEMO: &str = "demo";
 /// 自動測試用：走一次「記憶體一路往上漲」的提醒流程（存診斷檔＋冒泡）。
 pub const CMD_TEST_MEMORY_ALERT: &str = "testMemoryAlert";
+/// 測試用：假裝畫布壞了 `{"secs"}` 秒（沒給 = 壞一格），看牠會不會自己重做、接著畫。
+pub const CMD_TEST_DRAW_FAULT: &str = "testDrawFault";
 /// 讓桌寵講一句 `{"text", "secs"}`（測試講話泡泡用）。
 pub const CMD_SAY: &str = "say";
 /// 隱藏／顯示桌寵 `{"hidden": true | false}`（跟右鍵選單一樣）。
