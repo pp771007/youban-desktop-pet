@@ -1076,12 +1076,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     // 「工作區」那一層：名稱後面淡淡寫著哪時候存的；舊版存的沒有時間。
     let workspaces = vec![
         Item::keyed(60, "上班", Icon::LayoutGrid, Some("12/7 09:05".into())),
-        Item::keyed(
-            61,
-            "新增工作區 (2)",
-            Icon::LayoutGrid,
-            Some("昨天 17:40".into()),
-        ),
+        Item::keyed(61, "工作區 1", Icon::LayoutGrid, Some("昨天 17:40".into())),
         Item::entry(62, "寫報告", Icon::LayoutGrid),
         Entry::Separator,
         Item::entry(63, "新增工作區…", Icon::Plus),

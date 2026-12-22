@@ -1509,14 +1509,14 @@ function workspaceGone() {
   toastError('這個工作區已經刪掉了');
 }
 
-/** 工作區沒取名時叫什麼：跟檔案總管的「新增資料夾」一樣，名字被用掉了就接「(2)」「(3)」。`self` 是正在改名的那套（不算重複）。 */
-const UNNAMED_WORKSPACE = '新增工作區';
+/** 工作區沒取名時叫「工作區 1」「工作區 2」…，用還沒被用掉的最小號碼。不叫「新增工作區」：跟右鍵選單的「新增工作區…」分不出來。
+ * `self` 是正在改名的那套（不算重複）。 */
 function unnamedWorkspace(self = null) {
   const taken = new Set(state.workspaces.list.filter((w) => w.id !== self?.id).map((w) => w.name));
-  if (!taken.has(UNNAMED_WORKSPACE)) return UNNAMED_WORKSPACE;
-  let n = 2;
-  while (taken.has(`${UNNAMED_WORKSPACE} (${n})`)) n += 1;
-  return `${UNNAMED_WORKSPACE} (${n})`;
+  const name = (n) => `工作區 ${n}`;
+  let n = 1;
+  while (taken.has(name(n))) n += 1;
+  return name(n);
 }
 const baseName = (p) => (p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 const sameFolder = (a, b) => (a || '').replace(/[\\/]+$/, '').toLowerCase() === (b || '').replace(/[\\/]+$/, '').toLowerCase();
