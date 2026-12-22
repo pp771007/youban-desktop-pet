@@ -44,12 +44,11 @@ const CLIMB_MIN_RISE_HEIGHTS: f32 = 1.0;
 /// 自己去爬牆時爬到離地幾個身高（範圍內隨機，頂端照樣要在螢幕頂往下一個身高以內）。
 /// 爬高一點，下來時才有一段沿著牆滑；上限讓大螢幕上不會爬半分鐘。
 const CLIMB_RISE_HEIGHTS: (f32, f32) = (3.0, 7.0);
-/// 貼在牆上歇完沿著牆滑下來：起步慢慢加速、最快多快（DIP/秒²、DIP/秒），快到底一樣慢慢停，
+/// 爬到定點就沿著牆滑下來：起步慢慢加速、最快多快（DIP/秒²、DIP/秒），快到底一樣慢慢停，
 /// 停在離地這麼多個身高的地方蹬牆跳下來。
 const SLIDE_ACCEL_DIP: f32 = 60.0;
 const SLIDE_MAX_DIP: f32 = 160.0;
 const SLIDE_STOP_HEIGHTS: f32 = 1.0;
-const CLING_SECS: (f32, f32) = (1.5, 4.0);
 /// 從牆上跳下來的初速（DIP/秒）：往外、往上。
 const LEAP_OUT_DIP: f32 = 380.0;
 const LEAP_UP_DIP: f32 = 420.0;
@@ -546,14 +545,12 @@ enum Mode {
         side: f32,
         target_y: f32,
     },
-    /// 爬到定點，貼在牆上停一下。`leap`：歇完直接蹬牆跳下來（已經滑到底、或本來就爬得不高）；
-    /// 否則先沿著牆滑下來。
+    /// 滑到底（或本來就爬得不高、沒得滑）：往牆壓低身體，`until` 一到就蹬牆跳下來。
     Cling {
         side: f32,
         until: f64,
-        leap: bool,
     },
-    /// 沿著牆往下滑到 `stop_y`，停住蹲一下再跳。
+    /// 爬到定點就沿著牆往下滑到 `stop_y`，接著 `Cling`。
     Slide {
         side: f32,
         stop_y: f32,
@@ -675,7 +672,7 @@ pub struct Pose {
     pub zzz: Option<f32>,
     /// 貼在牆上（-1 左牆、1 右牆）：繪圖層把桌寵轉成腳貼著牆；`lift` 這時代表離牆的距離。
     pub climb: Option<f32>,
-    /// 動作停在目前這一格、不往下播：貼在牆上歇著時，爬牆的動作繼續播會像在原地空爬。
+    /// 動作停在目前這一格、不往下播：沿著牆滑、準備跳下來時，爬牆的動作繼續播會像在原地空爬。
     pub still: bool,
     /// 腳邊的紙箱（0 = 沒有）：繪圖層把箱子後半畫在桌寵後面、前半畫在前面。
     pub box_alpha: f32,
@@ -1769,9 +1766,16 @@ impl Pet {
                 self.y -= speed * dt;
                 if self.y <= target_y {
                     self.y = target_y;
-                    let until = now + self.rand_range(CLING_SECS) as f64;
-                    let leap = self.y >= slide_stop(env);
-                    self.set_mode(Mode::Cling { side, until, leap }, now);
+                    let stop_y = slide_stop(env);
+                    let next = if self.y < stop_y {
+                        Mode::Slide { side, stop_y }
+                    } else {
+                        Mode::Cling {
+                            side,
+                            until: now + LEAP_WINDUP_SECS as f64,
+                        }
+                    };
+                    self.set_mode(next, now);
                 }
             }
             Mode::ClimbOver {
@@ -1807,21 +1811,6 @@ impl Pet {
                     self.set_mode(Mode::Fall { vx, vy }, now);
                 }
             }
-            Mode::Cling {
-                side,
-                until,
-                leap: false,
-            } => {
-                self.x = if side < 0.0 {
-                    env.wall_left
-                } else {
-                    env.wall_right
-                };
-                if now >= until {
-                    let stop_y = slide_stop(env);
-                    self.set_mode(Mode::Slide { side, stop_y }, now);
-                }
-            }
             Mode::Slide { side, stop_y } => {
                 self.x = if side < 0.0 {
                     env.wall_left
@@ -1842,7 +1831,6 @@ impl Pet {
                         Mode::Cling {
                             side,
                             until: now + LEAP_WINDUP_SECS as f64,
-                            leap: true,
                         },
                         now,
                     );
@@ -1850,11 +1838,7 @@ impl Pet {
                     self.y += speed * dt;
                 }
             }
-            Mode::Cling {
-                side,
-                until,
-                leap: true,
-            } => {
+            Mode::Cling { side, until } => {
                 self.x = if side < 0.0 {
                     env.wall_left
                 } else {
@@ -2132,17 +2116,12 @@ impl Pet {
                 pose.climb = Some(side);
                 pose.lift = -0.03 * (pi * t * STEPS_PER_SEC).sin().abs();
             }
-            Mode::Cling { side, until, leap } => {
+            Mode::Cling { side, until } => {
                 pose.climb = Some(side);
                 pose.still = true;
-                let b = (tau * t / 3.0).sin();
                 // 跳下來前先往牆壓低身體（預備動作）。
-                let windup = if leap {
-                    (1.0 - (until - now) as f32 / LEAP_WINDUP_SECS).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                pose.scale_y = 1.0 + 0.012 * b - 0.14 * windup * windup;
+                let windup = (1.0 - (until - now) as f32 / LEAP_WINDUP_SECS).clamp(0.0, 1.0);
+                pose.scale_y = 1.0 - 0.14 * windup * windup;
             }
             Mode::Slide { side, .. } => {
                 // 貼著牆滑：抓著牆的那一格不動。
@@ -3900,7 +3879,7 @@ pub(crate) mod tests {
         let mut pet = Pet::new(150.0, env.ground_y, now, 17);
         pet.start_demo(Demo::ClimbLeft, now, &env);
         let (mut rose, mut held) = (false, false);
-        for _ in 0..(20.0 / DT) as usize {
+        for _ in 0..(40.0 / DT) as usize {
             let y = pet.y;
             now += DT as f64;
             pet.update(now, DT, &env);
@@ -3908,10 +3887,10 @@ pub(crate) mod tests {
                 break;
             }
             let still = pet.pose(now).still;
-            if pet.y == y {
+            if pet.y >= y {
                 assert!(
                     still,
-                    "stopped on the wall at {y} but still climbing in place"
+                    "stopped or sliding on the wall at {y} but still climbing in place"
                 );
                 held = true;
             } else {
@@ -3931,15 +3910,22 @@ pub(crate) mod tests {
         let mut pet = Pet::new(150.0, env.ground_y, now, 17);
         pet.start_demo(Demo::ClimbLeft, now, &env);
         let (mut top, mut speeds) = (env.ground_y, Vec::new());
+        let mut was_climbing = false;
         for _ in 0..(40.0 / DT) as usize {
             let y = pet.y;
+            let was_sliding = matches!(pet.mode, Mode::Slide { .. });
             now += DT as f64;
             pet.update(now, DT, &env);
             if matches!(pet.mode, Mode::Fall { .. }) {
                 break;
             }
             top = top.min(pet.y);
-            if matches!(pet.mode, Mode::Slide { .. }) {
+            assert!(
+                !(was_climbing && matches!(pet.mode, Mode::Cling { .. })),
+                "stopped at the top instead of sliding right away"
+            );
+            was_climbing = matches!(pet.mode, Mode::Climb { .. });
+            if was_sliding && matches!(pet.mode, Mode::Slide { .. }) {
                 speeds.push((pet.y - y) / DT);
             }
         }
@@ -4295,7 +4281,7 @@ pub(crate) mod tests {
         let (mut now, mut pet) = (0.0, Pet::new(x, 1000.0, 0.0, 5));
         // 貼著左邊螢幕邊、離地四個身高，上下晃。
         let cy = 1000.0 - 4.0 * env.pet_height;
-        let mut clung = None;
+        let mut turned = None;
         for _ in 0..(30.0 / DT) as usize {
             now += DT as f64;
             let y = if (now / 0.15) as i64 % 2 == 0 {
@@ -4305,15 +4291,15 @@ pub(crate) mod tests {
             };
             env.cursor = Some((env.wall_left + 10.0, y));
             pet.update(now, DT, &env);
-            if matches!(pet.mode, Mode::Cling { side, .. } if side < 0.0) {
-                clung = Some(pet.y);
+            if matches!(pet.mode, Mode::Slide { side, .. } if side < 0.0) {
+                turned = Some(pet.y);
                 break;
             }
         }
-        let y = clung.expect("climbed the left wall and clung there");
+        let y = turned.expect("climbed the left wall and started sliding down");
         assert!(
             (y - env.pet_height / 2.0 - cy).abs() < 50.0,
-            "clings by the cursor (y {y}, cursor {cy})"
+            "climbs up to the cursor (y {y}, cursor {cy})"
         );
     }
 
