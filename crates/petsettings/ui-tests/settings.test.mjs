@@ -528,14 +528,19 @@ for (const scheme of ['light', 'dark']) {
       await drawerGone();
       check(await page.evaluate((n) => window.__mock.workspaces.list.some((w) => w.name === n), expected), `an unnamed workspace is saved as ${expected}`);
     }
-    await page.getByRole('button', { name: '存下目前的視窗' }).click();
+    // 右鍵選單「新增工作區…」叫過來：在別頁也直接打開「存下目前的視窗」；存下之後名稱後面寫哪時候存的，舊版存的沒有
+    await page.locator('.nav-item[data-page="general"]').click();
+    await page.evaluate(() => window.__mock.emit('open-page', 'add-workspace'));
     await page.waitForSelector('.drawer.open');
+    check(await page.locator('.nav-item[data-page="workspaces"][aria-current="page"]').count() === 1 && await page.locator('.drawer h2').innerText() === '存下目前的視窗', 'add-workspace from the pet menu opens the save drawer on the workspace page');
     await page.locator('#ws-name').fill('下班');
     check((await page.locator('#capture-save').innerText()).trim() === '存下 4 項', 'the save button says how many will be saved');
     await page.locator('#capture-save').click();
     await drawerGone();
     const home = await page.evaluate(() => window.__mock.workspaces.list.find((w) => w.name === '下班')?.items.map((i) => `${i.title}:${i.tabOf ?? ''}`).join());
     check(home === '記事本:,小算盤:,my-app:,undead:c-cl', `saving current windows keeps tabs in their window (${home})`);
+    const savedTime = (name) => page.locator('.section', { has: page.locator('h2', { hasText: name }) }).locator('.ws-saved').allInnerTexts();
+    check(/^今天 \d\d:\d\d$/.test((await savedTime('下班')).join()) && !(await savedTime('上班')).length, 'a workspace shows when it was saved, and nothing when that is unknown');
     // 加入目前的視窗：這套已經有的不能勾；全選只管勾得到的；新分頁加進這套裡原本那個視窗
     await work.getByRole('button', { name: '加入目前的視窗' }).click();
     await page.waitForSelector('.drawer.open');

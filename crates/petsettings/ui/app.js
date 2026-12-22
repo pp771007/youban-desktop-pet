@@ -111,9 +111,9 @@ const state = {
   /** 專注／休息中「停止專注」按鈕的文字，沒在專注是 null。 */
   focusStopLabel: null,
   windows: [],
-  /** 工作區（`petkit::workspace::Workspaces`）與每一項開回來的樣子（`workspace_hints`：Claude 接哪一場、命令列從哪個資料夾開）。 */
+  /** 工作區（`petkit::workspace::Workspaces`）與清單上另外要顯示的字（`workspace_hints`：Claude 接哪一場、命令列從哪個資料夾開、每一套哪時候存的）。 */
   workspaces: { list: [] },
-  workspaceHints: { sessions: {}, folders: {} },
+  workspaceHints: { sessions: {}, folders: {}, saved: {} },
   /** 項目 id → 那支程式自己的圖示（`workspace_icons`）；拿不到的用通用小圖示。 */
   workspaceIcons: {},
   /** 正在叫核心掃視窗：掃完之前會掃視窗的按鈕都不能按。每掃一次核心就換掉上一次的編號，疊著掃的話先跳出來的那份會對不上。 */
@@ -259,6 +259,8 @@ function endErrors() {
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const isoDate = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+/** 本地時間，存檔用（後端的 `NaiveDateTime`）。 */
+const isoDateTime = (d) => `${isoDate(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 const parseDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const isoWeekday = (d) => ((d.getDay() + 6) % 7) + 1;
 const shortDate = (s) => { const d = parseDate(s); return `${d.getMonth() + 1}/${d.getDate()}（${WEEKDAYS[isoWeekday(d) - 1]}）`; };
@@ -1476,6 +1478,8 @@ function openWindowEdit(w) {
 
 // ---------- 頁面：工作區 ----------
 
+/** 右鍵選單「新增工作區…」叫來的頁名（`petcore` 的 `workspace_module::SETTINGS_PAGE_ADD`）：工作區頁，並打開「存下目前的視窗」。 */
+const ADD_WORKSPACE_PAGE = 'add-workspace';
 const RESUME_CHOICES = [['latest', '最後那場'], ['pinned', '固定一場'], ['new', '開新的']];
 /** 手動新增的一項先放的位置，存下之前可以改、也可以按「用它現在的位置」。 */
 const NEW_ITEM_RECT = { left: 100, top: 100, width: 1200, height: 800 };
@@ -1569,12 +1573,14 @@ function itemMeta(item) {
   return hint ? sessionLabel(hint) : '開新的對話';
 }
 
+/** 現在能不能存一套新的：柚伴在執行（視窗是它掃的）、還沒存滿、沒有正在掃。 */
+const canSaveWorkspace = () => state.coreRunning && state.workspaces.list.length < state.workspacesMax && !state.capturing;
+
 function renderWorkspaces(page) {
   if (featureOff(page, 'workspaces')) return;
-  const full = state.workspaces.list.length >= state.workspacesMax;
   page.append(h('div', { class: 'page-head' },
     featureTitle('workspaces'),
-    h('button', { class: 'btn btn-primary', disabled: !state.coreRunning || full || state.capturing, onclick: () => openCapture(null) }, icon('save'), '存下目前的視窗')));
+    h('button', { class: 'btn btn-primary', disabled: !canSaveWorkspace(), onclick: () => openCapture(null) }, icon('save'), '存下目前的視窗')));
   if (!state.workspaces.list.length) {
     page.append(h('div', { class: 'card empty' },
       h('img', { src: currentPetImage(), alt: '' }),
@@ -1618,6 +1624,7 @@ function workspaceSection(ws) {
   const checked = state.workspaceChecked[ws.id];
   for (const id of [...checked]) if (!ws.items.some((i) => i.id === id)) checked.delete(id);
   const some = checked.size > 0 && checked.size < ws.items.length;
+  const saved = state.workspaceHints.saved[ws.id];
   const open = async () => {
     await invoke('send_core', { command: { cmd: 'openWorkspace', id: ws.id, items: some ? [...checked] : undefined } });
     checked.clear();
@@ -1626,7 +1633,7 @@ function workspaceSection(ws) {
   };
   return h('section', { class: 'section' },
     h('div', { class: 'section-head' },
-      h('h2', {}, ws.name),
+      h('h2', {}, ws.name, saved ? h('span', { class: 'ws-saved' }, saved) : null),
       h('div', { class: 'section-actions' },
         h('button', { class: 'btn btn-ghost btn-small', onclick: () => openWorkspaceEdit(ws) }, icon('settings'), '編輯'),
         h('button', { class: 'btn btn-primary btn-small', disabled: !state.coreRunning || !ws.items.length, onclick: open }, icon('play'), some ? `開啟 ${checked.size} 項` : '全部開啟'))),
@@ -1783,7 +1790,7 @@ async function openCapture(ws) {
       if (ws && !cur) return workspaceGone();
       const chosen = placeTabs(cur, found.filter((c) => picked.has(c.id)), found, matched);
       if (cur) cur.items.push(...chosen);
-      else state.workspaces.list.push({ id: newId(), name: name.trim() || unnamedWorkspace(), items: chosen });
+      else state.workspaces.list.push({ id: newId(), name: name.trim() || unnamedWorkspace(), savedAt: isoDateTime(new Date()), items: chosen });
       await saveWorkspaces();
       closeEditor();
       render();
@@ -2885,13 +2892,15 @@ const RELOADERS = {
 /** 桌寵那邊叫來的頁（`--page`，或已經開著時 `open-page` 事件）；沒指定就開上次那頁。叫到提醒頁的固定停在「提醒」分頁。 */
 async function openPage(page) {
   const addReminder = page === ADD_REMINDER_PAGE;
+  const addWorkspace = page === ADD_WORKSPACE_PAGE;
   if (addReminder || page === 'reminders') state.reminderTab = DEFAULT_REMINDER_TAB;
   // 天氣的框點進來：停在框講的那一天。
   if (page === 'weather' || page === WEATHER_TOMORROW_PAGE) state.weatherDay = page === WEATHER_TOMORROW_PAGE ? 'tomorrow' : 'today';
   if (page === WEATHER_TOMORROW_PAGE) page = 'weather';
-  await go(addReminder ? 'reminders' : page || loadLastPage());
-  // 正在編輯別的提醒就不蓋掉。
+  await go(addReminder ? 'reminders' : addWorkspace ? 'workspaces' : page || loadLastPage());
+  // 正在編輯別的就不蓋掉。
   if (addReminder && !editor) openEditor(null);
+  if (addWorkspace && !editor && canSaveWorkspace()) openCapture(null);
 }
 
 async function onDataChanged(kind) {

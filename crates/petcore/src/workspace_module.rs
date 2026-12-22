@@ -50,7 +50,7 @@ use windows::core::{BOOL, BSTR, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, w};
 use crate::bubble::Card;
 use crate::icons::Icon;
 use crate::log;
-use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request};
+use crate::modules::{Ctx, MenuRow, Module, ModuleEvent, Request, SubItem};
 use crate::platforms::class_name;
 use crate::window_guard::{self, Target};
 use crate::window_restore::{self, Entry, Placed};
@@ -58,8 +58,11 @@ use crate::window_restore::{self, Entry, Placed};
 pub const ID: &str = "workspaces";
 /// 設定程式的工作區頁。
 pub const SETTINGS_PAGE: &str = "workspaces";
-/// 右鍵選單：第 n 套工作區是 `n + 1`，「管理工作區…」排最後。
+/// 工作區頁，並打開「存下目前的視窗」（`ui/app.js` 的 `ADD_WORKSPACE_PAGE`）。
+const SETTINGS_PAGE_ADD: &str = "add-workspace";
+/// 右鍵選單：第 n 套工作區是 `n + 1`，「新增工作區…」「管理工作區…」排最後。
 const MENU_PARENT: u32 = 0;
+const MENU_ADD: u32 = 98;
 const MENU_MANAGE: u32 = 99;
 /// 多久看一次每個 Claude 現在在用哪一場（讀幾個小檔、掃一次視窗，很便宜）。
 const TRACK_EVERY: Duration = Duration::from_secs(10);
@@ -531,6 +534,9 @@ impl Module for WorkspaceModule {
 
     fn on_event(&mut self, event: &ModuleEvent, ctx: &mut Ctx) {
         match event {
+            ModuleEvent::Menu(MENU_ADD) => ctx.out.push(Request::OpenSettings {
+                page: SETTINGS_PAGE_ADD,
+            }),
             ModuleEvent::Menu(MENU_MANAGE) => ctx.out.push(Request::OpenSettings {
                 page: SETTINGS_PAGE,
             }),
@@ -549,19 +555,30 @@ impl Module for WorkspaceModule {
         }
     }
 
-    fn menu(&self, _now: chrono::NaiveDateTime, _config: &petkit::config::Config) -> Vec<MenuRow> {
-        let mut children: Vec<Option<(u32, String, Icon)>> = self
+    fn menu(&self, now: chrono::NaiveDateTime, _config: &petkit::config::Config) -> Vec<MenuRow> {
+        let mut children: Vec<Option<SubItem>> = self
             .list
             .list
             .iter()
             .take(workspace::MAX_WORKSPACES)
             .enumerate()
-            .map(|(i, w)| Some((i as u32 + 1, w.name.clone(), Icon::LayoutGrid)))
+            .map(|(i, w)| {
+                Some(SubItem {
+                    item: (i as u32 + 1, w.name.clone(), Icon::LayoutGrid),
+                    note: w.saved_label(now),
+                })
+            })
             .collect();
         if !children.is_empty() {
             children.push(None);
         }
-        children.push(Some((MENU_MANAGE, "管理工作區…".into(), Icon::Settings)));
+        children.extend(
+            [
+                (MENU_ADD, "新增工作區…".into(), Icon::Plus),
+                (MENU_MANAGE, "管理工作區…".into(), Icon::Settings),
+            ]
+            .map(|item| Some(SubItem { item, note: None })),
+        );
         vec![MenuRow::Sub {
             item: (MENU_PARENT, "工作區".into(), Icon::LayoutGrid),
             children,
@@ -1734,4 +1751,70 @@ fn console_windows() -> HashMap<u32, i64> {
         out.insert(pid, root.0 as i64);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_shows_when_each_was_saved_and_adding_opens_the_save_page() {
+        let now = "2026-12-22T18:00:00".parse().unwrap();
+        let config = petkit::config::Config::default();
+        let workspace = |name: &str, saved_at: Option<&str>| Workspace {
+            name: name.into(),
+            saved_at: saved_at.map(|t| t.parse().unwrap()),
+            ..Workspace::default()
+        };
+        // 不走 `new`：它會去掃這台電腦上正在跑的 Claude。
+        let mut m = WorkspaceModule {
+            paths: Paths {
+                list: PathBuf::new(),
+                state: PathBuf::new(),
+                capture: PathBuf::new(),
+            },
+            list: Workspaces {
+                list: vec![
+                    workspace("上班", Some("2026-12-22T17:40:00")),
+                    workspace("舊的", None),
+                ],
+            },
+            list_stamp: None,
+            state: State::default(),
+            captured: BTreeMap::new(),
+            last_track: None,
+            job: None,
+        };
+        let Some(MenuRow::Sub { children, .. }) = m.menu(now, &config).pop() else {
+            panic!("workspace menu row missing");
+        };
+        let shown: Vec<_> = children
+            .iter()
+            .flatten()
+            .map(|c| (c.item.1.as_str(), c.note.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("上班", Some("今天 17:40")),
+                ("舊的", None),
+                ("新增工作區…", None),
+                ("管理工作區…", None),
+            ]
+        );
+        let add = children[3].as_ref().unwrap().item.0;
+        let mut out = Vec::new();
+        let mut ctx = Ctx {
+            now,
+            config: &config,
+            out: &mut out,
+        };
+        m.on_event(&ModuleEvent::Menu(add), &mut ctx);
+        assert_eq!(
+            out,
+            [Request::OpenSettings {
+                page: SETTINGS_PAGE_ADD
+            }]
+        );
+    }
 }

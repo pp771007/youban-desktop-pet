@@ -10,9 +10,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use chrono::{Datelike, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
-/// 右鍵選單每個功能最多 99 個編號（`modules::MENU_STRIDE`），留一個給「管理工作區…」。
+/// 右鍵選單每個功能最多 99 個編號（`modules::MENU_STRIDE`），留幾個給「新增工作區…」「管理工作區…」。
 pub const MAX_WORKSPACES: usize = 90;
 /// 設定程式挑「固定接這場」時，一個資料夾最多列幾場（新的在前）。
 pub const MAX_LISTED_SESSIONS: usize = 30;
@@ -122,7 +123,25 @@ pub struct Workspaces {
 pub struct Workspace {
     pub id: String,
     pub name: String,
+    /// 哪時候存下的（本地時間）；舊版存的沒有記，畫面上就不寫。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_at: Option<NaiveDateTime>,
     pub items: Vec<Item>,
+}
+
+impl Workspace {
+    /// 寫在名稱後面的「哪時候存的」（右鍵選單、設定頁都用這個）：
+    /// 「今天 14:30」「昨天 14:30」「12/20 14:30」，不是今年的加上年份。
+    pub fn saved_label(&self, now: NaiveDateTime) -> Option<String> {
+        let at = self.saved_at?;
+        let day = match (now.date() - at.date()).num_days() {
+            0 => "今天".to_owned(),
+            1 => "昨天".to_owned(),
+            _ if at.year() == now.year() => format!("{}/{}", at.month(), at.day()),
+            _ => format!("{}/{}/{}", at.year(), at.month(), at.day()),
+        };
+        Some(format!("{day} {}", at.format("%H:%M")))
+    }
 }
 
 /// 工作區裡的一項：一個視窗（Claude 的分頁也算一項）。
@@ -1464,9 +1483,31 @@ mod tests {
             list: vec![Workspace {
                 id: "w".into(),
                 name: "上班".into(),
+                saved_at: None,
                 items,
             }],
         }
+    }
+
+    #[test]
+    fn the_saved_time_reads_from_today_back_to_last_year() {
+        let label = |saved_at: &str| {
+            let ws: Workspace = serde_json::from_str(&format!(
+                r#"{{"id":"w","name":"上班","savedAt":"{saved_at}","items":[]}}"#
+            ))
+            .unwrap();
+            ws.saved_label("2027-01-02T00:05:00".parse().unwrap())
+        };
+        assert_eq!(label("2027-01-02T00:01:09").unwrap(), "今天 00:01");
+        assert_eq!(label("2027-01-01T23:59:00").unwrap(), "昨天 23:59");
+        assert_eq!(label("2026-12-31T09:05:00").unwrap(), "2026/12/31 09:05");
+        // 還沒記時間的版本存的：讀得進來，只是沒有時間。
+        let old: Workspaces =
+            serde_json::from_str(r#"{"list":[{"id":"w","name":"上班","items":[]}]}"#).unwrap();
+        assert_eq!(
+            old.list[0].saved_label("2027-01-02T00:05:00".parse().unwrap()),
+            None
+        );
     }
 
     #[test]

@@ -1073,6 +1073,20 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         Item::entry(31, "餵點心", Icon::Cookie),
         Item::entry(32, "丟球", Icon::Ball),
     ];
+    // 「工作區」那一層：名稱後面淡淡寫著哪時候存的；舊版存的沒有時間。
+    let workspaces = vec![
+        Item::keyed(60, "上班", Icon::LayoutGrid, Some("12/7 09:05".into())),
+        Item::keyed(
+            61,
+            "新增工作區 (2)",
+            Icon::LayoutGrid,
+            Some("昨天 17:40".into()),
+        ),
+        Item::entry(62, "寫報告", Icon::LayoutGrid),
+        Entry::Separator,
+        Item::entry(63, "新增工作區…", Icon::Plus),
+        Item::entry(64, "管理工作區…", Icon::Settings),
+    ];
     // 「不擋路」那一層（真的產生函式）：穿透開著、透明度選在「半透明」、活潑程度選在「安靜」。
     /// 截圖裡選著的那檔。
     const SHOWN_OPACITY: u32 = 45;
@@ -1195,6 +1209,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
             (main.clone(), Some(12)),
             (children.clone(), Some(3)),
             (play.clone(), Some(1)),
+            (workspaces.clone(), Some(1)),
             (unblock.clone(), Some(1)),
             // 滑過沒選中、選中的小按鈕（透明度的「淡一點」「半透明」）。
             (unblock.clone(), Some(4)),

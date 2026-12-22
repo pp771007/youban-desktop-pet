@@ -36,12 +36,14 @@ pub fn save_workspaces(list: Workspaces) -> CmdResult<()> {
         .map_err(|e| e.to_string())
 }
 
-/// 每一項開回來的樣子（清單上顯示）：Claude 接哪一場、命令列從哪個資料夾開。都用項目 id 當鍵。
+/// 清單上顯示、存檔裡沒有的字：每一項開回來的樣子（Claude 接哪一場、命令列從哪個資料夾開，用項目 id 當鍵），
+/// 和每一套哪時候存的（`saved`，用工作區 id 當鍵；跟右鍵選單寫的一樣）。
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Hints {
     sessions: HashMap<String, SessionHint>,
     folders: HashMap<String, String>,
+    saved: HashMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -55,7 +57,15 @@ pub struct SessionHint {
 pub fn workspace_hints() -> Hints {
     let list = load_workspaces();
     let state: State = load_json(&paths::workspace_state_file()).unwrap_or_default();
-    let mut hints = Hints::default();
+    let now = chrono::Local::now().naive_local();
+    let mut hints = Hints {
+        saved: list
+            .list
+            .iter()
+            .filter_map(|w| Some((w.id.clone(), w.saved_label(now)?)))
+            .collect(),
+        ..Hints::default()
+    };
     for item in list.list.iter().flat_map(|w| &w.items) {
         match &item.kind {
             ItemKind::Claude { folder, .. } => {

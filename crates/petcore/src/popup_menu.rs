@@ -76,7 +76,8 @@ pub struct Item {
     pub children: Vec<Entry>,
     /// 前面那一行（`Label`，或沒有下一層的一般項目）右邊的小按鈕（字前面可以有 `icon`、沒有下一層）。
     pub beside: bool,
-    /// 靠右淡淡寫的快捷鍵（「F1」「Ctrl+Shift+A」）；選單照它的長度變寬，組合鍵也放得下。
+    /// 靠右淡淡寫的快捷鍵（「F1」「Ctrl+Shift+A」）或一小段補充（工作區是哪時候存的）；
+    /// 選單照它的長度變寬，組合鍵也放得下。
     pub key: Option<String>,
 }
 
@@ -86,7 +87,7 @@ impl Item {
         Self::keyed(id, label, icon, None)
     }
 
-    /// 一般的一列，右邊寫著快捷鍵（沒設快捷鍵就跟 `entry` 一樣）。
+    /// 一般的一列，右邊寫著快捷鍵或補充（`None` 就跟 `entry` 一樣）。
     pub fn keyed(id: u32, label: impl Into<String>, icon: Icon, key: Option<String>) -> Entry {
         Entry::Item(Self {
             id,

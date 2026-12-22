@@ -62,7 +62,7 @@ use crate::holiday_sync::{self, WM_HOLIDAYS_UPDATED};
 use crate::icons::Icon;
 use crate::log;
 use crate::memwatch::{self, MemWatch};
-use crate::modules::{MenuRow, ModuleEvent, ModuleHost, Request, Upcoming, UpcomingKind};
+use crate::modules::{MenuRow, ModuleEvent, ModuleHost, Request, SubItem, Upcoming, UpcomingKind};
 use crate::paths;
 use crate::pet_fetch::{self, WM_PET_DOWNLOADED};
 use crate::platforms;
@@ -2528,7 +2528,10 @@ impl App {
                         children: children
                             .into_iter()
                             .map(|c| match c {
-                                Some((id, l, i)) => Item::entry(id, l, i),
+                                Some(SubItem {
+                                    item: (id, l, i),
+                                    note,
+                                }) => Item::keyed(id, l, i, note),
                                 None => Entry::Separator,
                             })
                             .collect(),

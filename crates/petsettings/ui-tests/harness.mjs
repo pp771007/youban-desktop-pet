@@ -52,7 +52,7 @@ export function mockBackend(tokens) {
         ],
       }],
     },
-    // 核心追到的：Claude 最後那場、命令列最後的資料夾（petsettings::workspaces::Hints）。
+    // 核心追到的：Claude 最後那場、命令列最後的資料夾（petsettings::workspaces::Hints；`saved` 在 workspace_hints 裡算）。
     workspaceHints: { sessions: { cl: { id: 's-new', title: '修登入' } }, folders: { sh: 'D:\\Repos\\my-app\\src' } },
     // 「存下目前的視窗」掃到的（petkit::workspace::Capture）：記事本這套已經有了，小算盤沒有；
     // 上班那套的 Claude 還開著（核心認出它就是 cl），同一個終端機視窗裡又開了一個 Claude 分頁 undead。
@@ -249,7 +249,10 @@ export function mockBackend(tokens) {
     open_location_settings: () => { db.calls.push({ cmd: 'open_location_settings' }); },
     load_workspaces: () => structuredClone(db.workspaces),
     save_workspaces: ({ list }) => { db.workspaces = structuredClone(list); },
-    workspace_hints: () => structuredClone(db.workspaceHints),
+    workspace_hints: () => {
+      const saved = db.workspaces.list.filter((w) => w.savedAt).map((w) => [w.id, `今天 ${w.savedAt.slice(11, 16)}`]);
+      return { ...structuredClone(db.workspaceHints), saved: Object.fromEntries(saved) };
+    },
     // 拿得到圖示的只有記事本（真的向系統要，見 src/app_icons.rs）。
     workspace_icons: async ({ items }) => {
       await held('icons');

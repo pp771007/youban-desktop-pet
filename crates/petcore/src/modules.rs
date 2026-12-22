@@ -182,6 +182,14 @@ pub struct Session {
 /// 右鍵選單上的一個項目：(編號, 文字, 圖示)。
 pub type MenuItem = (u32, String, Icon);
 
+/// 下一層的一項。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubItem {
+    pub item: MenuItem,
+    /// 靠右淡淡寫的補充（工作區是哪時候存的）。
+    pub note: Option<String>,
+}
+
 /// 右鍵選單上的一行。
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuRow {
@@ -196,7 +204,7 @@ pub enum MenuRow {
     /// 有下一層的一行，滑鼠移上去展開 `children`（`None` 是分隔線）。
     Sub {
         item: MenuItem,
-        children: Vec<Option<MenuItem>>,
+        children: Vec<Option<SubItem>>,
     },
 }
 
@@ -221,7 +229,12 @@ impl MenuRow {
                 item: (f(id), label, icon),
                 children: children
                     .into_iter()
-                    .map(|c| c.map(|(id, l, i)| (f(id), l, i)))
+                    .map(|c| {
+                        c.map(|SubItem { item, note }| SubItem {
+                            item: (f(item.0), item.1, item.2),
+                            note,
+                        })
+                    })
                     .collect(),
             },
         }
