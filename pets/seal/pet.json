@@ -43,7 +43,7 @@
     "climb": { "frames": 4, "fps": 5, "heightRatio": 1.25 },
     "talk": { "frames": 2, "fps": 6, "heightRatio": 1.0 },
     "dizzy": { "frames": 2, "fps": 4, "heightRatio": 1.05 },
-    "eat": { "frames": 1, "fps": 3, "heightRatio": 1.0 },
+    "eat": { "frames": 2, "fps": 4, "heightRatio": 1.0 },
     "hop": { "frames": 2, "durations": [200, 450], "heightRatio": 1.2 }
   }
 }
