@@ -41,7 +41,7 @@
     "land": { "frames": 1, "heightRatio": 0.7 },
     "happy": { "frames": 2, "fps": 5, "heightRatio": 1.05 },
     "sit": { "frames": 1, "heightRatio": 1.0 },
-    "blink": { "frames": 1, "heightRatio": 0.95 },
+    "blink": { "frames": 1, "heightRatio": 1.0 },
     "look": { "frames": 1, "heightRatio": 0.9 },
     "doze": { "frames": 1, "heightRatio": 0.92 },
     "yawn": { "frames": 1, "heightRatio": 0.97 },
