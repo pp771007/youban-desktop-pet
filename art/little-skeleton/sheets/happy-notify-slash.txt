@@ -1,0 +1,17 @@
+512x512 PNG x 6 (happy_01, happy_02, notify_01, notify_02, idle-slash_01, idle-slash_02), background already removed by the generator
+References: the current frame of the same name, plus the frame each item names
+
+用生圖的方式，拿原圖當參考，把整張重新畫一次；不要用程式剪貼、填色塊或局部調色來補。
+一次只畫一張，畫完放大檢查再畫下一張。
+
+- happy_01：兩腳完整站在地上，小腿到鞋子要連貫。鞋子的樣子參考 notify_02
+- happy_02：跳起來的姿勢不變，兩隻腳的鞋子都要完整。鞋子的樣子參考 hop_02
+- notify_01、notify_02：整把火焰劍重畫，從劍柄到尖端是連續的一道火焰。火焰的樣子參考 happy_01
+- idle-slash_01：左邊那隻腳的鞋底畫完整，不要多出一隻鞋
+- idle-slash_02：披風尾端自然飄起、收成尖角。披風的樣子參考 walk_01
+
+要求：
+- 角色的臉、姿勢、比例、畫風、朝向都跟原圖一樣
+- 角色四周至少留 16px 透明空白，放不下就整隻等比例縮小
+- 512×512 透明背景 PNG，檔名不變
+- 放大到 300% 檢查：沒有接縫、沒有糊掉的地方、沒有碎片、沒有平切的邊
