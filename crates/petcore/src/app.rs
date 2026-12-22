@@ -3275,7 +3275,8 @@ impl App {
         )?;
         self.update_decide(now, dt, &env)?;
         self.update_toy(now, dt)?;
-        self.puff.update(self.puff_hwnd, now)?;
+        self.puff
+            .update(self.puff_hwnd, now, self.config.pet_alpha())?;
         self.update_critter(now, dt)?;
         Ok(())
     }
@@ -3310,8 +3311,11 @@ impl App {
         }
         let (_, origin) = c.window(h);
         self.critter_painter.draw(c, h)?;
-        self.critter_painter
-            .present(self.critter_hwnd, origin, c.opacity())?;
+        self.critter_painter.present(
+            self.critter_hwnd,
+            origin,
+            c.opacity() * self.config.pet_alpha(),
+        )?;
         unsafe {
             if !IsWindowVisible(self.critter_hwnd).as_bool() {
                 let _ = ShowWindow(self.critter_hwnd, SW_SHOWNOACTIVATE);
@@ -3668,7 +3672,8 @@ impl App {
         };
         let (_, origin) = slot.toy.window();
         self.toy_painter.draw(&slot.toy)?;
-        self.toy_painter.present(self.toy_hwnd, origin, opacity)?;
+        self.toy_painter
+            .present(self.toy_hwnd, origin, opacity * self.config.pet_alpha())?;
         unsafe {
             if !IsWindowVisible(self.toy_hwnd).as_bool() {
                 let _ = ShowWindow(self.toy_hwnd, SW_SHOWNOACTIVATE);

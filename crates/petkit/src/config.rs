@@ -119,7 +119,8 @@ pub struct Config {
     pub stand_on_windows: bool,
     /// 有全螢幕程式（影片、簡報、遊戲）時躲起來，提醒卡先排隊。
     pub hide_in_fullscreen: bool,
-    /// 桌寵本身多不透明（%，`PET_OPACITY_CHOICES` 其中一個）；用的時候讀 `pet_alpha`。
+    /// 桌寵和牠身邊的東西（點心、球、便當、小蟲、落地的煙）多不透明（%，`PET_OPACITY_CHOICES` 其中一個）；
+    /// 用的時候讀 `pet_alpha`。要讀字的（框、講話泡泡、倒數、幫我決定的紙條）不套，淡了就看不清楚。
     pub pet_opacity: u32,
     /// 滑鼠點得穿桌寵，點到後面的東西；按住 Ctrl 時接得住（摸、拖、右鍵）。
     pub click_through: bool,
@@ -539,7 +540,7 @@ impl Config {
         v
     }
 
-    /// 桌寵的不透明度 0～1；設定檔被手改成範圍外的，照最近的那頭算。
+    /// `pet_opacity` 換算成 0～1；設定檔被手改成範圍外的，照最近的那頭算。
     pub fn pet_alpha(&self) -> f32 {
         let (most, least) = (
             PET_OPACITY_CHOICES[0].0,

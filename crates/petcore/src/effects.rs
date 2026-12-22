@@ -415,8 +415,8 @@ impl GroundPuff {
         })
     }
 
-    /// 畫一格；煙散了就把視窗藏起來。
-    pub fn update(&mut self, hwnd: HWND, now: f64) -> Result<()> {
+    /// 畫一格，整體再乘上 `opacity`（0～1）；煙散了就把視窗藏起來。
+    pub fn update(&mut self, hwnd: HWND, now: f64, opacity: f32) -> Result<()> {
         if !self.effects.active() {
             return Ok(());
         }
@@ -428,7 +428,7 @@ impl GroundPuff {
             return Ok(());
         }
         let origin = self.draw(now)?;
-        self.canvas.present(hwnd, origin, 1.0)?;
+        self.canvas.present(hwnd, origin, opacity)?;
         unsafe {
             if !IsWindowVisible(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
