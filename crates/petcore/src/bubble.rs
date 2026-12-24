@@ -2112,7 +2112,8 @@ impl CardPainter {
                             };
                             (Icon::Close, CLOSE_GLYPH_DIP * s, ink)
                         } else {
-                            (Icon::Check, ROW_GLYPH_DIP * s, palette.accent)
+                            // 不跟桌寵的強調色：有幾隻是灰的，勾會像不能按。
+                            (Icon::Check, ROW_GLYPH_DIP * s, palette.success)
                         };
                         if let Some(doc) = icons.doc(glyph, color, size) {
                             let at = Matrix3x2::translation(
