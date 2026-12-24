@@ -640,13 +640,23 @@ pub fn claude_words(argv: &[String]) -> &[String] {
     argv.get(skip..).unwrap_or_default()
 }
 
-/// 這個行程是不是 Claude。
+/// 這個行程是不是一場 Claude 對話。
 pub fn is_claude(exe: &str, argv: &[String]) -> bool {
-    match file_name(exe).as_str() {
+    let program = match file_name(exe).as_str() {
         CLAUDE_EXE => true,
         NODE_EXE => argv.get(1).is_some_and(|s| s.contains(CLAUDE_NPM_SCOPE)),
         _ => false,
-    }
+    };
+    program && !is_subcommand(claude_words(argv))
+}
+
+/// `claude mcp serve`、`claude update` 這種，不是對話。不列子指令的名單（會一直增加）：開頭是一個小寫英文單字就算。
+/// 只有一個單字的開場白也會中，等它登記了就認得。
+fn is_subcommand(words: &[String]) -> bool {
+    words.first().is_some_and(|w| {
+        w.starts_with(|c: char| c.is_ascii_lowercase())
+            && w.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+    })
 }
 
 /// 這個命令列一開起來就要跑 Claude（`shell_launch` 開的就是）→ `claude` 後面的參數；不是的話 `None`。
@@ -659,8 +669,9 @@ pub fn claude_launched_by(argv: &[String]) -> Option<Vec<String>> {
         [line] => split_args(line),
         words => words.to_vec(),
     };
-    let program = file_name(words.first()?);
-    (program.split('.').next() == Some(CLAUDE_CMD)).then(|| words[1..].to_vec())
+    let (program, words) = words.split_first()?;
+    (file_name(program).split('.').next() == Some(CLAUDE_CMD) && !is_subcommand(words))
+        .then(|| words.to_vec())
 }
 
 /// Claude 的參數指定接哪一場；沒指定、或接了會另開一場的是 `None`。
@@ -888,32 +899,32 @@ pub fn track(
     let before = state.clone();
     let ids = list.item_ids();
     state.items.retain(|id, _| ids.contains(id.as_str()));
+    let owners: Vec<Owner> = list
+        .list
+        .iter()
+        .flat_map(|ws| &ws.items)
+        .map(|item| Owner {
+            id: item.id.clone(),
+            session: own_session(item, state),
+            tab: state.items.get(&item.id).and_then(|b| b.claude),
+        })
+        .collect();
     for ws in &list.list {
         track_shells(ws, state, shells);
         let mut claimed: HashSet<u32> = HashSet::new();
-        let claudes: Vec<(&Item, &str, Resume, Option<&str>)> = ws
+        let claudes: Vec<(&Item, &str, Resume)> = ws
             .items
             .iter()
             .filter_map(|i| match &i.kind {
-                ItemKind::Claude {
-                    folder,
-                    resume,
-                    session,
-                    ..
-                } => Some((i, folder.as_str(), *resume, session.as_deref())),
+                ItemKind::Claude { folder, resume, .. } => Some((i, folder.as_str(), *resume)),
                 _ => None,
             })
             .collect();
         let mut lost: Vec<LostClaude> = Vec::new();
-        for (item, folder, resume, own) in claudes {
+        for (item, folder, resume) in claudes {
+            let sticky = own_session(item, state);
             let binding = state.items.entry(item.id.clone()).or_default();
             let tab = binding.claude.take();
-            // 還沒追蹤到的「最後那場」先用存工作區時的那場：同資料夾兩個 Claude 才不會一開始就對調。
-            let sticky: Option<String> = match resume {
-                Resume::Pinned => own.map(Into::into),
-                Resume::Latest => binding.session.clone().or(own.map(Into::into)),
-                Resume::New => binding.session.clone(),
-            };
             let hit = sticky.as_deref().and_then(|s| {
                 running
                     .iter()
@@ -948,17 +959,19 @@ pub fn track(
         // 一種找法全部的項目都找過才換下一種：不然前面的項目會先拿走後面那項的分頁。
         // 只認開在終端機視窗裡的：VS Code 裡的、背景跑的 Claude 不是這一項的視窗，
         // 認領了這一項就被當成已經開著、不會再開。
-        let ways: [fn(&LostClaude, &RunningClaude) -> bool; 3] = [
-            |l, r| r.window.is_some() && l.tab == Some(r.tab),
-            |l, r| r.window.is_some() && l.window == r.window && l.may_take(r),
-            |l, r| r.window.is_some() && l.may_take(r),
+        let ways: [fn(&LostClaude, &RunningClaude, &[Owner]) -> bool; 3] = [
+            |l, r, _| r.window.is_some() && l.tab == Some(r.tab),
+            |l, r, owners| r.window.is_some() && l.window == r.window && l.may_take(r, owners),
+            |l, r, owners| r.window.is_some() && l.may_take(r, owners),
         ];
         for fits in ways {
             lost.retain(|l| {
                 let found = running
                     .iter()
                     .filter(|r| {
-                        !claimed.contains(&r.pid) && same_folder(&r.folder, l.folder) && fits(l, r)
+                        !claimed.contains(&r.pid)
+                            && same_folder(&r.folder, l.folder)
+                            && fits(l, r, &owners)
                     })
                     .max_by_key(|r| r.started);
                 let Some(r) = found else {
@@ -981,6 +994,35 @@ pub fn track(
     *state != before
 }
 
+/// 這一項自己的那場。還沒追蹤到的「最後那場」先用存工作區時的那場：同資料夾兩個 Claude 才不會一開始就對調。
+fn own_session(item: &Item, state: &State) -> Option<String> {
+    let ItemKind::Claude {
+        resume, session, ..
+    } = &item.kind
+    else {
+        return None;
+    };
+    let tracked = state.items.get(&item.id).and_then(|b| b.session.clone());
+    match resume {
+        Resume::Pinned => session.clone(),
+        Resume::Latest => tracked.or_else(|| session.clone()),
+        Resume::New => tracked,
+    }
+}
+
+/// 每一項（全部工作區的）自己的那場與分頁。
+struct Owner {
+    id: String,
+    session: Option<String>,
+    tab: Option<Process>,
+}
+
+impl Owner {
+    fn owns(&self, r: &RunningClaude) -> bool {
+        self.tab == Some(r.tab) || (self.session.is_some() && self.session == r.session)
+    }
+}
+
 /// 綁著的那場沒在跑的一項，和它之前的分頁、視窗。
 struct LostClaude<'a> {
     id: &'a str,
@@ -995,9 +1037,11 @@ struct LostClaude<'a> {
 
 impl LostClaude<'_> {
     /// 別的分頁裡的 `r` 能不能換成這一項的：它那場還開著就不換；有對話可以接的，不換成還沒打過字的
-    /// 或還在啟動的（那是另外開的，不是這一項換了對話）。
-    fn may_take(&self, r: &RunningClaude) -> bool {
-        !self.open_elsewhere && (r.saved || !self.has_conversation)
+    /// 或還在啟動的（那是另外開的，不是這一項換了對話）；別的項目的（別套工作區的也算）不拿。
+    fn may_take(&self, r: &RunningClaude, owners: &[Owner]) -> bool {
+        !self.open_elsewhere
+            && (r.saved || !self.has_conversation)
+            && !owners.iter().any(|o| o.id != self.id && o.owns(r))
     }
 }
 
@@ -2225,6 +2269,40 @@ mod tests {
         track(&list, &mut state, &cleared, &[]);
         assert!(!is_running(&item, &state, &cleared, &[], Some("s")));
         assert_eq!(state.items["c"].session.as_deref(), Some("s"));
+    }
+
+    #[test]
+    fn a_claude_subcommand_is_not_a_conversation() {
+        let argv = |line: &str| split_args(line);
+        for line in ["claude mcp serve", "claude update", "claude setup-token"] {
+            assert!(!is_claude("claude.exe", &argv(line)), "{line}");
+            assert_eq!(
+                claude_launched_by(&argv(&format!("cmd.exe /k {line}"))),
+                None
+            );
+        }
+        for line in ["claude", "claude --model opus", "claude \"fix the build\""] {
+            assert!(is_claude("claude.exe", &argv(line)), "{line}");
+            assert!(claude_launched_by(&argv(&format!("cmd.exe /k {line}"))).is_some());
+        }
+    }
+
+    #[test]
+    fn a_conversation_of_another_workspace_is_not_taken_over() {
+        let mut list = one(vec![claude("a", "D:\\a", Resume::Latest, Some("s"))]);
+        list.list
+            .extend(one(vec![claude("b", "D:\\a", Resume::Latest, Some("t"))]).list);
+        let mut state = State::default();
+        // 只開了第二套；之後在那個分頁 /clear 換了一場，也還是第二套的。
+        for session in ["t", "u"] {
+            let r = [running(1, session, "D:\\a", 1, 100)];
+            track(&list, &mut state, &r, &[]);
+            let target = |ws: usize| {
+                resume_target(&list.list[ws].items[0], &state, |_, _| true).map(String::from)
+            };
+            assert_eq!(target(0).as_deref(), Some("s"));
+            assert_eq!(target(1).as_deref(), Some(session));
+        }
     }
 
     #[test]
