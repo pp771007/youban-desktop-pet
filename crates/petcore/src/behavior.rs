@@ -146,6 +146,12 @@ const EAT_BITES_PER_SEC: f32 = 3.0;
 const DIZZY_THROW_SPEED_DIP: f32 = 1200.0;
 const DIZZY_THROWS: usize = 3;
 const DIZZY_WINDOW_SECS: f64 = 40.0;
+/// 狂甩視窗把站在上面、爬在旁邊的牠甩下來：`SHAKE_WINDOW_SECS` 內換方向這麼多次、每一下至少這麼遠（以身高計）。
+/// 比逗牠嚴很多：平常搬視窗、來回對位置都還抓得住。
+const SHAKE_OFF_REVERSALS: usize = 4;
+const SHAKE_OFF_STEP_HEIGHTS: f32 = 0.5;
+/// 被甩下來時先往上彈多高（以身高計），再往甩的方向飛出去（速度同 `DIZZY_THROW_SPEED_DIP`，剛好算用力甩）。
+const SHAKE_OFF_HOP_HEIGHTS: f32 = 1.0;
 /// 頭暈多久、搖晃的角度與頻率；中途再冒一次螺旋（螺旋特效本身只播 1.8 秒）。
 const DIZZY_SECS: f32 = 3.4;
 const DIZZY_SWAY_DEG: f32 = 11.0;
@@ -797,6 +803,10 @@ pub struct Pet {
     reversals: Vec<f64>,
     /// 逗牠：滑鼠有沒有在牠旁邊來回晃。
     tease: Shake,
+    /// 牠抓著的視窗有沒有被人來回狂甩。
+    window_shake: Shake,
+    /// 剛從哪個視窗被甩下來：落地前不會又落回它頂上。
+    shaken_off: Option<isize>,
     lean: f32,
     /// 開始張望時面向哪邊（張望完要轉回來）。
     look_origin_left: bool,
@@ -863,6 +873,8 @@ impl Pet {
             hover_dir: 0.0,
             reversals: Vec::new(),
             tease: Shake::default(),
+            window_shake: Shake::default(),
+            shaken_off: None,
             lean: 0.0,
             look_origin_left: false,
             activity: Activity::default(),
@@ -949,9 +961,16 @@ impl Pet {
 
     /// 正站著、爬著、跳過去要抓的是哪個視窗（主程式會每一格追蹤那個視窗，拖動時才跟得緊）。
     pub fn attached_window(&self) -> Option<isize> {
+        self.grab.map(|g| g.window).or(self.held_window())
+    }
+
+    /// 正站著或爬著的是哪個視窗（視窗動，牠就跟著動）。
+    fn held_window(&self) -> Option<isize> {
         match self.mode {
             Mode::ClimbOver { window, .. } => window.map(|(w, _)| w),
-            _ => self.grab.map(|g| g.window).or(self.riding.map(|(w, _)| w)),
+            // `riding` 可能還留著離開前的那個。
+            Mode::Drag | Mode::Fall { .. } => None,
+            _ => self.riding.map(|(w, _)| w),
         }
     }
 
@@ -1238,6 +1257,7 @@ impl Pet {
                             self.dizzy_pending = true;
                         }
                     }
+                    self.shaken_off = None;
                     self.set_mode(Mode::Fall { vx, vy }, now);
                 } else {
                     let during = match self.mode {
@@ -1331,6 +1351,9 @@ impl Pet {
                 },
                 now,
             );
+        }
+        if self.shake_off(env, now) {
+            return false;
         }
         let t = (now - self.mode_start) as f32;
         match self.mode {
@@ -1599,7 +1622,8 @@ impl Pet {
                         env.platforms
                             .iter()
                             .filter(|p| {
-                                p.y >= prev_y
+                                Some(p.window) != self.shaken_off
+                                    && p.y >= prev_y
                                     && p.y <= self.y
                                     && self.x >= p.left
                                     && self.x <= p.right
@@ -1615,6 +1639,7 @@ impl Pet {
                     self.riding = platform.map(|p| (p.window, p.window_left));
                     self.grab = None;
                     self.miss_y = None;
+                    self.shaken_off = None;
                     self.y = top;
                     let g = GRAVITY_DIP * env.px_per_dip;
                     self.emote(Emote::Dust {
@@ -1878,8 +1903,8 @@ impl Pet {
                         e.in_reach(y, env).then_some((e, y))
                     });
                     let Some((edge, y)) = edge else {
-                        // 沒東西可以抓了：爬的時候身體在邊的外側，從那裡往下掉才不會橫移一截。
-                        self.x = (self.x - side * env.pet_half_width).clamp(env.min_x, env.max_x);
+                        // 沒東西可以抓了。
+                        self.let_go(side, env);
                         self.set_mode(Mode::Fall { vx: 0.0, vy: 0.0 }, now);
                         return false;
                     };
@@ -2402,6 +2427,48 @@ impl Pet {
         );
     }
 
+    /// 離開正在爬的側邊（接著要掉下去、飛出去）：爬的時候身體在邊的外側，從那裡開始才不會橫移一截。
+    fn let_go(&mut self, side: f32, env: &Env) {
+        self.x = (self.x - side * env.pet_half_width).clamp(env.min_x, env.max_x);
+    }
+
+    /// 牠站著或爬著的視窗被人來回狂甩：抓不住了，往甩的方向飛出去、落地後頭暈。回傳 `true` = 飛出去了。
+    fn shake_off(&mut self, env: &Env, now: f64) -> bool {
+        // 照劇本走的時候不打斷。
+        let held = self.held_window().filter(|_| !self.script);
+        let Some(p) = held.and_then(|w| env.platforms.iter().find(|p| p.window == w)) else {
+            self.window_shake.reset();
+            return false;
+        };
+        let step = env.pet_height * SHAKE_OFF_STEP_HEIGHTS;
+        let at = (p.window_left, p.y);
+        if !self
+            .window_shake
+            .moved_to(at, (1.0, 1.0), step, SHAKE_OFF_REVERSALS, now)
+        {
+            return false;
+        }
+        if let Mode::ClimbOver { side, .. } = self.mode {
+            self.let_go(side, env);
+        }
+        self.riding = None;
+        self.shaken_off = held;
+        self.dizzy_pending = true;
+        self.happen(Happening::Thrown {
+            speed_dip: DIZZY_THROW_SPEED_DIP,
+        });
+        let (dx, dy) = self.window_shake.dir;
+        let g = GRAVITY_DIP * env.px_per_dip;
+        self.set_mode(
+            Mode::Fall {
+                vx: dx / dx.hypot(dy) * DIZZY_THROW_SPEED_DIP * env.px_per_dip,
+                vy: -(2.0 * g * SHAKE_OFF_HOP_HEIGHTS * env.pet_height).sqrt(),
+            },
+            now,
+        );
+        true
+    }
+
     /// 從 `prev_x` 走到現在的位置（地面或某個視窗頂上），剛好走到另一個比較高的視窗的側邊、而且是朝它走：
     /// 偶爾沿著它爬上去。一個視窗爬到另一個視窗、從地面爬上視窗都是這條。
     fn climb_window_edge(&mut self, prev_x: f32, dir: f32, env: &Env, now: f64) -> bool {
@@ -2654,6 +2721,7 @@ impl Pet {
         } else {
             env.wall_right
         };
+        self.riding = None;
         self.set_mode(Mode::Climb { side, target_y }, now);
     }
 
@@ -3948,6 +4016,67 @@ pub(crate) mod tests {
             assert_eq!(pet.state(), states::FALL, "{:?}", env.platforms);
             run(&mut pet, &mut now, 1.0, &env);
             assert_eq!(pet.y, env.ground_y, "{:?}", env.platforms);
+        }
+    }
+
+    /// 把 `climbed_window` 左右甩 `secs` 秒（一秒來回 `per_sec` 趟、左右各 `reach` 像素）；回傳途中有沒有頭暈。
+    fn shake_window(
+        pet: &mut Pet,
+        now: &mut f64,
+        env: &mut Env,
+        (secs, per_sec, reach): (f32, f32, f32),
+    ) -> bool {
+        let mut dizzy = false;
+        for i in 0..(secs / DT) as usize {
+            let phase = std::f32::consts::TAU * per_sec * i as f32 * DT;
+            env.platforms = vec![climbed_window((reach * phase.sin()).round(), 0.0)];
+            *now += DT as f64;
+            pet.update(*now, DT, env);
+            dizzy |= matches!(pet.mode, Mode::Dizzy { .. });
+        }
+        dizzy
+    }
+
+    #[test]
+    fn a_wildly_shaken_window_throws_the_pet_off_and_makes_it_dizzy() {
+        for climbing in [true, false] {
+            let mut env = env();
+            let (mut pet, mut now) = climbing_a_window(&mut env);
+            if !climbing {
+                (pet, now) = (Pet::new(900.0, 400.0, 0.0, 17), 0.0);
+                run(&mut pet, &mut now, 0.1, &env);
+                assert_eq!(pet.attached_window(), Some(1));
+            }
+            let dizzy = shake_window(&mut pet, &mut now, &mut env, (3.0, 3.0, 150.0));
+            assert!(dizzy, "climbing {climbing}: landed dizzy");
+            assert_eq!(pet.y, env.ground_y, "climbing {climbing}: off the window");
+        }
+    }
+
+    #[test]
+    fn shaking_a_window_it_already_left_for_the_screen_edge_does_nothing() {
+        let mut env = env();
+        env.platforms = vec![climbed_window(0.0, 0.0)];
+        let mut now = 0.0;
+        let mut pet = Pet::new(900.0, 400.0, now, 17);
+        run(&mut pet, &mut now, 0.1, &env);
+        assert_eq!(pet.attached_window(), Some(1));
+        pet.climb_wall(1.0, 200.0, &env, now);
+        shake_window(&mut pet, &mut now, &mut env, (1.5, 3.0, 150.0));
+        assert_eq!(pet.state(), states::CLIMB);
+    }
+
+    #[test]
+    fn holds_on_while_a_window_is_moved_around_normally() {
+        // 快速搬過去又搬回來、對位置時小幅來回：都抓得住。
+        for motion in [(3.0, 0.8, 300.0), (3.0, 3.0, 25.0)] {
+            let mut env = env();
+            let mut now = 0.0;
+            env.platforms = vec![climbed_window(0.0, 0.0)];
+            let mut pet = Pet::new(900.0, 400.0, now, 17);
+            run(&mut pet, &mut now, 0.1, &env);
+            shake_window(&mut pet, &mut now, &mut env, motion);
+            assert_eq!(pet.attached_window(), Some(1), "{motion:?}");
         }
     }
 
