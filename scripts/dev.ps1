@@ -1,5 +1,5 @@
 ﻿# 開發版柚伴的日常操作：關掉、編、開、看狀態、等 log。
-#   scripts\dev.ps1 restart [-Isolated] [-Fresh] [-Release]   關掉 → 整個專案一起編 → 開起來 → 等它能接指令 → 印狀態
+#   scripts\dev.ps1 restart [-Isolated] [-Fresh] [-Release]   整個專案一起編 → 關掉舊的 → 開起來 → 等它能接指令 → 印狀態
 #   scripts\dev.ps1 start   [-Isolated] [-Fresh] [-Release]   不編，直接開
 #   scripts\dev.ps1 stop                                        關掉開發版（安裝版在跑就停下來，不會去關它）
 #   scripts\dev.ps1 status                                      印目前狀態（同 Youban.exe --status）
@@ -32,6 +32,8 @@ $testHome = Join-Path $root '.scratch\pet-home'
 # 同 petkit::paths::HOME_VAR、app.rs 的 USER_PRESENT_VAR。
 $homeVar = 'YOUBAN_DESKTOP_PET_HOME'
 $presentVar = 'YOUBAN_DESKTOP_PET_USER_PRESENT'
+# 編的時候，還在跑的那隻的 exe 暫時改成這個結尾。
+$asideSuffix = '.running.exe'
 # 開起來到能接指令最多等多久；關掉時等它自己結束多久，之後才強制結束。
 $readySecs = 20
 $quitSecs = 10
@@ -47,13 +49,18 @@ function Test-DevBuild($process) {
     $process.ExecutablePath -and $process.ExecutablePath.StartsWith("$targetDir\", 'OrdinalIgnoreCase')
 }
 
-function Stop-DevPet {
+function Get-DevPets {
     $running = Get-Pets
     $other = $running | Where-Object { -not (Test-DevBuild $_) } | Select-Object -First 1
     if ($other) {
         # 看不到路徑多半是用系統管理員身分開的。
         throw "Another Youban is running ($($other.ExecutablePath)); quit it from its menu first."
     }
+    $running
+}
+
+function Stop-DevPet {
+    $running = @(Get-DevPets)
     if (-not $running) { return }
     $ErrorActionPreference = 'Continue'
     & $running[0].ExecutablePath --quit 2>$null | Out-Null
@@ -63,6 +70,29 @@ function Stop-DevPet {
         Write-Output "Youban did not quit in $quitSecs s; killing pid $($p.ProcessId)"
         Stop-Process -Id $p.ProcessId -Force
     }
+}
+
+# 編的時候讓柚伴繼續跑（編一次要一兩分鐘），編好才換。執行中的 exe 不能覆蓋，但可以改名：先把檔名讓出來。
+function Update-DevPet {
+    $folder = Split-Path $exe
+    $moved = @{}
+    foreach ($path in @(Get-DevPets).ExecutablePath | Sort-Object -Unique) {
+        if ((Split-Path $path) -ne $folder -or $path.EndsWith($asideSuffix)) { continue }
+        $aside = $path -replace '\.exe$', $asideSuffix
+        Move-Item -LiteralPath $path $aside -Force
+        $moved[$path] = $aside
+    }
+    try {
+        Invoke-Build
+    } catch {
+        # 沒編成：檔名還回去，舊的照樣開得起來。
+        foreach ($path in $moved.Keys) {
+            if (-not (Test-Path -LiteralPath $path)) { Move-Item -LiteralPath $moved[$path] $path }
+        }
+        throw
+    }
+    Stop-DevPet
+    Get-ChildItem $folder -Filter "*$asideSuffix" | Remove-Item -Force
 }
 
 function Invoke-Build {
@@ -158,7 +188,7 @@ function Write-Ascii($lines) {
 }
 
 switch ($Action) {
-    'restart' { Stop-DevPet; Invoke-Build; Start-Pet }
+    'restart' { Update-DevPet; Start-Pet }
     'start' { Start-Pet }
     'stop' { Stop-DevPet }
     'status' {

@@ -29,7 +29,7 @@ target\debug\YoubanSettings.exe   # 設定（crate 名稱是 petsettings；也�
 
 | 指令 | 用途 |
 |---|---|
-| `restart [-Isolated] [-Fresh] [-Release]` | 關掉開發版 → 整個專案一起編（核心與設定程式要一起新）→ 開起來 → 等它能接指令 → 印狀態。`start`、`stop` 只做其中一段 |
+| `restart [-Isolated] [-Fresh] [-Release]` | 整個專案一起編（核心與設定程式要一起新；編的時候舊的照常跑）→ 關掉舊的 → 開起來 → 等它能接指令 → 印狀態。`start`、`stop` 只做其中一段 |
 | `status` | 印目前狀態（同 `Youban.exe --status`） |
 | `log [-Tail 40]`、`wait-log <文字> [-Timeout 30]` | 看 log；等 log 出現含這段文字的一行（往前算 5 秒，剛觸發的也算；文字用英文那段比較穩） |
 
