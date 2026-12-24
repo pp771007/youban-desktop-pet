@@ -182,9 +182,9 @@ fn platforms_of(shown: &[Shown], work: RECT, min_width: f32, pet_height: f32) ->
     out
 }
 
-/// 單獨看一個視窗現在的左上角（桌寵站在它上面時每一格都看，拖動時才跟得緊）；
+/// 單獨看一個視窗現在的框（桌寵站在它上面、爬它的時候每一格都看，拖動時才跟得緊）；
 /// 視窗關掉、縮小、藏起來了回傳 `None`。
-pub fn window_origin(window: isize) -> Option<(f32, f32)> {
+pub fn window_rect(window: isize) -> Option<RECT> {
     let hwnd = HWND(window as *mut _);
     unsafe {
         if !IsWindow(Some(hwnd)).as_bool()
@@ -195,7 +195,31 @@ pub fn window_origin(window: isize) -> Option<(f32, f32)> {
             return None;
         }
     }
-    frame_bounds(hwnd).map(|r| (r.left as f32, r.top as f32))
+    frame_bounds(hwnd)
+}
+
+/// 視窗 `window` 的框變成 `r`：把它的那幾段改過去（擋住它的視窗當作沒動，下一次 `scan` 再算準）。回傳有沒有變。
+pub fn move_window(platforms: &mut [Platform], window: isize, r: RECT) -> bool {
+    let (left, top, right, bottom) = (r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
+    let mut changed = false;
+    for p in platforms.iter_mut().filter(|p| p.window == window) {
+        let dx = left - p.window_left;
+        // 露到底邊的跟著底邊走，被別的視窗蓋住的停在原來的高度。
+        let reach = |y: f32| if y == p.bottom { bottom } else { y.min(bottom) };
+        let moved = Platform {
+            left: p.left + dx,
+            // 右端是視窗真正的邊就照新的右緣（只改寬度時左緣沒動）。
+            right: p.sides.1.map_or(p.right + dx, |_| right),
+            y: top,
+            window_left: left,
+            sides: (p.sides.0.map(reach), p.sides.1.map(reach)),
+            bottom,
+            ..*p
+        };
+        changed |= moved != *p;
+        *p = moved;
+    }
+    changed
 }
 
 /// 從一組區段裡挖掉 `[lo, hi]`。
@@ -303,6 +327,34 @@ mod tests {
             .map(|p| p.sides)
             .collect();
         assert_eq!(p, vec![(Some(1100.0), Some(1900.0))]);
+    }
+
+    #[test]
+    fn between_scans_a_window_keeps_its_real_edges_when_moved_or_resized() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // 左邊那條露到底，右邊那條下半截被蓋住。
+        let mut p = [Platform {
+            left: 1000.0,
+            right: 2000.0,
+            y: 1000.0,
+            window: 2,
+            window_left: 1000.0,
+            sides: (Some(1900.0), Some(1500.0)),
+            bottom: 1900.0,
+        }];
+        assert!(!move_window(&mut p, 2, rect(1000, 1000, 2000, 1900)));
+        // 往左上拖。
+        assert!(move_window(&mut p, 2, rect(900, 950, 1900, 1850)));
+        assert_eq!((p[0].left, p[0].right, p[0].y), (900.0, 1900.0, 950.0));
+        assert_eq!(p[0].sides, (Some(1850.0), Some(1500.0)));
+        // 只拉右緣。
+        assert!(move_window(&mut p, 2, rect(900, 950, 1700, 1850)));
+        assert_eq!((p[0].left, p[0].right), (900.0, 1700.0));
     }
 
     #[test]

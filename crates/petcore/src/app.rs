@@ -2875,7 +2875,7 @@ impl App {
             return;
         }
         if now - self.last_platform_scan < PLATFORM_SCAN_SECS {
-            self.follow_ridden_window(now);
+            self.follow_attached_window(now);
             return;
         }
         self.last_platform_scan = now;
@@ -2887,30 +2887,21 @@ impl App {
         );
     }
 
-    /// 完整掃描之間，只看桌寵站著的那一個視窗：它被拖動就把它的那幾段一起平移（便宜，可以每一格做）。
-    fn follow_ridden_window(&mut self, now: f64) {
-        let Some(window) = self.pet.riding_window() else {
+    /// 完整掃描之間，只看桌寵站著或爬著的那一個視窗：它被拖動就把它的那幾段一起改過去（便宜，可以每一格做）。
+    fn follow_attached_window(&mut self, now: f64) {
+        let Some(window) = self.pet.attached_window() else {
             return;
         };
-        let Some(seg) = self.platforms.iter().find(|p| p.window == window) else {
+        if !self.platforms.iter().any(|p| p.window == window) {
             return;
-        };
-        let (old_left, old_top) = (seg.window_left, seg.y);
-        match platforms::window_origin(window) {
-            Some((left, top)) => {
-                let (dx, dy) = (left - old_left, top - old_top);
-                if dx == 0.0 && dy == 0.0 {
-                    return;
-                }
-                self.last_ride_move = now;
-                for p in self.platforms.iter_mut().filter(|p| p.window == window) {
-                    p.left += dx;
-                    p.right += dx;
-                    p.y += dy;
-                    p.window_left = left;
+        }
+        match platforms::window_rect(window) {
+            Some(r) => {
+                if platforms::move_window(&mut self.platforms, window, r) {
+                    self.last_ride_move = now;
                 }
             }
-            // 視窗關掉或縮小了：腳下的東西不見，牠會掉下來。
+            // 視窗關掉或縮小了：腳下、手上的東西不見，牠會掉下來。
             None => self.platforms.retain(|p| p.window != window),
         }
     }

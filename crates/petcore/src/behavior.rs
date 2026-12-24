@@ -265,6 +265,44 @@ pub struct Platform {
     pub bottom: f32,
 }
 
+/// 視窗的一條爬得上去的側邊。只放在當下用，不留到下一格：視窗會被拖走、蓋住、關掉，
+/// 要記的是「哪個視窗的哪一邊」，每一格重新問 `Env::window_side`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct WindowSide {
+    window: isize,
+    x: f32,
+    top: f32,
+    /// 從頂端往下露出來到哪個高度（同 `Platform::sides`）。
+    reach: f32,
+    bottom: f32,
+}
+
+impl WindowSide {
+    /// 露出來的那截往下伸到腳邊附近（差一個身高以內，跳一下抓得到）；不然是對著空氣或別的視窗爬。
+    fn in_reach(&self, feet_y: f32, env: &Env) -> bool {
+        self.reach >= feet_y - env.pet_height
+    }
+}
+
+impl Platform {
+    /// 視窗在牠的 `side` 那邊（1 = 右邊，牠貼著視窗的左緣）時爬的那條側邊。
+    /// 那一端不是側邊（被蓋住、切在螢幕邊），或旁邊擠不下牠：`None`。
+    fn side(&self, side: f32, env: &Env) -> Option<WindowSide> {
+        let (x, reach) = if side > 0.0 {
+            (self.left, self.sides.0)
+        } else {
+            (self.right, self.sides.1)
+        };
+        (env.min_x..=env.max_x).contains(&x).then_some(WindowSide {
+            window: self.window,
+            x,
+            top: self.y,
+            reach: reach?,
+            bottom: self.bottom,
+        })
+    }
+}
+
 /// 桌面上的點心或球（主程式的物理算好的位置）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ItemView {
@@ -372,6 +410,14 @@ pub struct Env {
 }
 
 impl Env {
+    /// 視窗 `window` 的側邊現在在哪（`side` 同 `Platform::side`）；視窗不見了或那條邊爬不了就是 `None`。
+    fn window_side(&self, window: isize, side: f32) -> Option<WindowSide> {
+        self.platforms
+            .iter()
+            .filter(|p| p.window == window)
+            .find_map(|p| p.side(side, self))
+    }
+
     /// 只在 `area` 裡面活動：框的底邊是地板、左右是牆、頂端是天花板，框外的視窗頂不能站。
     pub fn confine_to(&mut self, area: Rect) {
         self.invisible_floor = area.bottom < self.ground_y;
@@ -506,8 +552,8 @@ pub enum Demo {
 enum Lure {
     /// 螢幕邊（`side`：左 -1、右 1），爬到滑鼠的高度 `y`。
     Screen { side: f32, y: f32 },
-    /// 視窗側邊 `at`，往 `dir` 走過去、沿著它爬上頂端 `top`。
-    Window { at: f32, dir: f32, top: f32 },
+    /// 視窗 `window` 的側邊：往 `dir` 走過去、沿著它爬上頂端。
+    Window { window: isize, dir: f32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -556,12 +602,13 @@ enum Mode {
         stop_y: f32,
     },
     /// 爬禁止範圍或視窗的邊（`side` 同 `Climb`：範圍在牠的哪一邊），爬到頂端 `top` 就翻上去、往前走 `across` 遠。
-    /// `glow`：禁止範圍是看不見的牆，爬的那段亮紅光；視窗本來就看得到，不亮。
+    /// `window`：爬的是哪個視窗、它上一格的底邊（每一格跟著它現在的樣子走）；
+    /// `None` = 禁止範圍，是看不見的牆，爬的那段亮紅光。
     ClimbOver {
         side: f32,
         top: f32,
         across: f32,
-        glow: bool,
+        window: Option<(isize, f32)>,
     },
     /// 講話（頭上有對話泡泡）。
     Talk {
@@ -641,10 +688,8 @@ struct Leap {
 /// 跳過去要抓住的視窗側邊（`side` 同 `Mode::ClimbOver`：視窗在牠的哪一邊）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Grab {
-    x: f32,
+    window: isize,
     side: f32,
-    top: f32,
-    bottom: f32,
     across: f32,
 }
 
@@ -862,9 +907,12 @@ impl Pet {
         std::mem::take(&mut self.emotes)
     }
 
-    /// 正站在哪個視窗頂端上（主程式會每一格追蹤那個視窗，拖動時才跟得緊）。
-    pub fn riding_window(&self) -> Option<isize> {
-        self.riding.map(|(w, _)| w)
+    /// 正站著、爬著、跳過去要抓的是哪個視窗（主程式會每一格追蹤那個視窗，拖動時才跟得緊）。
+    pub fn attached_window(&self) -> Option<isize> {
+        match self.mode {
+            Mode::ClimbOver { window, .. } => window.map(|(w, _)| w),
+            _ => self.grab.map(|g| g.window).or(self.riding.map(|(w, _)| w)),
+        }
     }
 
     /// 這一格發生的事（取走後清空）。
@@ -1496,21 +1544,13 @@ impl Pet {
                 }
                 // 跳去抓視窗側邊：碰到側邊那一刻貼上去往上爬（已經高過頂端的話就讓牠落在頂上）。
                 if let Some(g) = self.grab
-                    && (prev_x - g.x) * (self.x - g.x) <= 0.0
-                    && self.y > g.top
+                    && let Some(edge) = env.window_side(g.window, g.side)
+                    && (prev_x - edge.x) * (self.x - edge.x) <= 0.0
+                    && self.y > edge.top
+                    && edge.in_reach(self.y, env)
                 {
-                    self.grab = None;
-                    self.x = g.x;
-                    self.y = self.y.min(g.bottom);
-                    self.set_mode(
-                        Mode::ClimbOver {
-                            side: g.side,
-                            top: g.top,
-                            across: g.across,
-                            glow: false,
-                        },
-                        now,
-                    );
+                    self.y = self.y.min(edge.reach);
+                    self.climb_window(edge, g.side, g.across, now);
                     return false;
                 }
                 // 往下掉時穿過某個平台的高度 → 落在上面（往上飛時不會被擋）。
@@ -1615,7 +1655,17 @@ impl Pet {
                             hi
                         }
                     }
-                    Lure::Window { at, .. } => at,
+                    Lure::Window { window, dir } => {
+                        let Some(edge) = env
+                            .window_side(window, dir)
+                            .filter(|e| e.top < self.y && e.in_reach(self.y, env))
+                        else {
+                            // 跑過去的路上視窗關掉、被蓋住了：放棄。
+                            self.give_up_chase(false, now);
+                            return false;
+                        };
+                        edge.x
+                    }
                 };
                 if let Lure::Screen { side, y } = lure
                     && self.x == goal
@@ -1641,21 +1691,13 @@ impl Pet {
                     * env.px_per_dip
                     * CHASE_SPEED_MUL;
                 let x = (self.x + dir * speed * dt).clamp(lo, hi);
-                if let Lure::Window { at, dir, top } = lure
-                    && (x - at) * dir >= 0.0
+                if let Lure::Window { window, dir } = lure
+                    && (self.x - goal) * dir <= 0.0
+                    && (x - goal) * dir >= 0.0
+                    && let Some(edge) = env.window_side(window, dir)
                 {
-                    self.x = at;
-                    self.riding = None;
                     // 翻上去就停在邊上（滑鼠剛剛晃的地方），不走過整個頂端。
-                    self.set_mode(
-                        Mode::ClimbOver {
-                            side: dir,
-                            top,
-                            across: 0.0,
-                            glow: false,
-                        },
-                        now,
-                    );
+                    self.climb_window(edge, dir, 0.0, now);
                 } else if x == self.x || !self.slide_to(x, env) {
                     // 走不過去（隔著禁止範圍）：放棄。
                     self.give_up_chase(false, now);
@@ -1779,8 +1821,36 @@ impl Pet {
                 }
             }
             Mode::ClimbOver {
-                side, top, across, ..
+                side,
+                mut top,
+                across,
+                window,
             } => {
+                if let Some((window, last_bottom)) = window {
+                    let edge = env.window_side(window, side).and_then(|e| {
+                        // 整個視窗被搬動（上下緣動得一樣多）就跟著走；只改高度的話牠留在原地，換爬到新的頂端。
+                        let moved = e.top - top;
+                        let y = if (e.bottom - last_bottom - moved).abs() < 1.0 {
+                            (self.y + moved).min(env.ground_y)
+                        } else {
+                            self.y
+                        };
+                        e.in_reach(y, env).then_some((e, y))
+                    });
+                    let Some((edge, y)) = edge else {
+                        // 沒東西可以抓了：爬的時候身體在邊的外側，從那裡往下掉才不會橫移一截。
+                        self.x = (self.x - side * env.pet_half_width).clamp(env.min_x, env.max_x);
+                        self.set_mode(Mode::Fall { vx: 0.0, vy: 0.0 }, now);
+                        return false;
+                    };
+                    (self.x, self.y, top) = (edge.x, y, edge.top);
+                    self.mode = Mode::ClimbOver {
+                        side,
+                        top,
+                        across,
+                        window: Some((window, edge.bottom)),
+                    };
+                }
                 let speed = env.walk_speed_dip.unwrap_or(DEFAULT_WALK_SPEED_DIP) * env.px_per_dip;
                 self.y -= speed * CLIMB_SPEED_MUL * dt;
                 if self.y <= top {
@@ -2164,7 +2234,7 @@ impl Pet {
             }
         };
         match self.mode {
-            Mode::ClimbOver { glow: true, .. } => out.push(Glow::Wall {
+            Mode::ClimbOver { window: None, .. } => out.push(Glow::Wall {
                 x: self.x,
                 y: wall_mid,
             }),
@@ -2269,11 +2339,27 @@ impl Pet {
                 side,
                 top: b.top,
                 across: b.right - b.left,
-                glow: true,
+                window: None,
             },
             now,
         );
         true
+    }
+
+    /// 貼上視窗的側邊往上爬，翻上去後往前走 `across` 遠。
+    fn climb_window(&mut self, edge: WindowSide, side: f32, across: f32, now: f64) {
+        self.x = edge.x;
+        self.riding = None;
+        self.grab = None;
+        self.set_mode(
+            Mode::ClimbOver {
+                side,
+                top: edge.top,
+                across,
+                window: Some((edge.window, edge.bottom)),
+            },
+            now,
+        );
     }
 
     /// 從 `prev_x` 走到現在的位置（地面或某個視窗頂上），剛好走到另一個比較高的視窗的側邊、而且是朝它走：
@@ -2288,38 +2374,23 @@ impl Pet {
         let crossed = |edge: f32| (prev_x - edge) * (self.x - edge) <= 0.0 && prev_x != self.x;
         let standing_on = self.riding.map(|(w, _)| w);
         let edge = env.platforms.iter().find_map(|p| {
-            // 頂端要比腳下高出一個身高（太矮的跨過去就好），上面也要有地方站；
-            // 側邊露出來的那截要往下伸到腳邊附近（差一個身高以內，跳一下抓得到），不然是對著空氣或別的視窗爬。
+            // 頂端要比腳下高出一個身高（太矮的跨過去就好），上面也要有地方站。
             if Some(p.window) == standing_on || p.y > self.y - h || p.y - h < env.ceiling {
                 return None;
             }
-            let (at, reach) = match (dir > 0.0, p.sides) {
-                (true, (Some(reach), _)) => (p.left, reach),
-                (false, (_, Some(reach))) => (p.right, reach),
-                _ => return None,
-            };
-            (reach >= self.y - h && crossed(at)).then_some((at, p.y, p.right - p.left))
+            let edge = p.side(dir, env)?;
+            (edge.in_reach(self.y, env) && crossed(edge.x)).then_some((edge, p.right - p.left))
         });
-        let Some((at, top, width)) = edge else {
+        let Some((edge, width)) = edge else {
             return false;
         };
-        if self.block_at(at, self.y, env).is_some() || self.rand01() >= chance {
+        if self.block_at(edge.x, self.y, env).is_some() || self.rand01() >= chance {
             return false;
         }
-        self.x = at;
-        self.riding = None;
         // 翻上去後走一小段停下來（不會一路走到另一頭掉下去）。
         let across =
             (width - env.pet_half_width * 2.0).max(0.0) * self.rand_range(WINDOW_TOP_WALK_FRACTION);
-        self.set_mode(
-            Mode::ClimbOver {
-                side: dir.signum(),
-                top,
-                across,
-                glow: false,
-            },
-            now,
-        );
+        self.climb_window(edge, dir.signum(), across, now);
         true
     }
 
@@ -2398,29 +2469,22 @@ impl Pet {
             }
         } else {
             // 對面高很多：跳過去抓住側邊。側邊要真的是視窗的邊、在前面（不是在頭頂上）、露出來的那截往下伸到搆得到的地方，頂上也要站得下。
-            let (side_x, reach) = if dir > 0.0 {
-                (target.left, target.sides.0)
-            } else {
-                (target.right, target.sides.1)
-            };
-            let Some(reach) = reach.filter(|r| *r >= self.y - h) else {
+            let Some(side) = target.side(dir, env).filter(|s| s.in_reach(self.y, env)) else {
                 return false;
             };
-            if (side_x - edge) * dir < 0.0 || target.y - h < env.ceiling {
+            if (side.x - edge) * dir < 0.0 || target.y - h < env.ceiling {
                 return false;
             }
-            let grab_y = (self.y - LEAP_UP_HEIGHTS * h).clamp(target.y, reach);
+            let grab_y = (self.y - LEAP_UP_HEIGHTS * h).clamp(target.y, side.reach);
             let across = (target.right - target.left - width).max(0.0)
                 * self.rand_range(WINDOW_TOP_WALK_FRACTION);
             Leap {
-                x: side_x,
+                x: side.x,
                 y: grab_y,
                 apex_y: grab_y,
                 grab: Some(Grab {
-                    x: side_x,
+                    window: target.window,
                     side: dir,
-                    top: target.y,
-                    bottom: reach,
                     across,
                 }),
                 miss: false,
@@ -2656,19 +2720,20 @@ impl Pet {
                 if Some(p.window) == standing_on || p.y > self.y - h || p.y - h < env.ceiling {
                     return None;
                 }
-                [(p.left, p.sides.0, 1.0), (p.right, p.sides.1, -1.0)]
-                    .into_iter()
-                    .find_map(|(at, side, dir)| {
-                        let reach = side?;
-                        ((at - self.x) * dir > 0.0
-                            && (at - self.x).abs() <= notice
-                            && reach >= self.y - h
-                            && self.block_at(at, self.y, env).is_none()
-                            && (cx - at).abs() <= near
-                            && cy >= p.y - near
-                            && cy <= reach.min(self.y))
-                        .then_some(Lure::Window { at, dir, top: p.y })
+                [1.0, -1.0].into_iter().find_map(|dir| {
+                    let edge = p.side(dir, env)?;
+                    ((edge.x - self.x) * dir > 0.0
+                        && (edge.x - self.x).abs() <= notice
+                        && edge.in_reach(self.y, env)
+                        && self.block_at(edge.x, self.y, env).is_none()
+                        && (cx - edge.x).abs() <= near
+                        && cy >= p.y - near
+                        && cy <= edge.reach.min(self.y))
+                    .then_some(Lure::Window {
+                        window: p.window,
+                        dir,
                     })
+                })
             })
         })
     }
@@ -3675,7 +3740,7 @@ pub(crate) mod tests {
         let mut now = 0.0;
         let mut pet = Pet::new(500.0, 700.0, now, 6);
         run(&mut pet, &mut now, 0.1, &env);
-        assert_eq!(pet.riding_window(), Some(1));
+        assert_eq!(pet.attached_window(), Some(1));
         pet.input(Input::PointerDown { x: 500.0, y: 650.0 }, now, &env);
         pet.input(Input::PointerMove { x: 500.0, y: 300.0 }, now, &env);
         pet.input(Input::PointerUp, now, &env);
@@ -3684,7 +3749,7 @@ pub(crate) mod tests {
             pet.y, 400.0,
             "stays on the upper window instead of snapping back to the one it was picked from"
         );
-        assert_eq!(pet.riding_window(), Some(2));
+        assert_eq!(pet.attached_window(), Some(2));
     }
 
     #[test]
@@ -3779,6 +3844,84 @@ pub(crate) mod tests {
             climbed && on_top,
             "climbed the window's side {climbed}, stood on its top {on_top}"
         );
+    }
+
+    /// 從地上貼著 `climbed_window` 的左緣，已經往上爬了兩秒。
+    fn climbing_a_window(env: &mut Env) -> (Pet, f64) {
+        env.platforms = vec![climbed_window(0.0, 0.0)];
+        let mut now = 0.0;
+        let mut pet = Pet::new(700.0, env.ground_y, now, 17);
+        let edge = env.window_side(1, 1.0).unwrap();
+        pet.climb_window(edge, 1.0, 100.0, now);
+        run(&mut pet, &mut now, 2.0, env);
+        assert_eq!(pet.state(), states::CLIMB);
+        assert!(pet.y < env.ground_y - env.pet_height * 0.5, "y {}", pet.y);
+        (pet, now)
+    }
+
+    fn climbed_window(dx: f32, dy: f32) -> Platform {
+        Platform {
+            left: 700.0 + dx,
+            right: 1100.0 + dx,
+            y: 400.0 + dy,
+            window: 1,
+            window_left: 700.0 + dx,
+            sides: (Some(1000.0 + dy), Some(1000.0 + dy)),
+            bottom: 1000.0 + dy,
+        }
+    }
+
+    #[test]
+    fn keeps_climbing_along_when_the_window_is_dragged() {
+        let mut env = env();
+        let (mut pet, mut now) = climbing_a_window(&mut env);
+        let mut before = pet.y;
+        for i in 1..=10 {
+            let i = i as f32;
+            env.platforms = vec![climbed_window(20.0 * i, -10.0 * i)];
+            run(&mut pet, &mut now, DT, &env);
+            assert_eq!(pet.x, 700.0 + 20.0 * i, "stays on the window's edge");
+            assert!(pet.y < before - 10.0, "rises with the window and climbs");
+            before = pet.y;
+        }
+        run(&mut pet, &mut now, 12.0, &env);
+        assert_eq!(pet.y, 300.0, "on top of the window where it is now");
+    }
+
+    #[test]
+    fn climbs_to_the_new_top_when_the_window_is_resized() {
+        let mut env = env();
+        let (mut pet, mut now) = climbing_a_window(&mut env);
+        let before = pet.y;
+        env.platforms[0].y = 250.0;
+        run(&mut pet, &mut now, DT, &env);
+        assert!((pet.y - before).abs() < 10.0, "stays where it was");
+        run(&mut pet, &mut now, 12.0, &env);
+        assert_eq!(pet.y, 250.0);
+    }
+
+    #[test]
+    fn lets_go_when_the_window_it_climbs_is_gone_or_covered() {
+        // 關掉（縮到最小、放到最大也是不在清單裡）；頂端靠這邊的角被蓋住；牠旁邊這截被蓋住。
+        let gone: Vec<Platform> = Vec::new();
+        let corner_covered = Platform {
+            left: 900.0,
+            sides: (None, Some(1000.0)),
+            ..climbed_window(0.0, 0.0)
+        };
+        let side_covered = Platform {
+            sides: (Some(420.0), Some(1000.0)),
+            ..climbed_window(0.0, 0.0)
+        };
+        for platforms in [gone, vec![corner_covered], vec![side_covered]] {
+            let mut env = env();
+            let (mut pet, mut now) = climbing_a_window(&mut env);
+            env.platforms = platforms;
+            run(&mut pet, &mut now, DT, &env);
+            assert_eq!(pet.state(), states::FALL, "{:?}", env.platforms);
+            run(&mut pet, &mut now, 1.0, &env);
+            assert_eq!(pet.y, env.ground_y, "{:?}", env.platforms);
+        }
     }
 
     #[test]
@@ -4329,7 +4472,7 @@ pub(crate) mod tests {
                     },
             ));
             pet.update(now, DT, &env);
-            if pet.y == 600.0 && pet.riding_window() == Some(7) {
+            if pet.y == 600.0 && pet.attached_window() == Some(7) {
                 on_top = true;
                 break;
             }
