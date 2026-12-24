@@ -1067,7 +1067,8 @@ impl SnipPainter {
                 } else if active {
                     p.on_accent
                 } else if tool == Tool::Copy {
-                    p.accent
+                    // 不跟桌寵的強調色：有幾隻是灰的，勾會像不能按。
+                    p.success
                 } else {
                     p.text
                 };
