@@ -104,11 +104,12 @@ const ROLL_LIFT: f32 = 0.25;
 /// 追滑鼠：滑鼠高出地面這麼多個身高就搆不到了。
 const CHASE_MAX_ABOVE_HEIGHTS: f32 = 3.0;
 /// 逗牠：滑鼠在牠身旁（不在身上，在身上晃是摸頭）這麼多個身高以內快速左右晃，
-/// `TEASE_WINDOW_SECS` 內換方向 `TEASE_REVERSALS` 次，牠才跑過來撲。平常工作時滑鼠經過、停在附近都不算 ——
+/// `SHAKE_WINDOW_SECS` 內換方向 `TEASE_REVERSALS` 次，牠才跑過來撲。平常工作時滑鼠經過、停在附近都不算 ——
 /// 牠不會自己跑去滑鼠旁邊干擾人。
 const TEASE_NOTICE_HEIGHTS: f32 = 6.0;
 const TEASE_REVERSALS: usize = 3;
-const TEASE_WINDOW_SECS: f64 = 1.0;
+/// 來回晃：這段時間內換方向夠多次才算（見 `Shake`）。
+const SHAKE_WINDOW_SECS: f64 = 1.0;
 /// 每一下至少要晃這麼遠（以身高計），手抖不算。
 const TEASE_STEP_HEIGHTS: f32 = 0.05;
 /// 引誘爬牆：滑鼠貼著螢幕邊或視窗側邊（這麼多個身高以內）快速晃，牠就跑過去沿著那條邊爬上去。
@@ -693,6 +694,49 @@ struct Grab {
     across: f32,
 }
 
+/// 一個點有沒有被人來回晃：`SHAKE_WINDOW_SECS` 內換方向夠多次。
+#[derive(Debug, Default)]
+struct Shake {
+    /// 上一次算進去的位置、那一下往哪晃、最近幾次換方向的時間。
+    anchor: Option<(f32, f32)>,
+    dir: (f32, f32),
+    reversals: Vec<f64>,
+}
+
+impl Shake {
+    fn reset(&mut self) {
+        self.anchor = None;
+        self.reversals.clear();
+    }
+
+    /// 點現在在 `at`。每一下至少 `step` 遠才算（`axes`：左右、上下各算不算）；換方向滿 `reversals` 次回傳 `true`，重新數起。
+    fn moved_to(
+        &mut self,
+        at: (f32, f32),
+        axes: (f32, f32),
+        step: f32,
+        reversals: usize,
+        now: f64,
+    ) -> bool {
+        let anchor = self.anchor.get_or_insert(at);
+        let d = ((at.0 - anchor.0) * axes.0, (at.1 - anchor.1) * axes.1);
+        if d.0.hypot(d.1) < step {
+            return false;
+        }
+        *anchor = at;
+        if d.0 * self.dir.0 + d.1 * self.dir.1 < 0.0 {
+            self.reversals.push(now);
+        }
+        self.dir = d;
+        self.reversals.retain(|t| now - t <= SHAKE_WINDOW_SECS);
+        if self.reversals.len() < reversals {
+            return false;
+        }
+        self.reversals.clear();
+        true
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Press {
     start_x: f32,
@@ -751,10 +795,8 @@ pub struct Pet {
     hover_last_x: Option<f32>,
     hover_dir: f32,
     reversals: Vec<f64>,
-    /// 逗牠：上一次算進去的滑鼠位置、那一下往哪晃、最近幾次換方向的時間。
-    tease_anchor: Option<(f32, f32)>,
-    tease_dir: (f32, f32),
-    tease_reversals: Vec<f64>,
+    /// 逗牠：滑鼠有沒有在牠旁邊來回晃。
+    tease: Shake,
     lean: f32,
     /// 開始張望時面向哪邊（張望完要轉回來）。
     look_origin_left: bool,
@@ -820,9 +862,7 @@ impl Pet {
             hover_last_x: None,
             hover_dir: 0.0,
             reversals: Vec::new(),
-            tease_anchor: None,
-            tease_dir: (0.0, 0.0),
-            tease_reversals: Vec::new(),
+            tease: Shake::default(),
             lean: 0.0,
             look_origin_left: false,
             activity: Activity::default(),
@@ -2668,27 +2708,14 @@ impl Pet {
                 (c, (1.0, 0.0))
             }
             _ => {
-                self.tease_anchor = None;
-                self.tease_reversals.clear();
+                self.tease.reset();
                 return None;
             }
         };
-        let anchor = self.tease_anchor.get_or_insert(c);
-        let d = ((c.0 - anchor.0) * axes.0, (c.1 - anchor.1) * axes.1);
-        if d.0.hypot(d.1) < h * TEASE_STEP_HEIGHTS {
+        let step = h * TEASE_STEP_HEIGHTS;
+        if !self.tease.moved_to(c, axes, step, TEASE_REVERSALS, now) {
             return None;
         }
-        *anchor = c;
-        if d.0 * self.tease_dir.0 + d.1 * self.tease_dir.1 < 0.0 {
-            self.tease_reversals.push(now);
-        }
-        self.tease_dir = d;
-        self.tease_reversals
-            .retain(|t| now - t <= TEASE_WINDOW_SECS);
-        if self.tease_reversals.len() < TEASE_REVERSALS {
-            return None;
-        }
-        self.tease_reversals.clear();
         Some(match lure {
             Some(lure) => Mode::Lured { lure },
             None => Mode::Chase {
