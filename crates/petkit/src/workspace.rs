@@ -23,7 +23,15 @@ const TITLE_TAIL_BYTES: u64 = 512 * 1024;
 pub const DEFAULT_SHELL: &str = "powershell.exe";
 const CMD_SHELL: &str = "cmd.exe";
 pub const CLAUDE_CMD: &str = "claude";
+const CLAUDE_EXE: &str = "claude.exe";
+/// 用 npm 裝的 Claude 是 `node …\@anthropic-ai\claude-code\cli.js`。
+const CLAUDE_NPM_SCOPE: &str = "@anthropic-ai";
 const RESUME_OPTION: &str = "--resume";
+/// 後面接著對話編號的選項。
+const SESSION_OPTIONS: &[&str] = &["-r", RESUME_OPTION, "--session-id"];
+const FORK_OPTION: &str = "--fork-session";
+/// 命令列的啟動參數裡，後面整串是「一開起來就要跑的指令」的選項（小寫）。
+const RUN_OPTIONS: &[&str] = &["/k", "/c", "-command", "-c"];
 /// 開回來時拿掉的 Claude 選項：跟「接哪一場」打架的（`--resume`、`--continue`…），
 /// 和不是在這個視窗裡對話的（`--print`、`--worktree` 另開一個資料夾、`--cloud`…）。
 const DROPPED_OPTIONS: &[&str] = &[
@@ -338,7 +346,8 @@ pub struct Binding {
     /// 這一項的 Claude 或命令列所在的終端機視窗（視窗代碼，關掉前都不會變）。
     pub window: Option<i64>,
     pub session: Option<String>,
-    /// 這一項認領到、正在跑的 Claude（沒在跑是 `None`）。「加入目前的視窗」靠它認出已經在工作區裡的。
+    /// 這一項的 Claude 在哪個分頁（`RunningClaude::tab`；沒在跑是 `None`）。
+    /// 「加入目前的視窗」靠它認出已經在工作區裡的。
     pub claude: Option<Process>,
     /// 命令列綁著的那個行程。
     pub shell: Option<Process>,
@@ -361,18 +370,19 @@ pub struct Process {
 #[serde(default, rename_all = "camelCase")]
 pub struct Capture {
     pub items: Vec<Item>,
-    /// 掃到的一項 → 工作區裡就是它的那幾項（同一個 Claude 或命令列行程，`Binding` 認領的）。
+    /// 掃到的一項 → 工作區裡就是它的那幾項（同一場對話、同一個分頁或命令列行程，`Binding` 認領的）。
     /// 「加入目前的視窗」不讓重複加，新分頁也靠它找到要加進哪個視窗。
     pub same: HashMap<String, Vec<String>>,
 }
 
 impl Capture {
-    /// 工作區裡綁著這個行程的項目。
-    pub fn bound_to(state: &State, process: Process) -> Vec<String> {
+    /// 工作區裡綁著這幾個行程的項目。
+    pub fn bound_to(state: &State, processes: &[Process]) -> Vec<String> {
+        let bound = |p: Option<Process>| p.is_some_and(|p| processes.contains(&p));
         let mut ids: Vec<String> = state
             .items
             .iter()
-            .filter(|(_, b)| b.claude == Some(process) || b.shell == Some(process))
+            .filter(|(_, b)| bound(b.claude) || bound(b.shell))
             .map(|(id, _)| id.clone())
             .collect();
         ids.sort();
@@ -618,11 +628,61 @@ pub fn claude_options(words: &[String]) -> Vec<String> {
 /// 正在跑的 Claude 的命令列參數（第一個是執行檔；用 npm 裝的是 `node cli.js …`，前兩個都要跳過）
 /// → 開回來要帶的參數字串。
 pub fn claude_args_from_argv(argv: &[String]) -> String {
+    join_args(&claude_options(claude_words(argv)))
+}
+
+/// 正在跑的 Claude 的命令列參數裡，`claude` 後面的那些。
+pub fn claude_words(argv: &[String]) -> &[String] {
     let skip = match argv.first() {
         Some(exe) if file_name(exe) == NODE_EXE => 2,
         _ => 1,
     };
-    join_args(&claude_options(argv.get(skip..).unwrap_or_default()))
+    argv.get(skip..).unwrap_or_default()
+}
+
+/// 這個行程是不是 Claude。
+pub fn is_claude(exe: &str, argv: &[String]) -> bool {
+    match file_name(exe).as_str() {
+        CLAUDE_EXE => true,
+        NODE_EXE => argv.get(1).is_some_and(|s| s.contains(CLAUDE_NPM_SCOPE)),
+        _ => false,
+    }
+}
+
+/// 這個命令列一開起來就要跑 Claude（`shell_launch` 開的就是）→ `claude` 後面的參數；不是的話 `None`。
+pub fn claude_launched_by(argv: &[String]) -> Option<Vec<String>> {
+    let at = argv
+        .iter()
+        .position(|w| RUN_OPTIONS.contains(&w.to_lowercase().as_str()))?;
+    // PowerShell 的整串包在一組引號裡，要再拆一次。
+    let words = match &argv[at + 1..] {
+        [line] => split_args(line),
+        words => words.to_vec(),
+    };
+    let program = file_name(words.first()?);
+    (program.split('.').next() == Some(CLAUDE_CMD)).then(|| words[1..].to_vec())
+}
+
+/// Claude 的參數指定接哪一場；沒指定、或接了會另開一場的是 `None`。
+pub fn session_in(words: &[String]) -> Option<String> {
+    if words.iter().any(|w| w == FORK_OPTION) {
+        return None;
+    }
+    words.iter().enumerate().find_map(|(i, word)| {
+        let (name, inline) = match word.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (word.as_str(), None),
+        };
+        if !SESSION_OPTIONS.contains(&name) {
+            return None;
+        }
+        inline
+            .or(words
+                .get(i + 1)
+                .map(String::as_str)
+                .filter(|v| !v.starts_with('-')))
+            .map(Into::into)
+    })
 }
 
 /// `"D:\"` 的反斜線會把結尾的引號跳脫掉：資料夾一律去掉結尾的反斜線，磁碟根目錄改寫成 `D:\.`。
@@ -762,12 +822,18 @@ fn distance(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> i64 {
     (ca.0 - cb.0).pow(2) + (ca.1 - cb.1).pow(2)
 }
 
-/// 一個正在跑的 Claude（`~/.claude/sessions/<pid>.json` 加上核心找到的視窗）。
+/// 一個正在跑的 Claude（`~/.claude/sessions/<pid>.json` 加上核心找到的視窗），
+/// 或還在啟動、還沒登記的（核心從分頁的啟動指令認出來）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunningClaude {
     pub pid: u32,
-    pub session: String,
-    /// 這場有對話檔了（`session_saved`）。剛開還沒打字、或沒在存對話的 Claude 沒有，不記成「最後那場」。
+    /// 它的分頁：分頁裡的第一支程式（通常是命令列）。從啟動到換對話、拖到別的視窗都不會變；
+    /// 不在終端機裡的是它自己。
+    pub tab: Process,
+    /// 還在啟動、指令裡又沒指定接哪一場的是 `None`。
+    pub session: Option<String>,
+    /// 這場有對話檔了（`session_saved`）。剛開還沒打字、或沒在存對話的 Claude 沒有，不記成「最後那場」；
+    /// 還在啟動的一律當成沒有。
     pub saved: bool,
     pub folder: String,
     /// 啟動時間（毫秒），挑最新的那個用。
@@ -776,13 +842,17 @@ pub struct RunningClaude {
     pub window: Option<i64>,
 }
 
-impl RunningClaude {
-    pub fn process(&self) -> Process {
-        Process {
-            pid: self.pid,
-            started: self.started,
-        }
-    }
+/// 同一場對話開了兩份時，存工作區只列一份（兩份都存，下次就真的開兩份）：這裡是不列的那幾個的 pid。
+/// 留已經在工作區裡的那份，都不在就留先開的。
+pub fn extra_copies(running: &[RunningClaude], state: &State) -> HashSet<u32> {
+    let mut kept: HashSet<&str> = HashSet::new();
+    let mut order: Vec<&RunningClaude> = running.iter().filter(|r| r.window.is_some()).collect();
+    order.sort_by_key(|r| (Capture::bound_to(state, &[r.tab]).is_empty(), r.started));
+    order
+        .into_iter()
+        .filter(|r| r.session.as_deref().is_some_and(|s| !kept.insert(s)))
+        .map(|r| r.pid)
+        .collect()
 }
 
 /// 一個沒在跑 Claude 的命令列：終端機分頁（或舊式主控台視窗）裡的第一支程式。
@@ -801,16 +871,19 @@ pub struct RunningShell {
 ///
 /// 同一套工作區裡，一個 Claude 只給一項。順序：
 /// 1. 綁著的那場還在跑 → 跟著它（它可能被拖到別的視窗、或變成分頁）。
-/// 2. 綁的視窗裡有同資料夾的 Claude（關掉重開、`/clear` 換了對話）→ 換成那場，有好幾個挑最新的。
-/// 3. 都沒有 → 認領同資料夾、還沒被認領、開在終端機視窗裡的 Claude 裡最新的（例如重開機後自己手動開的）。
+/// 2. 綁著的分頁裡還在跑 Claude（`/clear` 換了對話，之後又被拖到別的視窗也認得）→ 換成那場。
+/// 3. 綁的視窗裡有同資料夾的 Claude（關掉重開）→ 換成那場，有好幾個挑最新的。
+/// 4. 都沒有 → 認領同資料夾、還沒被認領的 Claude 裡最新的（例如重開機後自己手動開的）。
 ///
+/// 3、4 是別的分頁，認領了這一項就換成它、原本那場不會再開回來，所以有條件（`LostClaude::may_take`）。
 /// 固定接某場的項目只做第 1 步，而且比的是它固定的那場。命令列見 `track_shells`。
-/// 不在任何工作區的綁定一併清掉。
+/// 不在任何工作區的綁定一併清掉。`saved`：資料夾、編號 → 有沒有對話檔，平常給 `session_saved`。
 pub fn track(
     list: &Workspaces,
     state: &mut State,
     running: &[RunningClaude],
     shells: &[RunningShell],
+    saved: impl Fn(&str, &str) -> bool,
 ) -> bool {
     let before = state.clone();
     let ids = list.item_ids();
@@ -831,84 +904,101 @@ pub fn track(
                 _ => None,
             })
             .collect();
-        let mut pending: Vec<&(&Item, &str, Resume, Option<&str>)> = Vec::new();
-        for c in &claudes {
-            let (item, folder, resume, saved) = *c;
+        let mut lost: Vec<LostClaude> = Vec::new();
+        for (item, folder, resume, own) in claudes {
             let binding = state.items.entry(item.id.clone()).or_default();
-            binding.claude = None;
+            let tab = binding.claude.take();
             // 還沒追蹤到的「最後那場」先用存工作區時的那場：同資料夾兩個 Claude 才不會一開始就對調。
             let sticky: Option<String> = match resume {
-                Resume::Pinned => saved.map(Into::into),
-                Resume::Latest => binding.session.clone().or(saved.map(Into::into)),
+                Resume::Pinned => own.map(Into::into),
+                Resume::Latest => binding.session.clone().or(own.map(Into::into)),
                 Resume::New => binding.session.clone(),
             };
             let hit = sticky.as_deref().and_then(|s| {
-                running.iter().find(|r| {
-                    r.session == s && same_folder(&r.folder, folder) && !claimed.contains(&r.pid)
-                })
+                running
+                    .iter()
+                    .filter(|r| {
+                        r.session.as_deref() == Some(s)
+                            && same_folder(&r.folder, folder)
+                            && !claimed.contains(&r.pid)
+                    })
+                    // 同一場開了兩份：各跟各的分頁，還沒有分頁的先挑搬得動的（終端機視窗裡的）。
+                    .max_by_key(|r| (tab == Some(r.tab), r.window.is_some()))
             });
             match hit {
                 Some(r) => {
                     claimed.insert(r.pid);
                     binding.window = r.window;
-                    binding.claude = Some(r.process());
+                    binding.claude = Some(r.tab);
                     if resume != Resume::Pinned && r.saved {
-                        binding.session = Some(r.session.clone());
+                        binding.session = r.session.clone();
                     }
                 }
-                None if resume != Resume::Pinned => pending.push(c),
+                None if resume != Resume::Pinned => lost.push(LostClaude {
+                    id: &item.id,
+                    folder,
+                    tab,
+                    window: binding.window,
+                    open_elsewhere: sticky.is_some() && running.iter().any(|r| r.session == sticky),
+                    has_conversation: resume_target(item, state, &saved).is_some(),
+                }),
                 None => {}
             }
         }
-        // 只認領開在終端機視窗裡的：VS Code 裡的、背景跑的 Claude 不是這一項的視窗，
+        // 一種找法全部的項目都找過才換下一種：不然前面的項目會先拿走後面那項的分頁。
+        // 只認開在終端機視窗裡的：VS Code 裡的、背景跑的 Claude 不是這一項的視窗，
         // 認領了這一項就被當成已經開著、不會再開。
-        let newest = |claimed: &HashSet<u32>, folder: &str, window: Option<i64>| {
-            running
-                .iter()
-                .filter(|r| {
-                    !claimed.contains(&r.pid)
-                        && same_folder(&r.folder, folder)
-                        && r.window.is_some()
-                        && (window.is_none() || r.window == window)
-                })
-                .max_by_key(|r| r.started)
-                .cloned()
-        };
-        let mut rest = Vec::new();
-        for c in pending {
-            let (item, folder, ..) = *c;
-            let binding = state.items.entry(item.id.clone()).or_default();
-            let Some(w) = binding.window else {
-                rest.push(c);
-                continue;
-            };
-            match newest(&claimed, folder, Some(w)) {
-                Some(r) => {
-                    claimed.insert(r.pid);
-                    binding.claude = Some(r.process());
-                    if r.saved {
-                        binding.session = Some(r.session);
-                    }
-                }
-                None => rest.push(c),
-            }
-        }
-        for (item, folder, ..) in rest {
-            if let Some(r) = newest(&claimed, folder, None) {
+        let ways: [fn(&LostClaude, &RunningClaude) -> bool; 3] = [
+            |l, r| r.window.is_some() && l.tab == Some(r.tab),
+            |l, r| r.window.is_some() && l.window == r.window && l.may_take(r),
+            |l, r| r.window.is_some() && l.may_take(r),
+        ];
+        for fits in ways {
+            lost.retain(|l| {
+                let found = running
+                    .iter()
+                    .filter(|r| {
+                        !claimed.contains(&r.pid) && same_folder(&r.folder, l.folder) && fits(l, r)
+                    })
+                    .max_by_key(|r| r.started);
+                let Some(r) = found else {
+                    return true;
+                };
                 claimed.insert(r.pid);
-                let binding = state.items.entry(item.id.clone()).or_default();
+                let binding = state.items.entry(l.id.to_owned()).or_default();
                 binding.window = r.window;
-                binding.claude = Some(r.process());
+                binding.claude = Some(r.tab);
                 if r.saved {
-                    binding.session = Some(r.session);
+                    binding.session = r.session.clone();
                 }
-            }
+                false
+            });
         }
     }
     state
         .items
         .retain(|_, b| b.window.is_some() || b.session.is_some() || b.folder.is_some());
     *state != before
+}
+
+/// 綁著的那場沒在跑的一項，和它之前的分頁、視窗。
+struct LostClaude<'a> {
+    id: &'a str,
+    folder: &'a str,
+    tab: Option<Process>,
+    window: Option<i64>,
+    /// 它那場正開在別的地方（同一套裡重複的項目，或 VS Code 裡）。
+    open_elsewhere: bool,
+    /// 有一場接得回去的對話。
+    has_conversation: bool,
+}
+
+impl LostClaude<'_> {
+    /// 別的分頁裡的 `r` 能不能換成這一項的：它那場還開著就不換；有對話可以接的，不換成還沒打過字的
+    /// 或還在啟動的（那是另外開的，不是這一項換了對話）。
+    fn may_take(&self, r: &RunningClaude) -> bool {
+        !self.open_elsewhere && (r.saved || !self.has_conversation)
+    }
 }
 
 /// 命令列的幾項：綁著的那個還在 → 跟著它（記下它現在的資料夾）；不在了 → 認領同一種、在同一個資料夾、
@@ -977,34 +1067,32 @@ fn bind_shell(state: &mut State, item: &Item, r: &RunningShell) {
     b.folder_from = Some(folder.clone());
 }
 
-/// 這一項現在是不是已經開著（不用再開，只要搬回原位）。
+/// 這一項現在是不是已經開著（不用再開，只要搬回原位）。`target` 是開回來會接的那場（`resume_target`）。
+///
+/// Claude 先看它的分頁還在不在（還沒打過字的空白對話、還在啟動的都算），
+/// 再看要接的那場有沒有在別的地方開著：同一場開兩份，兩邊會寫進同一個對話檔。
 pub fn is_running(
     item: &Item,
     state: &State,
     running: &[RunningClaude],
     shells: &[RunningShell],
+    target: Option<&str>,
 ) -> bool {
-    let target = match &item.kind {
-        ItemKind::Claude {
-            resume: Resume::Pinned,
-            session,
-            ..
-        } => session.as_deref(),
-        ItemKind::Claude { .. } => state.items.get(&item.id).and_then(|b| b.session.as_deref()),
-        ItemKind::Shell { .. } => {
-            return state
-                .items
-                .get(&item.id)
-                .and_then(|b| b.shell)
-                .is_some_and(|b| {
-                    shells
-                        .iter()
-                        .any(|r| r.pid == b.pid && r.started == b.started)
-                });
+    let binding = state.items.get(&item.id);
+    match &item.kind {
+        ItemKind::Claude { .. } => {
+            let tab = binding.and_then(|b| b.claude);
+            running
+                .iter()
+                .any(|r| tab == Some(r.tab) || (target.is_some() && r.session.as_deref() == target))
         }
-        ItemKind::App { .. } => return false,
-    };
-    target.is_some_and(|s| running.iter().any(|r| r.session == s))
+        ItemKind::Shell { .. } => binding.and_then(|b| b.shell).is_some_and(|b| {
+            shells
+                .iter()
+                .any(|r| r.pid == b.pid && r.started == b.started)
+        }),
+        ItemKind::App { .. } => false,
+    }
 }
 
 /// `~/.claude/sessions/<pid>.json` 裡用得到的欄位。
@@ -1264,6 +1352,16 @@ impl Launch {
 mod tests {
     use super::*;
 
+    /// 每一場都有對話檔的 `track`。
+    fn track(
+        list: &Workspaces,
+        state: &mut State,
+        running: &[RunningClaude],
+        shells: &[RunningShell],
+    ) -> bool {
+        super::track(list, state, running, shells, |_, _| true)
+    }
+
     fn procs(list: &[(u32, u32, &str)]) -> HashMap<u32, (u32, String)> {
         list.iter()
             .map(|&(pid, parent, name)| (pid, (parent, name.to_owned())))
@@ -1470,7 +1568,8 @@ mod tests {
     fn running(pid: u32, session: &str, folder: &str, started: i64, window: i64) -> RunningClaude {
         RunningClaude {
             pid,
-            session: session.into(),
+            tab: Process { pid, started },
+            session: Some(session.into()),
             saved: true,
             folder: folder.into(),
             started,
@@ -1678,7 +1777,8 @@ mod tests {
             item,
             &state,
             &[],
-            &[open_shell(5, "cmd.exe", "D:\\a", 1, 100)]
+            &[open_shell(5, "cmd.exe", "D:\\a", 1, 100)],
+            None
         ));
         // 使用者 cd 到別的資料夾：跟著同一個行程走，記下新的資料夾。
         track(
@@ -1694,7 +1794,8 @@ mod tests {
             item,
             &state,
             &[],
-            &[open_shell(5, "cmd.exe", "D:\\a\\sub", 9, 1)]
+            &[open_shell(5, "cmd.exe", "D:\\a\\sub", 9, 1)],
+            None
         ));
         assert_eq!(shell_folder(item, &state), Some("D:\\a\\sub"));
         // 設定裡改了資料夾：追蹤到的不算數。
@@ -1744,9 +1845,14 @@ mod tests {
     fn a_conversation_that_was_never_saved_is_not_resumed() {
         let mut state = State::default();
         let item = claude("c", "D:\\a", Resume::Latest, Some("saved"));
-        let mut unsaved = running(1, "typed-nothing", "D:\\a", 1, 100);
-        unsaved.saved = false;
-        track(&one(vec![item.clone()]), &mut state, &[unsaved], &[]);
+        let list = one(vec![item.clone()]);
+        track(
+            &list,
+            &mut state,
+            &[running(1, "saved", "D:\\a", 1, 100)],
+            &[],
+        );
+        track(&list, &mut state, &[blank(1, "D:\\a", 1, 100)], &[]);
         assert_eq!(state.items["c"].window, Some(100));
         assert_eq!(
             resume_target(&item, &state, |_, _| true),
@@ -1770,14 +1876,14 @@ mod tests {
         let r = running(7, "s", "D:\\a", 3, 100);
         let other = running(8, "t", "D:\\a", 4, 100);
         track(&list, &mut state, &[r.clone(), other.clone()], &[]);
-        assert_eq!(Capture::bound_to(&state, r.process()), ["c"]);
+        assert_eq!(Capture::bound_to(&state, &[r.tab]), ["c"]);
         assert!(
-            Capture::bound_to(&state, other.process()).is_empty(),
+            Capture::bound_to(&state, &[other.tab]).is_empty(),
             "another Claude in the same folder and window is not in the workspace"
         );
         track(&list, &mut state, &[], &[]);
         assert!(
-            Capture::bound_to(&state, r.process()).is_empty(),
+            Capture::bound_to(&state, &[r.tab]).is_empty(),
             "a Claude that was closed is not in the workspace any more"
         );
     }
@@ -1949,7 +2055,8 @@ mod tests {
             &list.list[0].items[0],
             &state,
             &[headless],
-            &[]
+            &[],
+            Some("old")
         ));
     }
 
@@ -2016,14 +2123,152 @@ mod tests {
             &item,
             &state,
             &[running(1, "x", "D:\\a", 1, 1)],
-            &[]
+            &[],
+            Some("fixed")
         ));
         assert!(is_running(
             &item,
             &state,
             &[running(1, "fixed", "D:\\a", 1, 1)],
-            &[]
+            &[],
+            Some("fixed")
         ));
+    }
+
+    /// 開著、還沒打過字的 Claude：登記了一個編號，沒有對話檔。
+    fn blank(pid: u32, folder: &str, started: i64, window: i64) -> RunningClaude {
+        RunningClaude {
+            saved: false,
+            ..running(pid, "typed-nothing", folder, started, window)
+        }
+    }
+
+    #[test]
+    fn a_tab_that_is_still_starting_its_claude_counts_as_open() {
+        let item = claude("c", "D:\\a", Resume::Latest, Some("s"));
+        for exe in [DEFAULT_SHELL, "cmd.exe"] {
+            let (shell, args) = shell_launch(&Tab {
+                folder: "D:\\a",
+                shell: exe,
+                claude: Some(ClaudeRun {
+                    args: "--append-system-prompt 'a b'",
+                    session: Some("s"),
+                }),
+            });
+            let words = claude_launched_by(&split_args(&format!("{shell} {args}")))
+                .expect("the shell was opened to run Claude");
+            let starting = RunningClaude {
+                session: session_in(&words),
+                ..blank(1, "D:\\a", 1, 100)
+            };
+            let mut state = State::default();
+            let running = [starting];
+            track(&one(vec![item.clone()]), &mut state, &running, &[]);
+            assert!(is_running(&item, &state, &running, &[], Some("s")), "{exe}");
+            assert_eq!(state.items["c"].window, Some(100));
+        }
+        for plain in ["cmd.exe", "powershell.exe -NoExit -Command cls"] {
+            assert_eq!(claude_launched_by(&split_args(plain)), None, "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_blank_claude_stays_with_its_item_when_its_tab_moves_to_another_window() {
+        let item = claude("c", "D:\\a", Resume::Latest, Some("s"));
+        let list = one(vec![item.clone()]);
+        let mut state = State::default();
+        track(&list, &mut state, &[running(1, "s", "D:\\a", 1, 100)], &[]);
+        // 同一個分頁 /clear 之後還沒打字，再被拖出去變成自己一個視窗。
+        let moved = [blank(1, "D:\\a", 1, 200)];
+        track(&list, &mut state, &moved, &[]);
+        assert!(is_running(&item, &state, &moved, &[], Some("s")));
+        assert_eq!(state.items["c"].window, Some(200));
+    }
+
+    #[test]
+    fn a_blank_claude_opened_elsewhere_does_not_replace_a_conversation() {
+        let item = claude("c", "D:\\a", Resume::Latest, Some("s"));
+        let mut state = State::default();
+        let stray = [blank(1, "D:\\a", 1, 100)];
+        track(&one(vec![item.clone()]), &mut state, &stray, &[]);
+        assert!(
+            !is_running(&item, &state, &stray, &[], Some("s")),
+            "the conversation of the item still has to be opened"
+        );
+    }
+
+    #[test]
+    fn a_closed_conversation_is_not_replaced_by_a_blank_claude_in_the_same_window() {
+        let item = claude("c", "D:\\a", Resume::Latest, Some("s"));
+        let list = one(vec![item.clone()]);
+        let mut state = State::default();
+        track(&list, &mut state, &[running(1, "s", "D:\\a", 1, 100)], &[]);
+        let left = [blank(2, "D:\\a", 2, 100)];
+        track(&list, &mut state, &left, &[]);
+        assert!(!is_running(&item, &state, &left, &[], Some("s")));
+        // 空白時存下的項目帶著一個接不回來的編號：它的視窗裡那個空白的就是它，不要每次都再開一個。
+        let never_saved = |_: &str, _: &str| false;
+        super::track(&list, &mut state, &left, &[], never_saved);
+        assert!(is_running(&item, &state, &left, &[], None));
+    }
+
+    #[test]
+    fn a_conversation_that_moved_to_vs_code_comes_back_after_it_is_cleared_there() {
+        let item = claude("c", "D:\\a", Resume::Latest, Some("s"));
+        let list = one(vec![item.clone()]);
+        let mut state = State::default();
+        let in_code = |r: RunningClaude| [RunningClaude { window: None, ..r }];
+        let open = in_code(running(1, "s", "D:\\a", 1, 0));
+        track(&list, &mut state, &open, &[]);
+        assert!(is_running(&item, &state, &open, &[], Some("s")));
+        let cleared = in_code(running(1, "t", "D:\\a", 1, 0));
+        track(&list, &mut state, &cleared, &[]);
+        assert!(!is_running(&item, &state, &cleared, &[], Some("s")));
+        assert_eq!(state.items["c"].session.as_deref(), Some("s"));
+    }
+
+    #[test]
+    fn a_repeated_item_does_not_turn_into_another_conversation() {
+        let list = one(vec![
+            claude("a", "D:\\a", Resume::Latest, Some("s")),
+            claude("b", "D:\\a", Resume::Latest, Some("s")),
+        ]);
+        let mut state = State::default();
+        let r = [
+            running(1, "s", "D:\\a", 1, 100),
+            running(2, "mine", "D:\\a", 2, 200),
+        ];
+        track(&list, &mut state, &r, &[]);
+        assert_eq!(
+            resume_target(&list.list[0].items[1], &state, |_, _| true),
+            Some("s")
+        );
+    }
+
+    #[test]
+    fn a_conversation_open_as_another_item_is_not_opened_again() {
+        let items = vec![
+            claude("a", "D:\\a", Resume::Latest, Some("s")),
+            claude("b", "D:\\a", Resume::Latest, Some("s")),
+        ];
+        let mut state = State::default();
+        let running = [running(1, "s", "D:\\a", 1, 100)];
+        track(&one(items.clone()), &mut state, &running, &[]);
+        assert!(is_running(&items[1], &state, &running, &[], Some("s")));
+    }
+
+    #[test]
+    fn a_conversation_open_twice_is_saved_once() {
+        let list = one(vec![claude("c", "D:\\a", Resume::Latest, Some("s"))]);
+        let first = running(1, "s", "D:\\a", 1, 100);
+        let second = running(2, "s", "D:\\a", 2, 200);
+        let other = running(3, "t", "D:\\a", 3, 200);
+        let all = [first.clone(), second.clone(), other];
+        assert_eq!(extra_copies(&all, &State::default()), HashSet::from([2]));
+        // 後開的那份才是工作區裡的那一項：留它。
+        let mut state = State::default();
+        track(&list, &mut state, &[second], &[]);
+        assert_eq!(extra_copies(&all, &state), HashSet::from([1]));
     }
 
     #[test]

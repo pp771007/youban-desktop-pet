@@ -75,6 +75,9 @@ const TERMINAL_PATIENCE_MS: i64 = 30_000;
 const SLOW_CAPTURE: Duration = Duration::from_secs(1);
 /// 開了多久先跳結果框（還沒好的講「還在開」，照樣等）。只管什麼時候講，不管等多久。
 const REPORT_AFTER: Duration = Duration::from_secs(15);
+/// 分頁開了、裡面要跑的 Claude 還沒看到，最多等多久還算「正在啟動」。平常一兩秒，剛開機時量到十秒；
+/// 過了還沒有就是沒跑起來（或已經結束了），再開一次工作區要重開它。
+const STARTING: Duration = Duration::from_secs(60);
 /// 程式連續幾次（每秒看一次）都不在開了，才算它結束了：
 /// 交給已經開著的那份（Windows Terminal、檔案總管）時，視窗會在交出去的那支結束之後一下子才出來。
 const GONE_CHECKS: u32 = 3;
@@ -124,6 +127,15 @@ pub struct WorkspaceModule {
     captured: BTreeMap<String, Binding>,
     last_track: Option<Instant>,
     job: Option<Job>,
+    /// 視窗出現了、分頁裡的程式還沒看到的項目（分頁比視窗晚接上去，剛開機時晚好幾秒）。
+    settling: HashMap<String, Settling>,
+}
+
+/// 剛開好視窗的一個終端機分頁。
+struct Settling {
+    window: i64,
+    session: Option<String>,
+    since: Instant,
 }
 
 pub struct Paths {
@@ -143,6 +155,7 @@ impl WorkspaceModule {
             captured: BTreeMap::new(),
             last_track: None,
             job: None,
+            settling: HashMap::new(),
         };
         m.reload_if_changed();
         m
@@ -178,9 +191,22 @@ impl WorkspaceModule {
     fn track(&mut self) {
         self.last_track = Some(Instant::now());
         let scan = Scan::now();
-        if workspace::track(&self.list, &mut self.state, &scan.running(), &scan.shells) {
+        if workspace::track(
+            &self.list,
+            &mut self.state,
+            &scan.running(),
+            &scan.shells,
+            workspace::session_saved,
+        ) {
             self.persist_state();
         }
+        let items = &self.state.items;
+        self.settling.retain(|id, s| {
+            let seen = items
+                .get(id)
+                .is_some_and(|b| b.claude.is_some() || b.shell.is_some());
+            !seen && s.since.elapsed() < STARTING && is_window(s.window)
+        });
     }
 
     fn persist_state(&self) {
@@ -196,7 +222,7 @@ impl WorkspaceModule {
 
     /// 掃目前畫面上的視窗，寫給設定程式讓使用者勾。
     /// 終端機視窗（含舊式的命令提示字元視窗）拆成每個分頁一項：跑 Claude 的、沒跑的命令列，照開的先後排；
-    /// 檔案總管也是每個分頁一項。
+    /// 檔案總管也是每個分頁一項。同一場對話開了兩份的只列一份。
     fn capture(&mut self) {
         let started = Instant::now();
         // 先認領一次：工作區裡的每一項綁著哪個 Claude、哪個命令列要是現在的，才認得出掃到的哪些已經在裡面。
@@ -213,9 +239,12 @@ impl WorkspaceModule {
         let mut items = Vec::new();
         let mut same = HashMap::new();
         self.captured.clear();
+        let running = scan.running();
+        let extra = workspace::extra_copies(&running, &self.state);
         for (hwnd, e) in &windows {
             let state = window_state(*hwnd);
-            let mut tabs: Vec<(i64, String, ItemKind, Binding)> = Vec::new();
+            let mut tabs: Vec<(i64, String, ItemKind, Binding, Vec<Process>)> = Vec::new();
+            let mut skipped = false;
             let terminal = is_terminal_window(*hwnd);
             for c in scan
                 .claudes
@@ -223,26 +252,40 @@ impl WorkspaceModule {
                 .filter(|c| terminal && c.running.window == Some(*hwnd))
             {
                 let r = &c.running;
+                if extra.contains(&r.pid) {
+                    skipped = true;
+                    continue;
+                }
+                let copies = running
+                    .iter()
+                    .filter(|o| o.tab == r.tab || (r.session.is_some() && o.session == r.session))
+                    .map(|o| o.tab)
+                    .collect();
                 tabs.push((
                     r.started,
                     folder_label(&r.folder),
                     ItemKind::Claude {
                         folder: r.folder.clone(),
                         resume: Resume::Latest,
-                        session: Some(r.session.clone()),
+                        session: r.session.clone(),
                         args: c.args.clone(),
                         shell: c.shell.clone(),
                         tab_of: None,
                     },
                     Binding {
                         window: Some(*hwnd),
-                        session: Some(r.session.clone()),
-                        claude: Some(r.process()),
+                        session: r.session.clone(),
+                        claude: Some(r.tab),
                         ..Binding::default()
                     },
+                    copies,
                 ));
             }
             for s in scan.shells.iter().filter(|s| s.window == Some(*hwnd)) {
+                let process = Process {
+                    pid: s.pid,
+                    started: s.started,
+                };
                 tabs.push((
                     s.started,
                     folder_label(&s.folder),
@@ -253,31 +296,31 @@ impl WorkspaceModule {
                     },
                     Binding {
                         window: Some(*hwnd),
-                        shell: Some(Process {
-                            pid: s.pid,
-                            started: s.started,
-                        }),
+                        shell: Some(process),
                         folder: Some(s.folder.clone()),
                         folder_from: Some(s.folder.clone()),
                         ..Binding::default()
                     },
+                    vec![process],
                 ));
+            }
+            // 整個視窗都是重複的：不要往下當成一般程式列出來。
+            if tabs.is_empty() && skipped {
+                continue;
             }
             if !tabs.is_empty() {
                 tabs.sort_by_key(|t| t.0);
                 let owner = new_id();
-                for (i, (_, title, mut kind, binding)) in tabs.into_iter().enumerate() {
+                for (i, (_, title, mut kind, binding, copies)) in tabs.into_iter().enumerate() {
                     let id = if i == 0 { owner.clone() } else { new_id() };
                     if let ItemKind::Claude { tab_of, .. } | ItemKind::Shell { tab_of, .. } =
                         &mut kind
                     {
                         *tab_of = (i > 0).then(|| owner.clone());
                     }
-                    if let Some(p) = binding.claude.or(binding.shell) {
-                        let ids = Capture::bound_to(&self.state, p);
-                        if !ids.is_empty() {
-                            same.insert(id.clone(), ids);
-                        }
+                    let ids = Capture::bound_to(&self.state, &copies);
+                    if !ids.is_empty() {
+                        same.insert(id.clone(), ids);
                     }
                     self.captured.insert(id.clone(), binding);
                     items.push(item_at(id, title, kind, e, state));
@@ -342,15 +385,27 @@ impl WorkspaceModule {
             return;
         }
         // 上一次開了還在開的不再開一份。
-        let pending = self.job.as_ref().map(Job::pending_ids).unwrap_or_default();
-        let items: Vec<Item> = ws
+        let pending = self.job.as_ref().map(Job::pending).unwrap_or_default();
+        let wanted: Vec<Item> = ws
             .items
             .into_iter()
             .filter(|i| only.as_ref().is_none_or(|o| o.contains(&i.id)))
-            .filter(|i| !pending.contains(&i.id))
+            .collect();
+        let asked = wanted.len();
+        let items: Vec<Item> = wanted
+            .into_iter()
+            .filter(|i| !pending.iter().any(|p| p.id == i.id))
             .collect();
         let mut job = Job::new(ws.name);
+        job.waiting = asked - items.len();
         self.track();
+        // 同一場對話只開一個：上一次開了還在等的、視窗剛出來的、這一次要開的都算。
+        let opening: HashSet<String> = pending.into_iter().filter_map(|p| p.session).collect();
+        let mut conversations: HashSet<String> = self
+            .settling
+            .values()
+            .filter_map(|s| s.session.clone())
+            .collect();
         let scan = Scan::now();
         let running = scan.running();
         // 要開的照工作區裡的順序排隊。
@@ -399,10 +454,20 @@ impl WorkspaceModule {
             let mut tabs = Vec::new();
             for &i in &group {
                 let item = terminals[i];
-                if workspace::is_running(item, &self.state, &running, &scan.shells) {
+                let session = workspace::resume_target(item, &self.state, workspace::session_saved)
+                    .map(String::from);
+                if self.settling.contains_key(&item.id)
+                    || workspace::is_running(
+                        item,
+                        &self.state,
+                        &running,
+                        &scan.shells,
+                        session.as_deref(),
+                    )
+                {
                     if i == group[0]
                         && let Some(h) = self.state.items.get(&item.id).and_then(|b| b.window)
-                        && unsafe { IsWindow(Some(HWND(h as _))) }.as_bool()
+                        && is_window(h)
                     {
                         job.claimed.insert(h);
                         job.put(h, owner);
@@ -410,8 +475,16 @@ impl WorkspaceModule {
                     job.moved += 1;
                     continue;
                 }
-                let session = workspace::resume_target(item, &self.state, workspace::session_saved)
-                    .map(String::from);
+                if let Some(s) = &session {
+                    if opening.contains(s) {
+                        job.waiting += 1;
+                        continue;
+                    }
+                    if !conversations.insert(s.clone()) {
+                        job.moved += 1;
+                        continue;
+                    }
+                }
                 let folder = match &item.kind {
                     ItemKind::Claude { folder, .. } => folder.clone(),
                     _ => workspace::shell_folder(item, &self.state)
@@ -479,8 +552,20 @@ impl WorkspaceModule {
         }
         let done = job.done();
         if !bound.is_empty() {
-            for (id, hwnd) in bound {
-                self.state.items.entry(id).or_default().window = Some(hwnd);
+            for (tab, hwnd) in bound {
+                let binding = self.state.items.entry(tab.id.clone()).or_default();
+                binding.window = Some(hwnd);
+                // 等視窗的這段時間可能先認領了同資料夾裡別的分頁：這個視窗才是它的。
+                binding.claude = None;
+                binding.shell = None;
+                self.settling.insert(
+                    tab.id,
+                    Settling {
+                        window: hwnd,
+                        session: tab.session,
+                        since: Instant::now(),
+                    },
+                );
             }
             self.persist_state();
         }
@@ -661,6 +746,8 @@ struct Job {
     claimed: HashSet<i64>,
     opened: usize,
     moved: usize,
+    /// 這次要開的裡面，上一次就開了、還沒好的。
+    waiting: usize,
     failed: Vec<String>,
     /// 程式結束了，視窗一直沒出來。
     missing: Vec<String>,
@@ -706,12 +793,22 @@ impl Queued {
         }
     }
 
-    fn ids(&self) -> Vec<String> {
+    fn tabs(&self) -> Vec<TabRef> {
         match self {
-            Queued::App { item, .. } => vec![item.id.clone()],
-            Queued::Terminal(t) => t.tabs.iter().map(|p| p.item.id.clone()).collect(),
+            Queued::App { item, .. } => vec![TabRef {
+                id: item.id.clone(),
+                session: None,
+            }],
+            Queued::Terminal(t) => t.tabs.iter().map(PlannedTab::tab_ref).collect(),
         }
     }
+}
+
+/// 一個分頁是哪一項的、接哪一場。
+#[derive(Clone)]
+struct TabRef {
+    id: String,
+    session: Option<String>,
 }
 
 /// 要開的一個分頁：在哪個資料夾（命令列是它最後的資料夾）、Claude 接哪一場。
@@ -719,6 +816,15 @@ struct PlannedTab {
     item: Item,
     folder: String,
     session: Option<String>,
+}
+
+impl PlannedTab {
+    fn tab_ref(&self) -> TabRef {
+        TabRef {
+            id: self.item.id.clone(),
+            session: self.session.clone(),
+        }
+    }
 }
 
 /// 開了、在等視窗出現的一個程式（或一個終端機視窗）。
@@ -733,7 +839,7 @@ struct Waiting {
     /// 連續幾次看到它已經不在開了（`GONE_CHECKS` 次才算數）。
     gone: u32,
     /// 這個視窗是哪幾項的（終端機的分頁），出現時記進綁定。
-    bind: Vec<String>,
+    bind: Vec<TabRef>,
     /// 檔案總管：視窗出現之後要加成分頁的資料夾。
     tabs: Vec<String>,
     count: usize,
@@ -758,6 +864,7 @@ impl Job {
             claimed: HashSet::new(),
             opened: 0,
             moved: 0,
+            waiting: 0,
             failed: Vec::new(),
             missing: Vec::new(),
             late_missing: Vec::new(),
@@ -867,7 +974,7 @@ impl Job {
                     web_app: None,
                     launch: Launch::new(pid, at, TERMINAL_EXE).patient(TERMINAL_PATIENCE_MS),
                     gone: 0,
-                    bind: t.tabs.iter().map(|p| p.item.id.clone()).collect(),
+                    bind: t.tabs.iter().map(PlannedTab::tab_ref).collect(),
                     tabs: Vec::new(),
                     count: t.tabs.len(),
                     late: t.late,
@@ -910,7 +1017,7 @@ impl Job {
                     exe,
                     web_app: None,
                     gone: 0,
-                    bind: vec![p.item.id.clone()],
+                    bind: vec![p.tab_ref()],
                     tabs: Vec::new(),
                     count: 1,
                     late,
@@ -939,7 +1046,7 @@ impl Job {
         &mut self,
         windows: &[(i64, Entry)],
         procs: &HashMap<u32, (u32, String)>,
-    ) -> (Vec<(String, i64)>, Option<String>) {
+    ) -> (Vec<(TabRef, i64)>, Option<String>) {
         let mut bound = Vec::new();
         let mut times: HashMap<u32, Option<i64>> = HashMap::new();
         let mut started = |pid: u32| *times.entry(pid).or_insert_with(|| process_started_ms(pid));
@@ -1031,7 +1138,8 @@ impl Job {
             if !w.late {
                 self.opened += w.count;
             }
-            look.bound.extend(w.bind.iter().map(|id| (id.clone(), *h)));
+            look.bound
+                .extend(w.bind.iter().map(|tab| (tab.clone(), *h)));
             return false;
         }
         if w.launch
@@ -1053,16 +1161,20 @@ impl Job {
         false
     }
 
-    /// 還在開的項目（含終端機裡的每個分頁）。
-    fn pending_ids(&self) -> HashSet<String> {
-        let mut ids: HashSet<String> = self
-            .apps
+    /// 還在開的項目（終端機是每個分頁各一個）。
+    fn pending(&self) -> Vec<TabRef> {
+        self.apps
             .iter()
             .chain(self.terminal.iter())
-            .flat_map(|w| std::iter::once(w.item.id.clone()).chain(w.bind.iter().cloned()))
-            .collect();
-        ids.extend(self.queue.iter().flat_map(Queued::ids));
-        ids
+            .flat_map(|w| {
+                let app = w.bind.is_empty().then(|| TabRef {
+                    id: w.item.id.clone(),
+                    session: None,
+                });
+                app.into_iter().chain(w.bind.iter().cloned())
+            })
+            .chain(self.queue.iter().flat_map(Queued::tabs))
+            .collect()
     }
 
     /// 這一次的項目裡還在開的。
@@ -1106,6 +1218,7 @@ impl Job {
         let title = match (self.opened, self.moved) {
             (0, 0) if !opening.is_empty() => format!("「{}」開始開囉，有的比較慢～", self.name),
             _ if !opening.is_empty() => format!("「{}」快好囉～", self.name),
+            (0, 0) if self.waiting > 0 => format!("「{}」還在開，再等我一下喔～", self.name),
             (0, 0) if problems.is_empty() => format!("「{}」裡面沒有東西可以開耶", self.name),
             (0, 0) => format!("「{}」沒開成功…", self.name),
             (0, _) => format!("「{}」本來就開著，幫你排好位置囉～", self.name),
@@ -1144,7 +1257,7 @@ struct Look<'a, F: FnMut(u32) -> Option<i64>> {
     consoles: &'a HashMap<u32, i64>,
     everyone: &'a HashSet<u32>,
     started: &'a mut F,
-    bound: &'a mut Vec<(String, i64)>,
+    bound: &'a mut Vec<(TabRef, i64)>,
     now_ms: i64,
 }
 
@@ -1471,7 +1584,11 @@ fn path_from_url(url: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-/// 正在跑的 Claude 和沒在跑 Claude 的命令列。
+fn is_window(hwnd: i64) -> bool {
+    unsafe { IsWindow(Some(HWND(hwnd as _))) }.as_bool()
+}
+
+/// 正在跑的 Claude（含還在啟動的）和沒在跑 Claude 的命令列。
 struct Scan {
     claudes: Vec<FoundClaude>,
     shells: Vec<RunningShell>,
@@ -1490,10 +1607,14 @@ impl Scan {
         let consoles = console_windows();
         // 跑著 Claude 的分頁：它的命令列不另外算一項。
         let mut hosts: HashSet<u32> = HashSet::new();
-        let claudes = workspace::session_files()
+        let mut claudes: Vec<FoundClaude> = workspace::session_files()
             .into_iter()
-            .filter(|s| process_started_ms(s.pid).is_some_and(|t| s.written_by(t)))
-            .map(|s| {
+            .filter_map(|s| {
+                let created = process_started_ms(s.pid).filter(|&t| s.written_by(t))?;
+                let mut tab = Process {
+                    pid: s.pid,
+                    started: created,
+                };
                 let mut pid = s.pid;
                 let mut window = None;
                 for _ in 0..PARENT_DEPTH {
@@ -1501,6 +1622,9 @@ impl Scan {
                         // VS Code 裡的終端機也有主控台，但不是終端機視窗：當成沒有視窗。
                         window = is_terminal_window(w).then_some(w);
                         hosts.insert(pid);
+                        if let Some(started) = process_started_ms(pid) {
+                            tab = Process { pid, started };
+                        }
                         break;
                     }
                     match processes.get(&pid) {
@@ -1517,44 +1641,101 @@ impl Scan {
                 let args = process_strings(s.pid)
                     .map(|p| workspace::claude_args_from_argv(&split_command_line(&p.command_line)))
                     .unwrap_or_default();
-                FoundClaude {
+                Some(FoundClaude {
                     running: RunningClaude {
                         pid: s.pid,
+                        tab,
                         saved: workspace::session_saved(&s.cwd, &s.session_id),
-                        session: s.session_id,
+                        session: Some(s.session_id),
                         folder: s.cwd,
                         started: s.started_at,
                         window,
                     },
                     shell,
                     args,
-                }
-            })
-            .collect();
-        // 背景程式也有藏起來的主控台視窗：看得到的終端機視窗裡的才算。
-        let shells = consoles
-            .iter()
-            .filter(|(pid, window)| !hosts.contains(pid) && is_terminal_window(**window))
-            .filter_map(|(&pid, &window)| {
-                let name = processes.get(&pid)?.1.to_lowercase();
-                if !SHELLS.contains(&name.as_str()) {
-                    return None;
-                }
-                Some(RunningShell {
-                    pid,
-                    started: process_started_ms(pid)?,
-                    folder: tidy_folder(&process_strings(pid)?.folder),
-                    name,
-                    window: Some(window),
                 })
             })
             .collect();
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (&pid, (parent, _)) in &processes {
+            children.entry(*parent).or_default().push(pid);
+        }
+        let mut shells = Vec::new();
+        // 背景程式也有藏起來的主控台視窗：看得到的終端機視窗裡的才算。
+        for (&pid, &window) in &consoles {
+            if hosts.contains(&pid) || !is_terminal_window(window) {
+                continue;
+            }
+            let Some(name) = processes
+                .get(&pid)
+                .map(|(_, name)| name.to_lowercase())
+                .filter(|n| SHELLS.contains(&n.as_str()))
+            else {
+                continue;
+            };
+            let (Some(started), Some(strings)) = (process_started_ms(pid), process_strings(pid))
+            else {
+                continue;
+            };
+            let tab = Process { pid, started };
+            let inside = children.get(&pid).map(Vec::as_slice).unwrap_or_default();
+            match starting_claude(tab, &strings, inside, &processes) {
+                Some((process, folder, words)) => claudes.push(FoundClaude {
+                    running: RunningClaude {
+                        pid: process.pid,
+                        tab,
+                        session: workspace::session_in(&words),
+                        saved: false,
+                        folder: tidy_folder(&folder),
+                        started: process.started,
+                        window: Some(window),
+                    },
+                    shell: name,
+                    args: workspace::join_args(&workspace::claude_options(&words)),
+                }),
+                None => shells.push(RunningShell {
+                    pid,
+                    started,
+                    folder: tidy_folder(&strings.folder),
+                    name,
+                    window: Some(window),
+                }),
+            }
+        }
         Self { claudes, shells }
     }
 
     fn running(&self) -> Vec<RunningClaude> {
         self.claudes.iter().map(|c| c.running.clone()).collect()
     }
+}
+
+/// 分頁 `tab` 裡還沒登記的 Claude（行程、資料夾、`claude` 後面的參數）：行程已經在了（剛跑起來、
+/// 停在「信任這個資料夾」等人按），或這個命令列是為了跑它才開的、還沒輪到。`inside` 是命令列直接開的行程。
+fn starting_claude(
+    tab: Process,
+    shell: &ProcessStrings,
+    inside: &[u32],
+    processes: &HashMap<u32, (u32, String)>,
+) -> Option<(Process, String, Vec<String>)> {
+    let running = inside.iter().find_map(|&pid| {
+        let strings = process_strings(pid)?;
+        let argv = split_command_line(&strings.command_line);
+        let started = process_started_ms(pid)?;
+        // 比命令列還早開的：父行程的 pid 被重用了，不是它開的。
+        (started >= tab.started && workspace::is_claude(&processes.get(&pid)?.1, &argv)).then(
+            || {
+                let words = workspace::claude_words(&argv).to_vec();
+                (Process { pid, started }, strings.folder, words)
+            },
+        )
+    });
+    running.or_else(|| {
+        let young = now_ms() - tab.started < STARTING.as_millis() as i64;
+        let words = young
+            .then(|| workspace::claude_launched_by(&split_command_line(&shell.command_line)))??;
+        Some((tab, shell.folder.clone(), words))
+    })
 }
 
 /// 行程的資料夾結尾一定帶反斜線（`C:\Windows\`）：拿掉，磁碟根目錄留著（`C:\`）。
@@ -1784,6 +1965,7 @@ mod tests {
             captured: BTreeMap::new(),
             last_track: None,
             job: None,
+            settling: HashMap::new(),
         };
         let Some(MenuRow::Sub { children, .. }) = m.menu(now, &config).pop() else {
             panic!("workspace menu row missing");
