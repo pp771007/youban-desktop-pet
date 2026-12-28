@@ -104,13 +104,14 @@ export function mockBackend(tokens) {
     }
   };
   // 模擬後端慢：`db.hold(name)` 之後那個指令卡住，`db.release(name)` 才回。
+  // 同一個指令可能同時有好幾個在等（抽屜要圖示時，頁面自己也在重讀），放行時全部都要回。
   const holds = {};
-  const held = (name) => (holds[name] ? new Promise((resolve) => { holds[name] = resolve; }) : null);
-  db.hold = (name) => { holds[name] = true; };
+  const held = (name) => (holds[name] ? new Promise((resolve) => { holds[name].push(resolve); }) : null);
+  db.hold = (name) => { holds[name] = []; };
   db.release = (name) => {
-    const resolve = holds[name];
-    holds[name] = false;
-    if (typeof resolve === 'function') resolve();
+    const waiting = holds[name] ?? [];
+    delete holds[name];
+    for (const resolve of waiting) resolve();
   };
   const handlers = {
     initial_page: () => null,
