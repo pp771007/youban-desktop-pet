@@ -585,7 +585,7 @@ for (const scheme of ['light', 'dark']) {
     check(await page.evaluate(() => window.__mock.workspaces.list[0].items.find((i) => i.id === 'sh').tabOf) === null, 'moving a tab to its own window saves it');
     // 勾幾項一次刪：勾了才出現；要先確認，取消什麼都不動；刪掉的視窗底下的分頁變成自己一個視窗
     const workAll = work.locator('.list-head').getByRole('checkbox');
-    check(!(await work.getByRole('button', { name: /^刪除/ }).count()), 'delete shows up only after picking items');
+    check(!(await work.getByRole('button', { name: /^刪除 \d/ }).count()), 'delete shows up only after picking items');
     await work.getByRole('checkbox', { name: '選 my-app' }).check();
     await work.getByRole('checkbox', { name: '選 小算盤' }).check();
     check(await workAll.evaluate((e) => e.indeterminate), 'picking some items shows select all as partly picked');
@@ -603,7 +603,7 @@ for (const scheme of ['light', 'dark']) {
     await workAll.check();
     check(await work.getByRole('button', { name: '刪除 3 項' }).isVisible(), 'select all picks every item');
     await workAll.uncheck();
-    check(!(await work.getByRole('button', { name: /^刪除/ }).count()), 'clearing select all hides delete');
+    check(!(await work.getByRole('button', { name: /^刪除 \d/ }).count()), 'clearing select all hides delete');
 
     // 檔案總管的分頁跟終端機一樣：存下時跟著它的視窗；之後新開的分頁加進這套裡開著同一個資料夾的那個檔案總管
     const explorerCapture = (prefix, folders) => page.evaluate(([p, list]) => {
@@ -672,7 +672,7 @@ for (const scheme of ['light', 'dark']) {
     check(!(await page.getByRole('menu').count()), 'clicking elsewhere closes the menu');
 
     // 改名時清空：一樣用預設的名字，自己原本的名字不算被用掉
-    await page.locator('.section', { hasText: '工作區 2' }).getByRole('button', { name: '編輯' }).click();
+    await page.locator('.section', { hasText: '工作區 2' }).getByRole('button', { name: '改名' }).click();
     await page.waitForSelector('.drawer.open');
     await page.locator('#ws-rename').fill('');
     await page.locator('#ws-rename-save').click();
@@ -680,13 +680,18 @@ for (const scheme of ['light', 'dark']) {
     const renamed = await page.evaluate(() => window.__mock.workspaces.list.map((w) => w.name).join());
     check(renamed === '上班,工作區 1,工作區 2,下班', `clearing the name on rename falls back to the default name (${renamed})`);
 
-    // 刪掉一套要先確認
-    await page.locator('.section', { hasText: '下班' }).getByRole('button', { name: '編輯' }).click();
-    await page.waitForSelector('.drawer.open');
-    await page.locator('.drawer').getByRole('button', { name: '刪除' }).click();
-    await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click();
-    await drawerGone();
-    check(await page.evaluate(() => window.__mock.workspaces.list.map((w) => w.name).join()) === '上班,工作區 1,工作區 2', 'a workspace is deleted after confirming');
+    // 刪掉一套：名稱那一列直接按，要先確認，取消什麼都不動
+    const workspaceNames = () => page.evaluate(() => window.__mock.workspaces.list.map((w) => w.name).join());
+    const removeHome = page.locator('.section', { hasText: '下班' }).getByRole('button', { name: '刪除', exact: true });
+    const removeDialog = page.getByRole('alertdialog', { name: '刪除工作區「下班」？' });
+    await removeHome.click();
+    await removeDialog.waitFor();
+    await page.keyboard.press('Escape');
+    check(await workspaceNames() === renamed, 'cancelling keeps the workspace');
+    await removeHome.click();
+    await removeDialog.getByRole('button', { name: '刪除' }).click();
+    await page.waitForFunction(() => window.__mock.workspaces.list.length === 3);
+    check(await workspaceNames() === '上班,工作區 1,工作區 2', 'a workspace is deleted from its own row after confirming');
 
     // 一般：開機啟動失敗要顯示原因、開關回到關
     await page.locator('.nav-item[data-page="general"]').click();

@@ -486,12 +486,13 @@ button, input, select { font: inherit; color: inherit; }
 .empty-desc { color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); margin-top: calc(var(--space-2) * -1px); }
 
 /* 區塊標題右邊放整塊一起動的按鈕（全部開啟／全部關閉）。 */
-.section-head { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--space-3) * 1px); margin-bottom: calc(var(--space-3) * 1px); }
+/* 標題和按鈕一行放不下就讓按鈕換到下一行（靠右）：擠在一起的話，標題會變成一行只剩一兩個字。 */
+.section-head { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space-3) * 1px); margin-bottom: calc(var(--space-3) * 1px); }
+.section-head > * + * { margin-left: auto; }
 .section-head h2 { margin: 0; }
 /* 傳話紀錄裡一個來源一組：來源的名字比段落標題小一級。 */
 .relay-group + .relay-group { margin-top: calc(var(--space-5) * 1px); }
 .relay-group h3 { margin: 0; font-size: calc(var(--font-size-body) * 1px); font-weight: 700; }
-/* 標題太長就讓標題換行，按鈕不縮（縮了字會被切掉）。 */
 .section-actions { flex: none; display: flex; gap: calc(var(--space-1) * 1px); }
 
 /* 清單裡的年份分隔：一年一段。 */

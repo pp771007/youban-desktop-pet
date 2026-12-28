@@ -1619,6 +1619,15 @@ async function removeChecked(ws, checked) {
   toast(`已刪除 ${names.length} 項`);
 }
 
+/** 整套刪掉。確認框寫出「工作區」：底下就是「刪除 N 項」，按錯了看得出來刪的是整套。 */
+async function removeWorkspace(ws) {
+  if (!await confirmDialog({ title: `刪除工作區「${ws.name}」？`, confirm: '刪除' })) return;
+  state.workspaces.list = state.workspaces.list.filter((w) => w.id !== ws.id);
+  await saveWorkspaces();
+  render();
+  toast('已刪除');
+}
+
 function workspaceSection(ws) {
   state.workspaceChecked[ws.id] ??= new Set();
   const checked = state.workspaceChecked[ws.id];
@@ -1635,7 +1644,8 @@ function workspaceSection(ws) {
     h('div', { class: 'section-head' },
       h('h2', {}, ws.name, saved ? h('span', { class: 'ws-saved' }, saved) : null),
       h('div', { class: 'section-actions' },
-        h('button', { class: 'btn btn-ghost btn-small', onclick: () => openWorkspaceEdit(ws) }, icon('settings'), '編輯'),
+        h('button', { class: 'btn btn-ghost btn-small', onclick: () => removeWorkspace(ws) }, icon('trash-2'), '刪除'),
+        h('button', { class: 'btn btn-ghost btn-small', onclick: () => openWorkspaceRename(ws) }, icon('pencil'), '改名'),
         h('button', { class: 'btn btn-primary btn-small', disabled: !state.coreRunning || !ws.items.length, onclick: open }, icon('play'), some ? `開啟 ${checked.size} 項` : '全部開啟'))),
     // 清單最上面一列：左邊全選，右邊加東西（清單再長都不用捲到底）；勾了之後刪除出現在加入的左邊。
     h('div', { class: 'card list' },
@@ -1865,25 +1875,16 @@ async function openCapture(ws) {
   if (stillOpen()) draw();
 }
 
-/** 工作區本身：改名、刪掉。 */
-function openWorkspaceEdit(ws) {
+function openWorkspaceRename(ws) {
   let name = ws.name;
   openDrawer((drawer) => {
     drawer.replaceChildren(
       h('div', { class: 'drawer-head' },
-        h('h2', {}, '編輯工作區'),
+        h('h2', {}, '工作區改名'),
         h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '關閉', onclick: closeEditor }, icon('x'))),
       h('div', { class: 'drawer-body' },
         field('名稱', h('input', { id: 'ws-rename', class: 'input', maxlength: NAME_MAX, placeholder: unnamedWorkspace(ws), value: name, oninput: (e) => { name = e.target.value; } }), 'ws-rename')),
       h('div', { class: 'drawer-foot' },
-        h('button', { class: 'btn btn-danger', onclick: async () => {
-          if (!await confirmDialog({ title: `刪除「${ws.name}」？`, confirm: '刪除' })) return;
-          state.workspaces.list = state.workspaces.list.filter((w) => w.id !== ws.id);
-          await saveWorkspaces();
-          closeEditor();
-          render();
-          toast('已刪除');
-        } }, icon('trash-2'), '刪除'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn btn-ghost', onclick: closeEditor }, '取消'),
         h('button', { id: 'ws-rename-save', class: 'btn btn-primary', onclick: async () => {
