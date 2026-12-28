@@ -989,7 +989,10 @@ button, input, select { font: inherit; color: inherit; }
   font-weight: 700;
 }
 .list-head .spacer { flex: 1; }
-.list-head { gap: calc(var(--space-2) * 1px); }
+/* 視窗縮到最小、又勾了好幾項時，這一列要剛好放得下：按鈕靠近一點、左右少留一點，字不折成兩行。 */
+.list-head { gap: calc(var(--space-1) * 1px); }
+.list-head .check, .list-head .btn { flex: none; white-space: nowrap; }
+.list-head .btn { padding: 0 calc(var(--space-3) * 1px); }
 
 /* 按鈕往下展開的小選單（`menuButton`）：浮在畫面上，跟確認框同一層陰影。 */
 .menu {
