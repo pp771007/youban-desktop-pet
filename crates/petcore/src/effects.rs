@@ -15,6 +15,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::behavior::{DUST_NORMAL_DROP, Emote};
+use crate::motion::{
+    ZZZ_COUNT, ZZZ_CYCLE_SECS, ZZZ_DRIFT, ZZZ_FROM, ZZZ_GROW, ZZZ_SIZE, ZZZ_TURN_DEG,
+};
 use crate::render::{Canvas, Gfx, TRANSPARENT};
 use crate::sprites::Wic;
 use crate::theme;
@@ -23,9 +26,6 @@ use crate::theme;
 const MAX_EFFECTS: usize = 16;
 /// 圖解碼成多大（長邊，以桌寵身高計）：畫的時候只縮不放，才不會糊。
 const ART_PER_HEIGHT: f32 = 0.3;
-/// 睡覺的 Z：同時幾個、多久飄完一輪。
-const ZZZ_COUNT: usize = 3;
-const ZZZ_CYCLE_SECS: f32 = 2.4;
 
 /// 落地的煙：一邊的每一團。`delay`：晚多少才噴（占整段的比例）；`angle_deg`：往外飛的方向（離地面幾度）；
 /// `reach`：飛多遠、`size`：多大（以桌寵身高計，不超過 `ART_PER_HEIGHT` 才不會放大變糊）；`spin_deg`：飛的途中轉多少。
@@ -994,7 +994,7 @@ impl EffectPainter {
                 rt,
                 Art::Z,
                 c,
-                a.height * (0.1 + 0.08 * phase),
+                a.height * (ZZZ_SIZE + ZZZ_GROW * phase),
                 (PI * phase).sin(),
                 false,
                 turn,
@@ -1008,10 +1008,10 @@ impl EffectPainter {
 fn zzz_at(phase: f32, a: Anchor, (width, height): (f32, f32)) -> (Vector2, f32) {
     let front = if a.facing_left { -1.0 } else { 1.0 };
     let c = Vector2 {
-        X: a.feet.X + front * (width * 0.3 + phase * a.height * 0.25),
-        Y: a.feet.Y - height * 0.85 - phase * a.height * 0.35,
+        X: a.feet.X + front * (width * ZZZ_FROM.0 + phase * a.height * ZZZ_DRIFT.0),
+        Y: a.feet.Y - height * ZZZ_FROM.1 - phase * a.height * ZZZ_DRIFT.1,
     };
-    (c, front * (-10.0 + 20.0 * phase))
+    (c, front * (-ZZZ_TURN_DEG + 2.0 * ZZZ_TURN_DEG * phase))
 }
 
 #[cfg(test)]
