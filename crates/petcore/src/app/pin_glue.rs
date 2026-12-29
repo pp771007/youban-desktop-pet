@@ -63,6 +63,24 @@ pub(super) fn register() -> Result<()> {
     Ok(())
 }
 
+/// 按鈕列上的按鈕是右鍵選單的哪一項；比例那顆 `Pin::click` 自己處理掉了。
+fn menu_id(button: PinButton) -> Option<u32> {
+    Some(match button {
+        PinButton::Zoom => return None,
+        PinButton::Copy => MENU_PIN_COPY,
+        PinButton::QuickSave => MENU_PIN_QUICK_SAVE,
+        PinButton::Save => MENU_PIN_SAVE,
+        PinButton::Edit => MENU_PIN_EDIT,
+        PinButton::Thumb => MENU_PIN_THUMB,
+        PinButton::Left => MENU_PIN_LEFT,
+        PinButton::Right => MENU_PIN_RIGHT,
+        PinButton::Mirror => MENU_PIN_MIRROR,
+        PinButton::Upside => MENU_PIN_UPSIDE,
+        PinButton::Through => MENU_PIN_THROUGH,
+        PinButton::Close => MENU_PIN_CLOSE,
+    })
+}
+
 fn screen_cursor() -> POINT {
     let mut p = POINT::default();
     unsafe {
@@ -335,14 +353,11 @@ impl App {
             PinInput::Leave => self.pins[i].leave()?,
             PinInput::Focus(on) => self.pins[i].focus(on)?,
             PinInput::Tick => self.pins[i].tick()?,
-            PinInput::Click(x, y) => match self.pins[i].click(x, y)? {
-                Some(PinButton::Copy) => self.copy_pin(i),
-                Some(PinButton::Save) => self.save_pin(i),
-                Some(PinButton::Close) => {
-                    self.pins.remove(i);
+            PinInput::Click(x, y) => {
+                if let Some(id) = self.pins[i].click(x, y)?.and_then(menu_id) {
+                    self.pin_action(id, Some(i));
                 }
-                Some(PinButton::Zoom) | None => {}
-            },
+            }
             PinInput::Wheel { delta, ctrl, x, y } => self.pins[i].wheel(delta, ctrl, x, y)?,
             // 小縮圖雙擊是放回來，不是收掉（縮小的圖不小心點兩下就不見很可惜）。
             PinInput::Thumb | PinInput::Close if self.pins[i].is_thumb() => {
@@ -483,6 +498,11 @@ impl App {
     pub(super) fn pin_menu_pick(&mut self, id: u32) -> bool {
         let target = self.menu_pin.take();
         let index = target.and_then(|h| self.pins.iter().position(|p| p.hwnd().0 as isize == h));
+        self.pin_action(id, index)
+    }
+
+    /// 對第 `index` 張釘圖做選單的某一項（右鍵選單、按鈕列共用）；不是釘圖的項目回 `false`。
+    fn pin_action(&mut self, id: u32, index: Option<usize>) -> bool {
         match (id, index) {
             (MENU_PIN_COPY, Some(i)) => self.copy_pin(i),
             (MENU_PIN_QUICK_SAVE, Some(i)) => self.quick_save_pin(i),

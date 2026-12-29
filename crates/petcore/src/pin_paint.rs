@@ -65,15 +65,50 @@ pub enum PinButton {
     /// 寫著目前的比例，按了回原尺寸、完全不透明。
     Zoom,
     Copy,
+    /// 不問存在哪，直接存進快速存檔的資料夾。
+    QuickSave,
     Save,
+    /// 畫重點。
+    Edit,
+    /// 縮成小圖。
+    Thumb,
+    Left,
+    Right,
+    Mirror,
+    Upside,
+    /// 讓滑鼠穿過去。
+    Through,
     Close,
 }
 
-const BUTTONS: [PinButton; 4] = [
+/// 由左到右怎麼排（放得下的才出現）。「收掉」固定在最右邊，按鈕變多也不會換位置。
+const BUTTONS: [PinButton; 12] = [
     PinButton::Zoom,
     PinButton::Copy,
+    PinButton::QuickSave,
     PinButton::Save,
+    PinButton::Edit,
+    PinButton::Thumb,
+    PinButton::Left,
+    PinButton::Right,
+    PinButton::Mirror,
+    PinButton::Upside,
+    PinButton::Through,
     PinButton::Close,
+];
+
+/// 圖越寬放越多，常用的先放；同一格的（左右轉、左右上下翻）一起出現。
+const GROWTH: [&[PinButton]; 10] = [
+    &[PinButton::Copy],
+    &[PinButton::Close],
+    &[PinButton::QuickSave],
+    &[PinButton::Edit],
+    &[PinButton::Zoom],
+    &[PinButton::Save],
+    &[PinButton::Thumb],
+    &[PinButton::Left, PinButton::Right],
+    &[PinButton::Mirror, PinButton::Upside],
+    &[PinButton::Through],
 ];
 
 impl PinButton {
@@ -81,17 +116,51 @@ impl PinButton {
         match self {
             PinButton::Zoom => ("還原", Some("中鍵")),
             PinButton::Copy => ("複製", Some("Ctrl+C")),
-            PinButton::Save => ("存檔", Some("Ctrl+S")),
+            PinButton::QuickSave => ("快速存檔", Some("Ctrl+Shift+S")),
+            PinButton::Save => ("選地方存檔", Some("Ctrl+S")),
+            PinButton::Edit => ("畫重點", None),
+            PinButton::Thumb => ("縮成小圖", Some("Shift+雙擊")),
+            PinButton::Left => ("左轉", None),
+            PinButton::Right => ("右轉", None),
+            PinButton::Mirror => ("左右翻", None),
+            PinButton::Upside => ("上下翻", None),
+            PinButton::Through => ("讓滑鼠穿過去", None),
             PinButton::Close => ("收掉", Some("Esc")),
         }
     }
 
     fn icon(self) -> Option<Icon> {
+        Some(match self {
+            PinButton::Zoom => return None,
+            PinButton::Copy => Icon::Copy,
+            PinButton::QuickSave => Icon::Download,
+            PinButton::Save => Icon::Save,
+            PinButton::Edit => Icon::Pencil,
+            PinButton::Thumb => Icon::Minimize,
+            PinButton::Left | PinButton::Right => Icon::Rotate,
+            PinButton::Mirror | PinButton::Upside => Icon::Flip,
+            PinButton::Through => Icon::ClickThrough,
+            PinButton::Close => Icon::Close,
+        })
+    }
+
+    /// 圖示畫在左上角 `(x, y)`、邊長 `size`。圖示畫的是右轉、左右翻：左轉左右對調，上下翻把橫的換成直的。
+    fn place(self, x: f32, y: f32, size: f32) -> Matrix3x2 {
+        let at = Matrix3x2::translation(x, y);
         match self {
-            PinButton::Zoom => None,
-            PinButton::Copy => Some(Icon::Copy),
-            PinButton::Save => Some(Icon::Save),
-            PinButton::Close => Some(Icon::Close),
+            PinButton::Left => Matrix3x2 {
+                M11: -1.0,
+                M31: x + size,
+                ..at
+            },
+            PinButton::Upside => Matrix3x2 {
+                M11: 0.0,
+                M12: 1.0,
+                M21: 1.0,
+                M22: 0.0,
+                ..at
+            },
+            _ => at,
         }
     }
 }
@@ -112,7 +181,8 @@ impl Bar {
     }
 }
 
-/// 按鈕列排在圖的下緣正中間；圖太小放不下就不放（右鍵選單照樣能用）。
+/// 按鈕列排在圖的下緣正中間，照圖的寬度放得下幾顆就放幾顆（`GROWTH`）；連一顆都放不下就不放
+/// （右鍵選單照樣能用）。
 pub fn bar_layout(image: &D2D_RECT_F, s: f32) -> Option<Bar> {
     let (button, pad, gap, zoom) = (
         BAR_BUTTON_DIP * s,
@@ -121,10 +191,20 @@ pub fn bar_layout(image: &D2D_RECT_F, s: f32) -> Option<Bar> {
         BAR_ZOOM_DIP * s,
     );
     let margin = BAR_MARGIN_DIP * s;
-    let width = zoom + (BUTTONS.len() - 1) as f32 * (button + gap) + 2.0 * pad;
+    let wide = |b: PinButton| if b == PinButton::Zoom { zoom } else { button };
     let height = button + 2.0 * pad;
     let (iw, ih) = (image.right - image.left, image.bottom - image.top);
-    if iw < width + 2.0 * margin || ih < height + 2.0 * margin {
+    let mut shown: Vec<PinButton> = Vec::new();
+    let mut width = 2.0 * pad - gap;
+    for step in GROWTH {
+        let wider = width + step.iter().map(|&b| wide(b) + gap).sum::<f32>();
+        if iw < wider + 2.0 * margin {
+            break;
+        }
+        width = wider;
+        shown.extend(step);
+    }
+    if shown.is_empty() || ih < height + 2.0 * margin {
         return None;
     }
     let left = image.left + (iw - width) / 2.0;
@@ -132,8 +212,9 @@ pub fn bar_layout(image: &D2D_RECT_F, s: f32) -> Option<Bar> {
     let mut x = left + pad;
     let buttons = BUTTONS
         .iter()
+        .filter(|b| shown.contains(b))
         .map(|&b| {
-            let w = if b == PinButton::Zoom { zoom } else { button };
+            let w = wide(b);
             let r = rectf(x, top + pad, x + w, top + pad + button);
             x += w + gap;
             (b, r)
@@ -299,9 +380,10 @@ impl PinPainter {
                             if let Some(doc) = bound.icons.doc(icon, WHITE, size) {
                                 bound.icons.draw(
                                     &doc,
-                                    &Matrix3x2::translation(
+                                    &button.place(
                                         (cx - size / 2.0).round(),
                                         (cy - size / 2.0).round(),
+                                        size,
                                     ),
                                 );
                             }
@@ -327,7 +409,11 @@ impl PinPainter {
                 {
                     let (px, py) = (LABEL_PAD_X_DIP * s, LABEL_PAD_Y_DIP * s);
                     let gap = TIP_GAP_DIP * s;
-                    let kw = key.as_ref().map_or(0.0, |(_, kw, _)| gap + kw);
+                    // 圖窄到連按鍵一起寫不下時只寫名稱（超出圖的會被視窗切掉）。
+                    let key = key
+                        .as_ref()
+                        .filter(|(_, kw, _)| nw + gap + kw + 2.0 * px <= f.right - f.left);
+                    let kw = key.map_or(0.0, |(_, kw, _)| gap + kw);
                     let (bw, bh) = (nw + kw + 2.0 * px, nh + 2.0 * py);
                     let top = bar.panel.top - gap - bh;
                     if top >= f.top {
@@ -439,7 +525,33 @@ mod tests {
             bar.button_at(bar.buttons[1].1.left + 1.0, bar.buttons[1].1.top + 1.0),
             Some(PinButton::Copy)
         );
-        assert!(bar_layout(&rectf(0.0, 0.0, 120.0, 300.0), 1.0).is_none());
+        assert!(bar_layout(&rectf(0.0, 0.0, 40.0, 300.0), 1.0).is_none());
         assert!(bar_layout(&rectf(0.0, 0.0, 400.0, 40.0), 1.0).is_none());
+    }
+
+    #[test]
+    fn a_wider_image_adds_buttons_in_order_and_they_always_fit() {
+        for s in [1.0, 1.5] {
+            let mut before: Vec<PinButton> = Vec::new();
+            for width in 1..=600 {
+                let image = rectf(0.0, 0.0, width as f32 * s, 200.0 * s);
+                let Some(bar) = bar_layout(&image, s) else {
+                    assert!(before.is_empty(), "gone again at {width}");
+                    continue;
+                };
+                let now: Vec<PinButton> = bar.buttons.iter().map(|&(b, _)| b).collect();
+                assert!(before.iter().all(|b| now.contains(b)), "lost at {width}");
+                let steps: Vec<PinButton> = GROWTH.concat();
+                assert!(steps[..now.len()].iter().all(|b| now.contains(b)));
+                let last = bar.buttons.last().unwrap().1;
+                assert!((last.right + BAR_PAD_DIP * s - bar.panel.right).abs() < 0.01);
+                assert!(bar.panel.left >= BAR_MARGIN_DIP * s - 0.01);
+                if now.len() > 1 {
+                    assert_eq!(now.last(), Some(&PinButton::Close));
+                }
+                before = now;
+            }
+            assert_eq!(before, BUTTONS);
+        }
     }
 }

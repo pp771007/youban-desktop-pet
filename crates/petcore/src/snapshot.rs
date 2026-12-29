@@ -2,7 +2,7 @@
 //! - `Youban.exe --snapshot <out.png> [dpi]`：每個狀態各畫一格桌寵，排成一張
 //! - `Youban.exe --snapshot-cards <out.png> [dpi]`：每種卡片的淺色與深色版本，排成一張（最後附上點心與球）
 //! - `Youban.exe --snapshot-snip <out.png> [dpi]`：區域截圖框選畫面的幾個狀態（底圖是畫出來的假視窗），淺色、深色各一列；
-//!   最後一格是釘圖（作用中滑過按鈕、調透明度中、太小沒有按鈕列）
+//!   最後一格是釘圖（由寬到窄的按鈕列、調透明度中、太矮沒有按鈕列）
 
 use std::path::Path;
 
@@ -527,7 +527,7 @@ pub fn snip(out: &Path, dpi: u32) -> Result<()> {
     wic.save_png(out, ow as u32, oh as u32, &sheet)
 }
 
-/// 假桌面上擺三張釘圖：作用中滑過「複製」（放大過）、沒焦點正在調透明度、太小放不下按鈕列。
+/// 假桌面上擺幾張釘圖：按鈕列由寬到窄（最寬的是作用中、放大過）、沒焦點正在調透明度、太矮放不下按鈕列。
 fn render_pins(
     gfx: &Gfx,
     backdrop: &crate::snip_io::Image,
@@ -558,17 +558,38 @@ fn render_pins(
         bool,
         Option<PinButton>,
         Option<&str>,
-    ); 3] = [
+    ); 6] = [
         (
             crop(280, 100, 880, 420),
             (60.0, 330.0),
             true,
+            Some(PinButton::Left),
+            None,
+        ),
+        (
+            crop(280, 100, 600, 220),
+            (40.0, 40.0),
+            false,
+            Some(PinButton::QuickSave),
+            None,
+        ),
+        (
+            crop(280, 100, 420, 220),
+            (380.0, 40.0),
+            false,
+            Some(PinButton::QuickSave),
+            None,
+        ),
+        (
+            crop(280, 100, 350, 200),
+            (540.0, 40.0),
+            false,
             Some(PinButton::Copy),
             None,
         ),
         (
             crop(80, 60, 400, 300),
-            (640.0, 60.0),
+            (680.0, 60.0),
             false,
             None,
             Some("不透明 60%"),

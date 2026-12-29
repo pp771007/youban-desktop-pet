@@ -2,7 +2,7 @@
 //! 拖曳移動、滾輪縮放、Ctrl＋滾輪調透明度（正中間浮出比例）；雙擊或 Esc 收掉。
 //! 鍵盤也行：方向鍵移 1 像素（Shift 一次 10）、＋／－縮放、Ctrl＋／－調透明度。中鍵回到原尺寸、完全不透明。
 //! Shift＋雙擊縮成小縮圖（再雙擊放回來）；釘圖可以一次全部藏起來（快捷鍵在 `App`）。
-//! 滑鼠移上去，圖下緣出現一排按鈕（比例／還原、複製、存檔、收掉）；右鍵選單也有。
+//! 滑鼠移上去，圖下緣出現一排按鈕，圖越寬放越多（`pin_paint::bar_layout`）；右鍵選單也有。
 //! 外圍一圈陰影，作用中的那張是強調色（畫法在 `pin_paint`）。
 //!
 //! 不跨重開保留：釘圖是看完就丟的參考。有釘圖時自動更新不會挑這時候換版（`quiet_for_update`），
@@ -551,9 +551,11 @@ impl Pin {
                 bars.remove(&(self.hwnd.0 as isize));
             }
         });
-        if self.hover.is_some() && self.bar.is_none() {
-            self.hover = None;
-        }
+        // 縮放、轉向之後放得下的按鈕不一樣：滑過的那顆不在了就不算滑過。
+        let bar = self.bar.as_ref();
+        self.hover = self
+            .hover
+            .filter(|h| bar.is_some_and(|b| b.buttons.iter().any(|(on, _)| on == h)));
         if self.surface.as_ref().is_none_or(|s| (s.w, s.h) != (w, h)) {
             self.surface = Some(self.surface(w, h)?);
         }
