@@ -1,0 +1,11 @@
+[package]
+name = "petplay"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+petkit = { path = "../petkit" }
+petsim = { path = "../petsim" }
+image = { version = "0.25", default-features = false, features = ["png"] }

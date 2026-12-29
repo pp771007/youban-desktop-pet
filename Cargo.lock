@@ -2486,6 +2486,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "petplay"
+version = "0.31.0"
+dependencies = [
+ "image",
+ "petkit",
+ "petsim",
+]
+
+[[package]]
 name = "petsettings"
 version = "0.31.0"
 dependencies = [

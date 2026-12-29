@@ -49,7 +49,10 @@ YoubanSettings.exe（crate petsettings；Tauri，用到才開，關掉即結束�
 ├─ 提醒編輯、桌寵切換、各模組設定
 └─ 畫面上的資料檔被別人改了（核心、玩家）半秒內重讀（`src/watch.rs`），開著不用重開
 
-petkit（crate）：設定與資料格式的型別、桌寵包怎麼讀（規範見 pet-pack-spec.md），兩支程式共用
+petkit（crate）：設定與資料格式的型別、桌寵包怎麼讀（規範見 pet-pack-spec.md），每支程式共用
+petsim（crate）：動作狀態機、掉落與點心的物理、每一格由後往前貼哪些圖；不碰 Windows
+├─ 柚伴用 Direct2D 把它算出來的畫上去
+└─ petplay（命令列，跨平台）自己把圖貼上去，給沒有 Windows 的人驗桌寵包
 ```
 
 ### 開機自動啟動與系統管理員權限

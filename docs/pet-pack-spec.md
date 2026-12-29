@@ -116,7 +116,7 @@ speed = 著地那隻腳從最前面移到最後面的距離 ÷ 這段時間的�
 
 ### 1.3 引擎墊底效果的數值
 
-要預估播起來的樣子、或在別的環境自己做預覽，照這張表。表和下面的說明由 `crates/petsim/src/motion.rs`（引擎實際用的數字）產生，兩邊不一致時 CI 會擋下來。
+畫之前要預估播起來的樣子，照這張表；畫好了要看實際的樣子，用 4.1 的影片，不用自己照表做預覽。表和下面的說明由 `crates/petsim/src/motion.rs`（引擎實際用的數字）產生，兩邊不一致時 CI 會擋下來。
 
 - 「身高」都是**站姿的身高**（中尺寸 128px）；「高」「寬」是把那張圖直的、橫的縮放多少，以腳底為準。
 - 沒特別寫的，旋轉都以腳底為軸，往前 = 往面向的那一邊。
@@ -314,7 +314,8 @@ python scripts/art/checkpack.py pets/<桌寵>
 
 - 排列圖：`python scripts/art/lineup.py pets/<桌寵> <輸出.png>`（要先 `pip install pillow`），把每張圖照引擎畫的大小排在同一條地面線上、墊深色底，每一列開頭都放站姿。
 - 影片：`sh scripts/frames-video.sh -p <桌寵>`，每個動作一支，拎起來、掉落、爬牆、吃點心都照引擎實際的樣子演（變化款只播第一款，其他款要自己連播來看）。
-  要在 Windows 上先建置；沒有的話交件時講一聲，由收件的人播。
+  Windows、Linux、macOS 都能跑，演的就是柚伴自己的程式：要先裝 ffmpeg，Windows 先 `cargo build`，其他系統先 `cargo build --release -p petplay`。
+  沒有 ffmpeg 就直接 `target/release/petplay pets/<桌寵> <輸出資料夾>`，每個動作一個資料夾，每秒 25 格的透明底 PNG。
 
 | 看什麼 | 怎麼看 |
 |---|---|

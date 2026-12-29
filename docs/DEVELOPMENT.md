@@ -11,7 +11,9 @@
 |---|---|
 | `crates/petcore` | 桌寵本體（常駐）：桌寵視窗、頭上的框、功能模組、托盤 |
 | `crates/petsettings` | 設定程式（Tauri，用到才開） |
-| `crates/petkit` | 兩支共用：桌寵包、提醒排程、辦公日曆、設定檔、檔案位置 |
+| `crates/petkit` | 共用：桌寵包、提醒排程、辦公日曆、設定檔、檔案位置 |
+| `crates/petsim` | 桌寵怎麼動、每一格畫什麼在哪裡（動作、時間軸、縮放對齊、點心、特效）。桌寵本體和 `petplay` 都用這一份，不能用到 Windows 的東西 |
+| `crates/petplay` | 命令列工具：在 Linux／macOS 也能把桌寵包的動作演出來看，給做桌寵包的人用 |
 | `design/tokens.json` | 設計參數唯一來源（顏色、間距、圓角、字級、動畫） |
 | `pets/` | 桌寵包，放進一個資料夾就多一隻；每隻都要有 `thumb.png`（`python scripts/art/thumb.py pets/<桌寵>`，見下面「內建桌寵怎麼發」） |
 | `crates/petcore/assets/` | 點心、球、表情符號的圖與程式圖示（編進執行檔） |
@@ -58,6 +60,16 @@ target\debug\YoubanSettings.exe   # 設定（crate 名稱是 petsettings；也�
 | `--frames <資料夾> [dpi] [桌寵] [動作]` | 不開視窗，每個動作輸出 25fps 的 PNG 序列（全部要一分多鐘；給動作名稱的一段就只輸出那些，桌寵用預設的話那格給 `""`）。要給人看用 `sh scripts/frames-video.sh -a <動作>`，疊底色、裁好轉成 mp4 |
 | `--slice <多格圖.png> <桌寵> <名稱…>` | 把 AI 一次畫的多個姿勢自動切成單張，放進桌寵包（名稱寫 `-` 的那格不要）；切完還要調色、削外框，流程見 `art-prompts.md` 的「拿到圖之後」 |
 | `--soak <秒>` | 記憶體壓力測試，結果寫到 `%LOCALAPPDATA%\youban-desktop-pet\soak-result.json` |
+
+沒有 Windows 時用 `petplay` 看桌寵包的動作（輸出跟 `--frames` 一樣的 PNG 序列；`frames-video.sh` 在 Linux／macOS 會自動改用它）：
+
+```
+cargo build --release -p petplay
+target/release/petplay pets/<桌寵> <輸出資料夾> [動作] [--dpi 192]
+target/release/petplay --list     # 動作名稱
+```
+
+演的程式跟柚伴是同一份（`petsim`），只有「把圖貼上去」各自做：柚伴用 Direct2D，`petplay` 自己算，邊緣像素的深淺會差一點點，位置和時間不會。小蟲、撞牆的紅光、抽籤是柚伴才有的，`petplay` 不演。改了 `petsim` 或貼圖的寫法，拿改之前的 `--frames` 輸出逐格比過，才知道桌寵本體有沒有變。
 
 ## 發版
 
