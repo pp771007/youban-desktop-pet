@@ -4,8 +4,6 @@
   "name": "倉鼠",
   "author": "",
   "accent": "#9AA3AD",
-  "cell": 512,
-  "anchor": [256, 496],
   "mouth": [0.5, 0.62],
   "chat": [
     "頰囊還有空位喔",

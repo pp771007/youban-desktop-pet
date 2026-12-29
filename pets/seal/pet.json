@@ -4,8 +4,6 @@
   "name": "海豹",
   "author": "",
   "accent": "#7FB3C8",
-  "cell": 512,
-  "anchor": [256, 496],
   "mouth": [0.5, 0.38],
   "chat": [
     "啵啵～肚子彈彈的",
