@@ -25,11 +25,12 @@ MANIFEST_RS = STATES_RS.with_name("manifest.rs")
 FRAME_NAME = re.compile(r"([^-]+?)(?:-(.+))?_(\d+)\.png")
 DEFAULT_VARIANT = "default"
 
-INTEGER, NUMBER = "a whole number, 0 or more", "a number"
-FIELD_TYPES = {
-    "spec": INTEGER, "frames": INTEGER, "weight": INTEGER,
-    "fps": NUMBER, "speed": NUMBER, "heightRatio": NUMBER,
+# What each Rust type in manifest.rs accepts from JSON.
+TYPE_NAMES = {
+    "u32": "a whole number, 0 or more", "usize": "a whole number, 0 or more", "f32": "a number",
+    "bool": "true or false, without quotes", "String": "text in quotes",
 }
+HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 # Where the engine clamps "mouth" (MOUTH_X_RANGE in crates/petkit/src/pack.rs).
 MOUTH_RANGES = (("x", -0.5, 1.5), ("y", 0.0, 1.0))
 
@@ -55,36 +56,58 @@ def known_states() -> set[str]:
     return set(re.findall(r'^pub const [A-Z]+: &str = "(\w+)";', STATES_RS.read_text(encoding="utf-8"), re.M))
 
 
-def known_fields() -> dict[str, set[str]]:
-    """Field names per struct, read from the engine's source so there is no second list to keep up to date."""
+def supported_spec() -> int:
+    found = re.search(r"^pub const SUPPORTED_SPEC: u32 = (\d+);", MANIFEST_RS.read_text(encoding="utf-8"), re.M)
+    if not found:
+        sys.exit(f"no SUPPORTED_SPEC found in {MANIFEST_RS}")
+    return int(found[1])
+
+
+def known_fields() -> dict[str, dict[str, str]]:
+    """Field name -> Rust type per struct, read from the engine's source so there is no second list to keep up to date."""
     out = {}
     source = MANIFEST_RS.read_text(encoding="utf-8")
     for name, body in re.findall(r"^pub struct (\w+) \{\n(.*?)^\}", source, re.M | re.S):
-        fields = set()
+        fields, flattened = {}, []
         for attrs, field, kind in re.findall(r"((?:^\s+#\[.*\]\n)*)^\s+pub (\w+): (.+),$", body, re.M):
             renamed = re.search(r'rename = "(\w+)"', attrs)
             if "flatten" in attrs:
-                fields.add(kind)
-            elif renamed:
-                fields.add(renamed[1])
+                flattened.append(kind)
             else:
-                fields.add(re.sub(r"_(\w)", lambda m: m[1].upper(), field))
-        out[name] = fields
-    for fields in out.values():
-        for inner in fields & out.keys():
-            fields.remove(inner)
-            fields |= out[inner]
+                fields[renamed[1] if renamed else re.sub(r"_(\w)", lambda m: m[1].upper(), field)] = kind
+        out[name] = (fields, flattened)
     if not {"Manifest", "StateSpec", "VariantSpec"} <= out.keys():
         sys.exit(f"cannot read the field names from {MANIFEST_RS}")
-    return out
+    return {
+        name: fields | {k: v for inner in flattened for k, v in out[inner][0].items()}
+        for name, (fields, flattened) in out.items()
+    }
 
 
-def is_type(value, kind: str) -> bool:
-    if isinstance(value, bool):
-        return False
-    if kind == INTEGER:
-        return isinstance(value, int) and value >= 0
-    return isinstance(value, (int, float))
+def type_error(value, kind: str) -> str | None:
+    """What the engine wants instead, or None when it accepts the value. Structs inside are checked on their own."""
+    if m := re.fullmatch(r"Option<(.+)>", kind):
+        return None if value is None else type_error(value, m[1])
+    if m := re.fullmatch(r"Vec<(.+)>", kind):
+        if not isinstance(value, list):
+            return "a list, [ ... ]"
+        wrong = next((e for v in value if (e := type_error(v, m[1]))), None)
+        return wrong and f"a list where each one is {wrong}"
+    if m := re.fullmatch(r"\[(.+); (\d+)\]", kind):
+        if not isinstance(value, list) or len(value) != int(m[2]) or any(type_error(v, m[1]) for v in value):
+            return f"a list of {m[2]}, each one {TYPE_NAMES[m[1]]}"
+        return None
+    if kind not in TYPE_NAMES:
+        return None if isinstance(value, dict) else "a group of settings, { ... }"
+    if kind == "String":
+        ok = isinstance(value, str)
+    elif kind == "bool":
+        ok = isinstance(value, bool)
+    elif kind == "f32":
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    else:
+        ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    return None if ok else TYPE_NAMES[kind]
 
 
 def longest_run(line: np.ndarray) -> int:
@@ -142,7 +165,18 @@ class Pack:
             self.errors.append(f"pet.json: {e}")
             return
         fields = known_fields()
+        if wrong := type_error(self.spec, "Manifest"):
+            self.errors.append(f"pet.json: must be {wrong}")
+            self.spec = {}
+            return
         self.check_fields("pet.json", self.spec, fields["Manifest"])
+        if self.spec.get("spec") is not None and self.spec["spec"] > supported_spec():
+            self.errors.append(
+                f'pet.json: "spec" is {self.spec["spec"]}, the engine refuses anything above {supported_spec()}'
+            )
+        accent = self.spec.get("accent")
+        if accent is not None and not HEX_COLOR.fullmatch(accent):
+            self.errors.append(f'pet.json: "accent" must look like "#C8925A", not {accent!r} - the engine ignores it')
         self.check_mouth()
         for state, s in self.spec.get("states", {}).items():
             variants = {v: files for (st, v), files in self.groups.items() if st == state}
@@ -152,33 +186,40 @@ class Pack:
             self.check_fields(f"pet.json {state}", s, fields["StateSpec"])
             if state in LIFTED and s.get("procedural") is False:
                 self.errors.append(f'pet.json {state}: "procedural": false keeps the pet on the ground')
-            listed = {v.get("id", "").lower(): v for v in s.get("variants", [])}
-            for vid, v in listed.items():
-                self.check_fields(f"pet.json {label(state, vid)}", v, fields["VariantSpec"])
-                if vid not in variants:
-                    self.errors.append(f"pet.json {label(state, vid)}: has settings but no frames")
+            listed = {}
+            for v in s.get("variants", []):
+                if "id" not in v:
+                    self.errors.append(f'pet.json {state}: a variant has no "id" - the engine refuses the whole pack')
+                    continue
+                self.check_fields(f"pet.json {label(state, str(v['id']))}", v, fields["VariantSpec"])
+                if "id" in v:
+                    listed[v["id"].lower()] = v
+            for vid in listed.keys() - variants.keys():
+                self.errors.append(f"pet.json {label(state, vid)}: has settings but no frames")
             for vid, files in variants.items():
                 self.check_counts(state, vid, s, listed.get(vid, {}), len(files))
 
-    def check_fields(self, where: str, spec: dict, known: set[str]) -> None:
-        for name, value in spec.items():
+    def check_fields(self, where: str, spec: dict, known: dict[str, str]) -> None:
+        """Reports what the engine cannot read and drops the wrong types, so the checks after this can rely on them."""
+        for name, value in list(spec.items()):
             if name not in known:
                 self.errors.append(f'{where}: the engine does not read "{name}" (misspelled, or not a setting)')
-            elif name in FIELD_TYPES and not is_type(value, FIELD_TYPES[name]):
-                self.errors.append(f'{where}: "{name}" must be {FIELD_TYPES[name]}, not {value!r}')
-            elif name == "durations" and not all(is_type(d, INTEGER) for d in value):
-                self.errors.append(f'{where}: every one of "durations" must be {INTEGER} (milliseconds)')
+            elif wrong := type_error(value, known[name]):
+                self.errors.append(f'{where}: "{name}" must be {wrong}, not {value!r} - the engine refuses the whole pack')
+                del spec[name]
+            elif name == "states":
+                for state in [s for s, v in value.items() if not isinstance(v, dict)]:
+                    self.errors.append(f"{where} {state}: must be a group of settings, {{ ... }}")
+                    del value[state]
 
     def check_mouth(self) -> None:
         mouth = self.spec.get("mouth")
         if mouth is None:
             self.looks.append('no "mouth": snacks are eaten off the ground')
-        elif not (isinstance(mouth, list) and len(mouth) == 2 and all(is_type(v, NUMBER) for v in mouth)):
-            self.errors.append('"mouth" must be two numbers, [x, y]')
-        else:
-            for value, (axis, low, high) in zip(mouth, MOUTH_RANGES):
-                if not low <= value <= high:
-                    self.errors.append(f'"mouth" {axis} is {value}, outside {low} to {high}')
+            return
+        for value, (axis, low, high) in zip(mouth, MOUTH_RANGES):
+            if not low <= value <= high:
+                self.errors.append(f'"mouth" {axis} is {value}, outside {low} to {high}')
 
     def check_counts(self, state: str, variant: str, s: dict, v: dict, count: int) -> None:
         where = f"pet.json {label(state, variant)}"
@@ -196,8 +237,9 @@ class Pack:
     def ratio(self, state: str, variant: str, defaults: dict[str, float]) -> float:
         s = self.spec.get("states", {}).get(state, {})
         own = next((v for v in s.get("variants", []) if v.get("id", "").lower() == variant), {})
-        value = own.get("heightRatio", s.get("heightRatio", defaults.get(state, 1.0)))
-        return value if is_type(value, NUMBER) else 1.0
+        value = own.get("heightRatio")
+        value = s.get("heightRatio") if value is None else value
+        return defaults.get(state, 1.0) if value is None else value
 
     def check_images(self) -> None:
         defaults = default_ratios()
@@ -225,7 +267,7 @@ class Pack:
         if (border > ALPHA_NOISE).mean() > BACKGROUND_OPAQUE:
             self.errors.append(f"{f.name}: the background is not transparent")
             return None
-        if not (a >= ALPHA_NOISE).any():
+        if not (a > ALPHA_NOISE).any():
             self.errors.append(f"{f.name}: empty picture")
             return None
         im = trimmed(f)

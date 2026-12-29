@@ -32,7 +32,7 @@ def main(pet: Path, x: float, y: float, frame: str) -> None:
 
     path = pet / "frames" / f"{frame}.png"
     alpha = Image.open(path).convert("RGBA").getchannel("A")
-    left, top, right, bottom = alpha.point(lambda a: 255 if a >= ALPHA_NOISE else 0).getbbox()
+    left, top, right, bottom = alpha.point(lambda a: 255 if a > ALPHA_NOISE else 0).getbbox()
     if not (left <= x <= right and top <= y <= bottom):
         print(f"note: {x:g},{y:g} is outside the character ({left},{top} to {right},{bottom})", file=sys.stderr)
     im, idle = trimmed(path), trimmed(pet / "frames" / "idle_01.png")

@@ -28,9 +28,22 @@ TOP_LINE = (255, 255, 255, 110)
 GROUND_LINE = (20, 24, 34, 255)
 CROSS = (230, 0, 0, 255)
 CROSS_RIM = (255, 255, 255, 255)
-# Same as ALPHA_NOISE in crates/petcore/src/sprites.rs: fainter pixels do not count as the character.
-ALPHA_NOISE = 12
-STATES_RS = Path(__file__).resolve().parents[2] / "crates/petkit/src/states.rs"
+ROOT = Path(__file__).resolve().parents[2]
+STATES_RS = ROOT / "crates/petkit/src/states.rs"
+SPRITES_RS = ROOT / "crates/petcore/src/sprites.rs"
+
+
+def engine_alpha(name: str) -> int:
+    """The engine's own limit, read from its source so there is no second copy to keep up to date."""
+    found = re.search(rf"^const {name}: u8 = (\d+);", SPRITES_RS.read_text(encoding="utf-8"), re.M)
+    if not found:
+        sys.exit(f"no {name} found in {SPRITES_RS}")
+    return int(found[1])
+
+
+# Pixels this faint or fainter do not count as the character; this solid or more count as fully solid.
+ALPHA_NOISE = engine_alpha("ALPHA_NOISE")
+ALPHA_SOLID = engine_alpha("ALPHA_SOLID")
 
 
 def default_ratios() -> dict[str, float]:
@@ -41,16 +54,23 @@ def default_ratios() -> dict[str, float]:
     return {name.lower(): float(ratio) for name, ratio in rows}
 
 
+def clean_alpha(a: int) -> int:
+    return 0 if a <= ALPHA_NOISE else 255 if a >= ALPHA_SOLID else a
+
+
 def trimmed(path: Path) -> Image.Image:
+    """Haze cleared, then cut to the character: clean_and_bound in the engine's sprites.rs."""
     im = Image.open(path).convert("RGBA")
-    box = im.getchannel("A").point(lambda a: 255 if a >= ALPHA_NOISE else 0).getbbox()
-    return im.crop(box)
+    im.putalpha(im.getchannel("A").point([clean_alpha(a) for a in range(256)]))
+    return im.crop(im.getchannel("A").getbbox())
 
 
 def center_x(im: Image.Image) -> float:
     """Opacity-weighted middle: the engine lines frames up on this, not on the middle of the box."""
-    columns = list(im.getchannel("A").resize((im.width, 1), Image.BOX).tobytes())
-    return sum(x * a for x, a in enumerate(columns)) / sum(columns)
+    alpha, w = im.getchannel("A").tobytes(), im.width
+    columns = [sum(alpha[x::w]) for x in range(w)]
+    # Half a pixel more: the middle of a pixel, not its left edge (the engine does the same).
+    return sum(x * a for x, a in enumerate(columns)) / sum(columns) + 0.5
 
 
 def main(pet: Path, out: Path) -> None:
