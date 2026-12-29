@@ -299,8 +299,9 @@ const MENU_REMINDERS: u32 = 39;
 /// 桌寵選單：「不擋路」那一層（本身點不了，滑上去展開隱藏、穿透、透明度）。
 const MENU_UNBLOCK: u32 = 40;
 const MENU_CLICK_THROUGH: u32 = 41;
+const MENU_PIN_QUICK_SAVE: u32 = 42;
 /// 透明度那幾檔：`MENU_OPACITY_BASE` 加上在 `PET_OPACITY_CHOICES` 的位置。
-const MENU_OPACITY_BASE: u32 = 42;
+const MENU_OPACITY_BASE: u32 = 43;
 /// 活潑程度那幾檔：`MENU_ACTIVITY_BASE` 加上在 `Activity::CHOICES` 的位置。
 const MENU_ACTIVITY_BASE: u32 = MENU_OPACITY_BASE + PET_OPACITY_CHOICES.len() as u32;
 /// 「隱藏桌寵」右邊寫的：藏起來之後去哪叫回來（托盤圖示的選單第一格是「顯示桌寵」）。

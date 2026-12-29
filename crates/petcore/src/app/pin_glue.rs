@@ -369,10 +369,7 @@ impl App {
                 vk: VK_S,
                 ctrl: true,
                 shift: true,
-            } => {
-                let image = self.pins[i].image().clone();
-                self.quick_save(&image);
-            }
+            } => self.quick_save_pin(i),
             PinInput::Key {
                 vk: VK_S,
                 ctrl: true,
@@ -415,6 +412,12 @@ impl App {
         self.menu = None;
         let mut entries = vec![
             Item::keyed(MENU_PIN_COPY, "複製", Icon::Copy, Some("Ctrl+C".into())),
+            Item::keyed(
+                MENU_PIN_QUICK_SAVE,
+                "快速存檔",
+                Icon::Download,
+                Some("Ctrl+Shift+S".into()),
+            ),
             Item::keyed(MENU_PIN_SAVE, "存檔…", Icon::Save, Some("Ctrl+S".into())),
             Item::entry(MENU_PIN_EDIT, "畫重點", Icon::Pencil),
             Item::keyed(MENU_PIN_CLOSE, "收掉", Icon::Close, Some("Esc".into())),
@@ -482,6 +485,7 @@ impl App {
         let index = target.and_then(|h| self.pins.iter().position(|p| p.hwnd().0 as isize == h));
         match (id, index) {
             (MENU_PIN_COPY, Some(i)) => self.copy_pin(i),
+            (MENU_PIN_QUICK_SAVE, Some(i)) => self.quick_save_pin(i),
             (MENU_PIN_SAVE, Some(i)) => self.save_pin(i),
             (MENU_PIN_CLOSE, Some(i)) => {
                 self.pins.remove(i);
@@ -540,9 +544,9 @@ impl App {
             }
             (MENU_SHOW_PINS, _) => self.show_pins(),
             (
-                MENU_PIN_COPY | MENU_PIN_SAVE | MENU_PIN_CLOSE | MENU_PIN_THUMB | MENU_PIN_LEFT
-                | MENU_PIN_RIGHT | MENU_PIN_MIRROR | MENU_PIN_UPSIDE | MENU_PIN_THROUGH
-                | MENU_PIN_EDIT,
+                MENU_PIN_COPY | MENU_PIN_QUICK_SAVE | MENU_PIN_SAVE | MENU_PIN_CLOSE
+                | MENU_PIN_THUMB | MENU_PIN_LEFT | MENU_PIN_RIGHT | MENU_PIN_MIRROR
+                | MENU_PIN_UPSIDE | MENU_PIN_THROUGH | MENU_PIN_EDIT,
                 None,
             ) => {}
             _ => return false,
@@ -553,6 +557,11 @@ impl App {
     fn copy_pin(&mut self, i: usize) {
         let image = self.pins[i].image().clone();
         self.copy_snip(&image);
+    }
+
+    fn quick_save_pin(&mut self, i: usize) {
+        let image = self.pins[i].image().clone();
+        self.quick_save(&image);
     }
 
     fn save_pin(&mut self, i: usize) {

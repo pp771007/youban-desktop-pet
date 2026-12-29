@@ -1150,6 +1150,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
     // 釘圖的右鍵選單：右邊寫著快捷鍵。
     let pin = vec![
         Item::keyed(40, "複製", Icon::Copy, Some("Ctrl+C".into())),
+        Item::keyed(52, "快速存檔", Icon::Download, Some("Ctrl+Shift+S".into())),
         Item::keyed(41, "存檔…", Icon::Save, Some("Ctrl+S".into())),
         Item::entry(51, "畫重點", Icon::Pencil),
         Item::keyed(42, "收掉", Icon::Close, Some("Esc".into())),
