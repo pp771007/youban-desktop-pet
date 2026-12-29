@@ -577,14 +577,14 @@ fn render_pins(
             crop(280, 100, 420, 220),
             (380.0, 40.0),
             false,
-            Some(PinButton::QuickSave),
+            Some(PinButton::Copy),
             None,
         ),
         (
             crop(280, 100, 350, 200),
             (540.0, 40.0),
             false,
-            Some(PinButton::Copy),
+            Some(PinButton::Save),
             None,
         ),
         (

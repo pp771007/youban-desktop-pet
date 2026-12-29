@@ -99,12 +99,12 @@ const BUTTONS: [PinButton; 12] = [
 
 /// 圖越寬放越多，常用的先放；同一格的（左右轉、左右上下翻）一起出現。
 const GROWTH: [&[PinButton]; 10] = [
-    &[PinButton::Copy],
-    &[PinButton::Close],
-    &[PinButton::QuickSave],
-    &[PinButton::Edit],
-    &[PinButton::Zoom],
     &[PinButton::Save],
+    &[PinButton::Close],
+    &[PinButton::Copy],
+    &[PinButton::QuickSave],
+    &[PinButton::Zoom],
+    &[PinButton::Edit],
     &[PinButton::Thumb],
     &[PinButton::Left, PinButton::Right],
     &[PinButton::Mirror, PinButton::Upside],
@@ -117,7 +117,7 @@ impl PinButton {
             PinButton::Zoom => ("還原", Some("中鍵")),
             PinButton::Copy => ("複製", Some("Ctrl+C")),
             PinButton::QuickSave => ("快速存檔", Some("Ctrl+Shift+S")),
-            PinButton::Save => ("選地方存檔", Some("Ctrl+S")),
+            PinButton::Save => ("存檔", Some("Ctrl+S")),
             PinButton::Edit => ("畫重點", None),
             PinButton::Thumb => ("縮成小圖", Some("Shift+雙擊")),
             PinButton::Left => ("左轉", None),
