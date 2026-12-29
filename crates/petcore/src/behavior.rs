@@ -2,9 +2,12 @@
 //!
 //! 座標一律是螢幕實體像素，`(x, y)` 是腳底中心點。
 //! 所有動作都先用「引擎墊底效果」做（只有一張站姿圖也能動）；桌寵包補上同名狀態的圖之後自動改用圖。
+//! 桌寵包規範列出的那些動作，幅度與時間在 `motion.rs`。
 
 use petkit::config::Activity;
 use petkit::states;
+
+use crate::motion::*;
 
 /// 拖曳要移動超過這麼多（DIP）才算拖，以內算點一下（點心和球也用同一個）。
 pub const DRAG_THRESHOLD_DIP: f32 = 4.0;
@@ -15,7 +18,6 @@ const WALL_BOUNCE: f32 = 0.55;
 const AIR_DRAG: f32 = 0.6;
 /// 飛行中依水平速度微微翻滾（度／每 DIP/秒）。
 const TUMBLE_DEG_PER_SPEED: f32 = 0.012;
-const MAX_TUMBLE_DEG: f32 = 22.0;
 /// 腳底離平台（視窗頂端）這麼近就算站在上面。
 const PLATFORM_SNAP_PX: f32 = 3.0;
 /// 身體跟禁止範圍重疊超過這麼多像素才算碰到（貼著邊站、爬邊時不算）。
@@ -36,9 +38,6 @@ const WINDOW_CLIMB_CHANCE: f32 = 0.3;
 const WINDOW_CLIMB_CHANCE_LIVELY: f32 = 0.5;
 /// 爬上視窗後走多遠（視窗頂端可走寬度的幾成）。
 const WINDOW_TOP_WALK_FRACTION: (f32, f32) = (0.2, 0.6);
-/// 爬牆速度是走路速度的幾倍。
-/// 爬牆速度是走路速度的幾倍（動畫預覽看過：太慢會很拖沓）。
-const CLIMB_SPEED_MUL: f32 = 1.6;
 /// 爬牆最低爬到離地幾個身高（被滑鼠引去爬時，滑鼠要比這裡高）。
 const CLIMB_MIN_RISE_HEIGHTS: f32 = 1.0;
 /// 自己去爬牆時爬到離地幾個身高（範圍內隨機，頂端照樣要在螢幕頂往下一個身高以內）。
@@ -57,39 +56,13 @@ const IDLE_SECS: (f32, f32) = (2.5, 6.0);
 const IDLE_SECS_LIVELY: (f32, f32) = (1.5, 4.0);
 const IDLE_SECS_CALM: (f32, f32) = (4.0, 9.0);
 const WALK_SECS: (f32, f32) = (2.0, 6.0);
-/// 散步速度的隨機倍率；偶爾小跑步。
-const WALK_SPEED_MUL: (f32, f32) = (0.7, 1.3);
+/// 散步時偶爾小跑步的機率。
 const RUN_CHANCE: f32 = 0.15;
 const RUN_CHANCE_LIVELY: f32 = 0.3;
-const RUN_SPEED_MUL: f32 = 1.9;
-/// 每秒踏幾步（小跑步時跟著速度加快）。
-const STEPS_PER_SEC: f32 = 2.2;
-/// 落地：先壓扁、再微微彈高、最後停穩（阻尼彈簧），所以比單純壓扁長一點。
-const LAND_SECS: f32 = 0.45;
-const HAPPY_SECS: f32 = 0.8;
-const HOP_SECS: f32 = 0.55;
-/// 跳躍的三段比例：先蹲（預備動作）、空中、落地壓扁。
-const JUMP_CROUCH: f32 = 0.2;
-const JUMP_LAND: f32 = 0.18;
-/// 轉身：先壓窄、到一半換面、再撐回來，不要瞬間翻面。
-const TURN_SECS: f32 = 0.16;
 /// 走路起步加速、停步減速各花多久。
 const WALK_EASE_SECS: f32 = 0.3;
-/// 從牆上跳下前，最後這段時間身體往牆壓低（預備動作）。
-const LEAP_WINDUP_SECS: f32 = 0.25;
-const LOOK_SECS: f32 = 1.8;
-const STRETCH_SECS: f32 = 1.1;
-const DOZE_SECS: f32 = 2.6;
-const YAWN_SECS: f32 = 1.6;
 /// 坐下來休息多久（秒，隨機範圍）。
 const SIT_SECS: (f32, f32) = (6.0, 14.0);
-/// 待機時每隔這麼久眨一次眼，每次閉眼這麼久。
-const BLINK_EVERY_SECS: f32 = 3.7;
-const BLINK_SECS: f32 = 0.14;
-const PETTED_SECS: f32 = 1.4;
-/// 講話時身體一上一下的頻率（次／秒）與幅度。
-const TALK_BOB_HZ: f32 = 2.4;
-const TALK_BOB: f32 = 0.025;
 /// 轉圈圈：花多久、轉幾圈、順便跳多高（以身高計）。
 const SPIN_SECS: f32 = 0.9;
 const SPIN_TURNS: f32 = 2.0;
@@ -115,33 +88,27 @@ const TEASE_STEP_HEIGHTS: f32 = 0.05;
 /// 引誘爬牆：滑鼠貼著螢幕邊或視窗側邊（這麼多個身高以內）快速晃，牠就跑過去沿著那條邊爬上去。
 /// 怎樣算晃、離多遠注意得到都跟逗牠一樣（`TEASE_*`），只是牆是直的，上下晃也算。
 const LURE_EDGE_HEIGHTS: f32 = 0.5;
-const CHASE_SPEED_MUL: f32 = 2.4;
 const CHASE_SECS: f32 = 6.0;
 /// 追到離滑鼠這麼近（以身高計）就撲上去。
 const POUNCE_RANGE_HEIGHTS: f32 = 0.6;
-const POUNCE_SECS: f32 = 0.7;
-const POUNCE_HEIGHT: f32 = 0.55;
 const POUNCE_SPEED_HEIGHTS: f32 = 1.2;
 /// 聞紙條：往前低頭幾度、每秒抽幾下鼻子、每下多低頭幾度、身體壓多少。
 const SNIFF_LEAN_DEG: f32 = 7.0;
 const SNIFF_HZ: f32 = 3.0;
 const SNIFF_BOB_DEG: f32 = 3.0;
 const SNIFF_SQUASH: f32 = 0.03;
-/// 去拿點心／球：搆得到的距離（以身高計）、跑多快、吃多久。
+/// 去拿點心／球：搆得到的距離（以身高計）。
 const FETCH_REACH_HEIGHTS: f32 = 0.45;
-const FETCH_SPEED_MUL: f32 = 2.0;
 /// 東西跟牠差這麼多個身高以內算「同一層」（地面或同一個視窗頂）。
 const FETCH_SAME_LEVEL_HEIGHTS: f32 = 0.6;
 /// 東西落在搆不到的地方：放棄後這段時間不再理它。
 const FETCH_IGNORE_SECS: f64 = 20.0;
-const EAT_SECS: f32 = 2.2;
 /// 自己的便當：一整份，吃久一點。
 const MEAL_EAT_SECS: f32 = 6.0;
 /// 追小蟲：一次最多追多久、撲完喘口氣多久、追不到放棄後多久不追（秒）。
 const CRITTER_CHASE_SECS: f32 = 8.0;
 const CRITTER_BREATH_SECS: f64 = 2.5;
 const CRITTER_GIVE_UP_SECS: f64 = 6.0;
-const EAT_BITES_PER_SEC: f32 = 3.0;
 /// 甩：這段時間內被甩這麼多次（放手時快過這個速度，DIP/秒），落地後頭暈。
 const DIZZY_THROW_SPEED_DIP: f32 = 1200.0;
 const DIZZY_THROWS: usize = 3;
@@ -152,10 +119,7 @@ const SHAKE_OFF_REVERSALS: usize = 4;
 const SHAKE_OFF_STEP_HEIGHTS: f32 = 0.5;
 /// 被甩下來時先往上彈多高（以身高計），再往甩的方向飛出去（速度同 `DIZZY_THROW_SPEED_DIP`，剛好算用力甩）。
 const SHAKE_OFF_HOP_HEIGHTS: f32 = 1.0;
-/// 頭暈多久、搖晃的角度與頻率；中途再冒一次螺旋（螺旋特效本身只播 1.8 秒）。
-const DIZZY_SECS: f32 = 3.4;
-const DIZZY_SWAY_DEG: f32 = 11.0;
-const DIZZY_SWAY_HZ: f32 = 0.9;
+/// 頭暈中途再冒一次螺旋（螺旋特效本身只播 1.8 秒）。
 const DIZZY_RESPIN_SECS: f32 = 1.6;
 /// 睡著後，系統閒置時間小於這個就醒來（= 使用者剛碰了滑鼠鍵盤）。
 const WAKE_INPUT_SECS: f32 = 1.0;
@@ -168,8 +132,6 @@ const FOCUS_ASLEEP_FROM: f32 = 0.7;
 const FOCUS_DROWSY_MUL: f32 = 4.0;
 /// 專注中被點醒之後，過多久才會再睡回去。
 const FOCUS_REWAKE_SECS: f64 = 30.0;
-const DRAG_MAX_ANGLE: f32 = 28.0;
-const NOTIFY_CYCLE_SECS: f32 = 1.6;
 /// 拖曳時鐘擺：水平速度換算成目標角度的係數、彈簧與阻尼。
 const DRAG_ANGLE_PER_SPEED: f32 = 0.025;
 const DRAG_SPRING: f32 = 60.0;
@@ -184,7 +146,6 @@ const PET_WINDOW_SECS: f64 = 1.2;
 const PET_MIN_STEP_PX: f32 = 2.0;
 /// 滑鼠在這麼多個桌寵身高以內，桌寵會轉頭看它。
 const LOOK_AT_CURSOR_HEIGHTS: f32 = 2.5;
-const LEAN_DEG: f32 = 3.0;
 
 /// 走到視窗邊緣、前面有別的視窗頂端（距離都以身寬、高度以身高計）：
 /// 縫比 `STEP_OVER_GAP_WIDTHS` 窄（而且兩邊差不多高）直接走過去，身體跨得過去；
@@ -203,9 +164,6 @@ const LEAP_MISS_HALF_WIDTHS: f32 = 0.4;
 const LEAP_APEX_HEIGHTS: f32 = 0.35;
 /// 落點離對面邊緣往內多少（半個身寬的幾倍）：整個身體落在上面。
 const LEAP_LAND_INSET_HALF_WIDTHS: f32 = 1.0;
-/// 起跳前蹲多久（預備動作）。
-const LEAP_CROUCH_SECS: f32 = 0.18;
-const LEAP_CROUCH_SQUASH: f32 = 0.12;
 
 const FPS_ACTIVE: u32 = 60;
 const FPS_IDLE: u32 = 30;
@@ -1098,7 +1056,7 @@ impl Pet {
 
     /// 撲一下往前跳多遠（實體像素）：起跳到落地之間照 `POUNCE_SPEED_HEIGHTS` 前進。
     pub fn pounce_distance(pet_height: f32) -> f32 {
-        POUNCE_SPEED_HEIGHTS * pet_height * POUNCE_SECS * (1.0 - JUMP_CROUCH - JUMP_LAND)
+        POUNCE_SPEED_HEIGHTS * pet_height * POUNCE.secs * (1.0 - JUMP_CROUCH - JUMP_LAND)
     }
 
     /// 這一層能走的左右範圍（腳底中心點）。
@@ -1688,7 +1646,7 @@ impl Pet {
                             if critter {
                                 self.happen(Happening::Pounced);
                                 self.ignore_critter_until =
-                                    now + POUNCE_SECS as f64 + CRITTER_BREATH_SECS;
+                                    now + POUNCE.secs as f64 + CRITTER_BREATH_SECS;
                             }
                             self.set_mode(Mode::Pounce { dir }, now);
                         } else {
@@ -1769,7 +1727,7 @@ impl Pet {
                 }
             }
             Mode::Pounce { dir } => {
-                let p = t / POUNCE_SECS;
+                let p = t / POUNCE.secs;
                 if (JUMP_CROUCH..1.0 - JUMP_LAND).contains(&p) {
                     let (lo, hi) = walk_bounds(env);
                     self.slide_to(
@@ -1778,7 +1736,7 @@ impl Pet {
                     );
                 }
                 self.stand(env, now);
-                if matches!(self.mode, Mode::Pounce { .. }) && t >= POUNCE_SECS {
+                if matches!(self.mode, Mode::Pounce { .. }) && t >= POUNCE.secs {
                     self.emote(Emote::Hearts);
                     self.set_idle(now);
                 }
@@ -1821,12 +1779,12 @@ impl Pet {
                     self.finish_after(t, DIZZY_SECS, now);
                 }
             }
-            Mode::Happy => self.finish_after(t, HAPPY_SECS, now),
+            Mode::Happy => self.finish_after(t, HAPPY.secs, now),
             Mode::Petted => self.finish_after(t, PETTED_SECS, now),
             Mode::Hop | Mode::Look | Mode::Stretch | Mode::Doze | Mode::Yawn => {
                 self.stand(env, now);
                 let secs = match self.mode {
-                    Mode::Hop => HOP_SECS,
+                    Mode::Hop => HOP.secs,
                     Mode::Look => LOOK_SECS,
                     Mode::Stretch => STRETCH_SECS,
                     Mode::Yawn => YAWN_SECS,
@@ -1835,7 +1793,7 @@ impl Pet {
                 if matches!(self.mode, Mode::Look) {
                     // 張望：到一半看另一邊，再轉回來。
                     let p = t / LOOK_SECS;
-                    let away = (0.35..0.75).contains(&p);
+                    let away = (LOOK_AWAY.0..LOOK_AWAY.1).contains(&p);
                     self.facing_left = self.look_origin_left != away;
                 }
                 if self.should_sleep(env) {
@@ -2043,9 +2001,7 @@ impl Pet {
         };
         match self.mode {
             Mode::Idle { .. } | Mode::Fetch { stepping: false } | Mode::Script(Act::Await) => {
-                let b = (tau * t / 3.0).sin();
-                pose.scale_y = 1.0 + 0.015 * b;
-                pose.scale_x = 1.0 - 0.008 * b;
+                breathe(&mut pose, t, &IDLE_BREATH);
                 pose.rotation_deg = self.lean;
                 if t % BLINK_EVERY_SECS >= BLINK_EVERY_SECS - BLINK_SECS {
                     pose.state = states::BLINK;
@@ -2114,22 +2070,24 @@ impl Pet {
             }
             Mode::Chase { .. } | Mode::Lured { .. } => {
                 let step = STEPS_PER_SEC * CHASE_SPEED_MUL;
-                pose.lift = -0.08 * (pi * t * step).sin().abs();
-                pose.rotation_deg = 4.0 * (pi * t * step).sin();
+                pose.lift = -CHASE_STEP.lift * (pi * t * step).sin().abs();
+                pose.rotation_deg = CHASE_STEP.sway_deg * (pi * t * step).sin();
             }
-            Mode::Pounce { .. } => jump_pose(&mut pose, t / POUNCE_SECS, POUNCE_HEIGHT, 0.14),
+            Mode::Pounce { .. } => jump_pose(&mut pose, t / POUNCE.secs, &POUNCE),
             Mode::Crouch { .. } => {
                 let s = (std::f32::consts::FRAC_PI_2 * (t / LEAP_CROUCH_SECS).min(1.0)).sin();
                 pose.scale_y = 1.0 - LEAP_CROUCH_SQUASH * s;
-                pose.scale_x = 1.0 + LEAP_CROUCH_SQUASH * 0.7 * s;
+                pose.scale_x = 1.0 + LEAP_CROUCH_SQUASH * WIDTH_PER_SQUASH * s;
             }
             Mode::Dizzy { .. } => {
                 // 站不穩：以腳為軸左右大幅搖晃，快結束時慢慢站穩。
-                let settle = (1.0 - (t / DIZZY_SECS - 0.75) / 0.25).clamp(0.0, 1.0);
+                let settle = (1.0
+                    - (t / DIZZY_SECS - DIZZY_SETTLE_FROM) / (1.0 - DIZZY_SETTLE_FROM))
+                    .clamp(0.0, 1.0);
                 let sway = (std::f32::consts::TAU * DIZZY_SWAY_HZ * t).sin();
                 pose.rotation_deg = DIZZY_SWAY_DEG * sway * settle;
-                pose.scale_y = 1.0 - 0.03 * sway.abs() * settle;
-                pose.lift = -0.02
+                pose.scale_y = 1.0 - DIZZY_SQUASH * sway.abs() * settle;
+                pose.lift = -DIZZY_LIFT
                     * (std::f32::consts::TAU * DIZZY_SWAY_HZ * 2.0 * t)
                         .sin()
                         .abs()
@@ -2137,8 +2095,8 @@ impl Pet {
             }
             Mode::Fetch { stepping: true } | Mode::Script(Act::Approach { .. }) => {
                 let step = STEPS_PER_SEC * FETCH_SPEED_MUL;
-                pose.lift = -0.07 * (pi * t * step).sin().abs();
-                pose.rotation_deg = 3.5 * (pi * t * step).sin();
+                pose.lift = -FETCH_STEP.lift * (pi * t * step).sin().abs();
+                pose.rotation_deg = FETCH_STEP.sway_deg * (pi * t * step).sin();
             }
             Mode::Script(Act::Sniff { .. }) => {
                 // 低頭往前湊，鼻子一抽一抽。
@@ -2150,113 +2108,111 @@ impl Pet {
             Mode::Eat => {
                 // 一口一口咬：身體一壓一壓。不往前傾 —— 點心叼在嘴邊（`Pet::eating`），傾斜會讓嘴離開點心。
                 let bite = (pi * t * EAT_BITES_PER_SEC).sin().abs();
-                pose.scale_y = 1.0 - 0.05 * bite;
-                pose.scale_x = 1.0 + 0.03 * bite;
+                pose.scale_y = 1.0 - EAT_SQUASH.1 * bite;
+                pose.scale_x = 1.0 + EAT_SQUASH.0 * bite;
             }
             Mode::Talk { .. } => {
                 // 講話：身體隨著說話節奏輕輕一上一下。
                 let b = (pi * t * TALK_BOB_HZ).sin().abs();
                 pose.scale_y = 1.0 + TALK_BOB * b;
-                pose.scale_x = 1.0 - TALK_BOB * 0.5 * b;
+                pose.scale_x = 1.0 - TALK_BOB * TALK_WIDTH_PER_BOB * b;
                 pose.rotation_deg = self.lean;
             }
             Mode::Sit { .. } => {
                 // 坐著呼吸比站著慢。
-                let b = (tau * t / 4.0).sin();
-                pose.scale_y = 1.0 + 0.012 * b;
-                pose.scale_x = 1.0 - 0.006 * b;
+                breathe(&mut pose, t, &SIT_BREATH);
             }
             Mode::Yawn => {
                 // 嘴巴張開時身體往上伸一點，結束時落回來。
                 let s = (pi * (t / YAWN_SECS).min(1.0)).sin();
-                pose.scale_y = 1.0 + 0.05 * s;
-                pose.scale_x = 1.0 - 0.025 * s;
+                pose.scale_y = 1.0 + YAWN_STRETCH.1 * s;
+                pose.scale_x = 1.0 - YAWN_STRETCH.0 * s;
             }
             Mode::Walk {
                 speed_mul, until, ..
             } => {
                 let step = STEPS_PER_SEC * speed_mul.max(1.0);
-                let bounce = if speed_mul >= RUN_SPEED_MUL {
-                    0.08
+                let gait = if speed_mul >= RUN_SPEED_MUL {
+                    RUN_STEP
                 } else {
-                    0.05
+                    WALK_STEP
                 };
                 // 起步、停步時步伐也跟著變小（緩入緩出）。
                 let ease = walk_ease(t, (until - now) as f32);
-                pose.lift = -bounce * ease * (pi * t * step).sin().abs();
-                pose.rotation_deg = 3.5 * ease * (pi * t * step).sin();
+                pose.lift = -gait.lift * ease * (pi * t * step).sin().abs();
+                pose.rotation_deg = gait.sway_deg * ease * (pi * t * step).sin();
             }
             Mode::Drag => {
                 pose.pivot = Pivot::Top;
                 pose.rotation_deg = self.drag_angle;
-                pose.scale_y = 1.05;
-                pose.scale_x = 0.97;
+                (pose.scale_x, pose.scale_y) = DRAG_SCALE;
             }
             Mode::Fall { vx, .. } => {
-                pose.scale_y = 1.08;
-                pose.scale_x = 0.94;
+                (pose.scale_x, pose.scale_y) = FALL_SCALE;
                 pose.rotation_deg = (vx * TUMBLE_DEG_PER_SPEED / self.px_per_dip_hint)
                     .clamp(-MAX_TUMBLE_DEG, MAX_TUMBLE_DEG);
             }
             Mode::Land => {
                 // 阻尼彈簧：一落地壓到最扁，接著彈過頭一點點，再停穩（跟隨動作）。
-                let decay = (-9.0 * t).exp();
-                let squash = 0.2 * decay * (tau * 2.6 * t).cos();
+                let decay = (-LAND_DECAY * t).exp();
+                let squash = LAND_SQUASH * decay * (tau * LAND_SPRING_HZ * t).cos();
                 pose.scale_y = 1.0 - squash;
-                pose.scale_x = 1.0 + squash * 0.7;
+                pose.scale_x = 1.0 + squash * WIDTH_PER_SQUASH;
             }
-            Mode::Happy => jump_pose(&mut pose, t / HAPPY_SECS, 0.35, 0.12),
-            Mode::Hop => jump_pose(&mut pose, t / HOP_SECS, 0.14, 0.09),
+            Mode::Happy => jump_pose(&mut pose, t / HAPPY.secs, &HAPPY),
+            Mode::Hop => jump_pose(&mut pose, t / HOP.secs, &HOP),
             Mode::Look => {
                 pose.rotation_deg = if pose.flip { -LEAN_DEG } else { LEAN_DEG };
             }
             Mode::Stretch => {
                 // 先往下蹲、再往上伸長、最後彈回來。
                 let p = (t / STRETCH_SECS).min(1.0);
-                let s = if p < 0.25 {
-                    -(pi * p / 0.25).sin() * 0.4
+                let s = if p < STRETCH_CROUCH {
+                    -(pi * p / STRETCH_CROUCH).sin() * STRETCH_CROUCH_DEPTH
                 } else {
-                    (pi * (p - 0.25) / 0.75).sin()
+                    (pi * (p - STRETCH_CROUCH) / (1.0 - STRETCH_CROUCH)).sin()
                 };
-                pose.scale_y = 1.0 + 0.09 * s;
-                pose.scale_x = 1.0 - 0.05 * s;
+                pose.scale_y = 1.0 + STRETCH.1 * s;
+                pose.scale_x = 1.0 - STRETCH.0 * s;
             }
             Mode::Doze => {
                 // 打瞌睡：頭慢慢往前點一下（前半段），後半段不動。
                 let nod = (pi * t / (DOZE_SECS / 2.0)).sin().max(0.0);
-                pose.rotation_deg = if pose.flip { -7.0 } else { 7.0 } * nod;
-                pose.scale_y = 1.0 - 0.03 * nod;
+                pose.rotation_deg = if pose.flip {
+                    -DOZE_NOD_DEG
+                } else {
+                    DOZE_NOD_DEG
+                } * nod;
+                pose.scale_y = 1.0 - DOZE_SQUASH * nod;
             }
             Mode::Petted => {
                 let p = (t / PETTED_SECS).min(1.0);
                 let fade = 1.0 - p;
-                pose.rotation_deg = 6.0 * (tau * t * 3.0).sin() * fade;
-                pose.scale_y = 1.0 + 0.04 * (tau * t * 3.0).cos().abs() * fade;
-                pose.lift = -0.03 * (tau * t * 3.0).sin().abs() * fade;
+                pose.rotation_deg = PETTED_SWAY_DEG * (tau * t * PETTED_SWAY_HZ).sin() * fade;
+                pose.scale_y = 1.0 + PETTED_STRETCH * (tau * t * PETTED_SWAY_HZ).cos().abs() * fade;
+                pose.lift = -PETTED_LIFT * (tau * t * PETTED_SWAY_HZ).sin().abs() * fade;
             }
             Mode::Sleep => {
-                let b = (tau * t / 4.5).sin();
-                pose.scale_y = 0.97 + 0.02 * b;
-                pose.scale_x = 1.0 - 0.01 * b;
+                breathe(&mut pose, t, &SLEEP_BREATH);
                 pose.zzz = Some(t);
             }
             Mode::Notify => {
-                // 跳兩下、停一下，重複；每一下都有蹲、跳、落地。
+                // 跳幾下、停一下，重複；每一下都有蹲、跳、落地。
                 let cycle = (t / NOTIFY_CYCLE_SECS).fract();
-                if cycle < 0.5 {
-                    jump_pose(&mut pose, (cycle * 4.0).fract(), 0.08, 0.06);
+                if cycle < NOTIFY_JUMPS / NOTIFY_BEATS {
+                    jump_pose(&mut pose, (cycle * NOTIFY_BEATS).fract(), &NOTIFY);
                 }
             }
             Mode::Climb { side, .. } | Mode::ClimbOver { side, .. } => {
                 pose.climb = Some(side);
-                pose.lift = -0.03 * (pi * t * STEPS_PER_SEC).sin().abs();
+                pose.lift = -CLIMB_STEP_AWAY * (pi * t * STEPS_PER_SEC).sin().abs();
             }
             Mode::Cling { side, until } => {
                 pose.climb = Some(side);
                 pose.still = true;
                 // 跳下來前先往牆壓低身體（預備動作）。
                 let windup = (1.0 - (until - now) as f32 / LEAP_WINDUP_SECS).clamp(0.0, 1.0);
-                pose.scale_y = 1.0 - 0.14 * windup * windup;
+                pose.scale_y = 1.0 - LEAP_WINDUP_SQUASH * windup * windup;
             }
             Mode::Slide { side, .. } => {
                 // 貼著牆滑：抓著牆的那一格不動。
@@ -2269,7 +2225,7 @@ impl Pet {
             if p < 1.0 && pose.climb.is_none() {
                 // 先壓窄、到一半換面、再撐回來。
                 pose.flip = if p < 0.5 { old_left } else { self.facing_left };
-                pose.scale_x *= (pi * p).cos().abs().max(0.15);
+                pose.scale_x *= (pi * p).cos().abs().max(TURN_MIN_WIDTH);
             }
         }
         pose
@@ -3231,23 +3187,31 @@ fn walk_ease(elapsed: f32, remaining: f32) -> f32 {
     (smooth(elapsed / WALK_EASE_SECS) * smooth(remaining / WALK_EASE_SECS)).max(0.05)
 }
 
+/// 呼吸：身體慢慢長高、縮回來，寬度反向變化。
+fn breathe(pose: &mut Pose, t: f32, breath: &Breath) {
+    let b = (std::f32::consts::TAU * t / breath.secs).sin();
+    pose.scale_y = breath.rest + breath.height * b;
+    pose.scale_x = 1.0 - breath.width * b;
+}
+
 /// 一次跳躍（`p` 0～1）：先蹲（預備動作）→ 起跳時拉長、到最高點恢復 → 落地壓扁。
 /// 寬度跟著高度反向變化，體積看起來不變（壓縮與伸展）。
-fn jump_pose(pose: &mut Pose, p: f32, height: f32, squash: f32) {
+fn jump_pose(pose: &mut Pose, p: f32, jump: &Jump) {
     use std::f32::consts::PI;
     let p = p.clamp(0.0, 1.0);
+    let squash = jump.squash;
     let air_end = 1.0 - JUMP_LAND;
     let scale_y = if p < JUMP_CROUCH {
         1.0 - squash * (PI / 2.0 * p / JUMP_CROUCH).sin()
     } else if p < air_end {
         let q = (p - JUMP_CROUCH) / (air_end - JUMP_CROUCH);
-        pose.lift = -height * (PI * q).sin();
-        1.0 + squash * 0.6 * (PI * q).cos().abs()
+        pose.lift = -jump.height * (PI * q).sin();
+        1.0 + squash * JUMP_STRETCH * (PI * q).cos().abs()
     } else {
         1.0 - squash * (PI * (p - air_end) / JUMP_LAND).sin()
     };
     pose.scale_y = scale_y;
-    pose.scale_x = 1.0 + (1.0 - scale_y) * 0.7;
+    pose.scale_x = 1.0 + (1.0 - scale_y) * WIDTH_PER_SQUASH;
 }
 
 /// 散步能走的左右範圍（腳底中心點）。

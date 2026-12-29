@@ -30,6 +30,7 @@ mod key_hook;
 mod logger;
 mod memwatch;
 mod modules;
+mod motion;
 mod music;
 mod paths;
 mod pet_fetch;
