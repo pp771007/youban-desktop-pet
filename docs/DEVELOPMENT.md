@@ -96,6 +96,9 @@ node crates/petsettings/ui-tests/shoot.mjs <out.png> --page snip --theme both  #
 target\debug\Youban.exe --soak 600                # 記憶體曲線要平
 ```
 
+調了動作的幅度或時間（`crates/petcore/src/motion.rs`），桌寵包規範 1.3 的表要跟著更新，不然 `cargo test` 不會過。
+Git Bash 跑 `YOUBAN_DESKTOP_PET_UPDATE_SPEC=1 cargo test -p petcore the_spec_lists` 會自動改好，看過 diff 再 commit。
+
 ## 排版
 
 Rust 程式用 `cargo fmt` 的預設排版（沒有 `rustfmt.toml`），commit 前跑一次。沒有自動檢查：放進發版流程的話，沒排好會讓推出去的版號發不出來。
