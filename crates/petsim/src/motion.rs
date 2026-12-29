@@ -195,7 +195,7 @@ mod tests {
     use super::*;
 
     const BEGIN: &str =
-        "<!-- 引擎數值：開始（由 crates/petcore/src/motion.rs 產生，不要手改） -->\n";
+        "<!-- 引擎數值：開始（由 crates/petsim/src/motion.rs 產生，不要手改） -->\n";
     const END: &str = "<!-- 引擎數值：結束 -->\n";
     /// 設了這個環境變數，測試就把規範裡的那一段換成最新的，而不是比對。
     const UPDATE_VAR: &str = "YOUBAN_DESKTOP_PET_UPDATE_SPEC";
@@ -502,7 +502,7 @@ mod tests {
         }
         assert!(
             current == wanted,
-            "docs/pet-pack-spec.md 1.3 is out of date: run\n  {UPDATE_VAR}=1 cargo test -p petcore the_spec_lists\nand commit the change. It should say:\n{wanted}"
+            "docs/pet-pack-spec.md 1.3 is out of date: run\n  {UPDATE_VAR}=1 cargo test -p petsim the_spec_lists\nand commit the change. It should say:\n{wanted}"
         );
     }
 }

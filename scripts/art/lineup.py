@@ -30,14 +30,14 @@ CROSS = (230, 0, 0, 255)
 CROSS_RIM = (255, 255, 255, 255)
 ROOT = Path(__file__).resolve().parents[2]
 STATES_RS = ROOT / "crates/petkit/src/states.rs"
-SPRITES_RS = ROOT / "crates/petcore/src/sprites.rs"
+SHEET_RS = ROOT / "crates/petsim/src/sheet.rs"
 
 
 def engine_alpha(name: str) -> int:
     """The engine's own limit, read from its source so there is no second copy to keep up to date."""
-    found = re.search(rf"^const {name}: u8 = (\d+);", SPRITES_RS.read_text(encoding="utf-8"), re.M)
+    found = re.search(rf"^const {name}: u8 = (\d+);", SHEET_RS.read_text(encoding="utf-8"), re.M)
     if not found:
-        sys.exit(f"no {name} found in {SPRITES_RS}")
+        sys.exit(f"no {name} found in {SHEET_RS}")
     return int(found[1])
 
 
@@ -59,7 +59,7 @@ def clean_alpha(a: int) -> int:
 
 
 def trimmed(path: Path) -> Image.Image:
-    """Haze cleared, then cut to the character: clean_and_bound in the engine's sprites.rs."""
+    """Haze cleared, then cut to the character: clean_and_bound in the engine's sheet.rs."""
     im = Image.open(path).convert("RGBA")
     im.putalpha(im.getchannel("A").point([clean_alpha(a) for a in range(256)]))
     return im.crop(im.getchannel("A").getbbox())

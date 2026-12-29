@@ -13,9 +13,12 @@ use windows::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow};
 use windows::core::{Interface, Result};
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::behavior::{Pivot, Pose};
-use crate::effects::{Anchor, EffectPainter, Effects, box_mask};
-use crate::sprites::Frame;
+use petsim::compose::{Op, ops};
+pub use petsim::compose::{Scene, anchor, mouth_point, window_size};
+use petsim::geom::{Affine, Vec2};
+
+use crate::behavior::Rect;
+use crate::effects::EffectPainter;
 
 pub const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.0,
@@ -23,6 +26,30 @@ pub const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F {
     b: 0.0,
     a: 0.0,
 };
+
+pub fn vector(p: Vec2) -> Vector2 {
+    Vector2 { X: p.x, Y: p.y }
+}
+
+pub fn rect(r: Rect) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
+}
+
+pub fn matrix(a: Affine) -> Matrix3x2 {
+    Matrix3x2 {
+        M11: a.m11,
+        M12: a.m12,
+        M21: a.m21,
+        M22: a.m22,
+        M31: a.dx,
+        M32: a.dy,
+    }
+}
 
 /// 全程式共用的繪圖與文字工廠。
 #[derive(Clone)]
@@ -192,22 +219,6 @@ pub fn present_layered(
     Ok(())
 }
 
-/// 這一格桌寵要畫什麼。
-pub struct Scene<'a> {
-    pub frame: &'a Frame,
-    pub pose: Pose,
-    /// `false` = 這組圖已經夠順，關掉引擎墊底效果（只保留左右翻轉）。
-    pub procedural: bool,
-    /// 站姿身高（實體像素），墊底效果的位移以它為單位。
-    pub base_height: f32,
-    /// 換桌寵的過場：0 = 縮成一點、1 = 正常大小。
-    pub appear: f32,
-    pub effects: &'a Effects,
-    pub now: f64,
-    /// 用的是這個狀態自己的圖（不是替代來的）。爬牆時有攀爬圖就照原樣畫，沒有就把走路圖轉 90 度。
-    pub own_frames: bool,
-}
-
 pub struct PetRenderer {
     pub canvas: Canvas,
     target: ID2D1RenderTarget,
@@ -225,241 +236,49 @@ impl PetRenderer {
     }
 
     /// `anchor` 是腳底在視窗裡的位置。
-    pub fn draw(&mut self, anchor: Vector2, scene: &Scene) -> Result<()> {
+    pub fn draw(&mut self, anchor: Vec2, bitmap: &ID2D1Bitmap, scene: &Scene) -> Result<()> {
+        self.draw_ops(bitmap, &ops(anchor, scene), scene.base_height)
+    }
+
+    /// 由後往前貼 `list`；`height` 是站姿身高（特效的圖照它解碼）。
+    pub fn draw_ops(&mut self, bitmap: &ID2D1Bitmap, list: &[Op], height: f32) -> Result<()> {
         let rt = &self.canvas.rt;
         unsafe {
             rt.BeginDraw();
             rt.Clear(Some(&TRANSPARENT));
-            let f = scene.frame;
-            let fx_anchor = effect_anchor(anchor, scene);
-            // 畫在桌寵後面的（撐的傘、紙箱的內壁）先畫。
-            let behind = self
-                .effects
-                .draw_behind(&self.target, scene.effects, scene.now, fx_anchor)
-                .and(self.effects.draw_box(
-                    &self.target,
-                    anchor,
-                    scene.base_height,
-                    scene.pose.box_alpha,
-                    false,
-                ));
-            // 站在地上時腳底對齊身體重心；貼在牆上時要的是外框邊緣碰到牆，所以用外框中心。
-            let left = if scene.pose.climb.is_some() {
-                anchor.X - f.width / 2.0
-            } else {
-                anchor.X - f.center_x
-            };
-            let dest = D2D_RECT_F {
-                left,
-                top: anchor.Y - f.height,
-                right: left + f.width,
-                bottom: anchor.Y,
-            };
-            // 分身：跟本尊同一張圖，左右各一隻、各自朝外，畫在本尊後面（合體時縮進本尊身體裡）。
-            if let Some(c) = scene.pose.clones {
-                for (side, lift) in [(-1.0f32, c.lift[0]), (1.0, c.lift[1])] {
-                    let face = Matrix3x2::scale_around(side * c.scale, c.scale, anchor);
-                    let place = Matrix3x2::translation(
-                        side * c.offset * scene.base_height,
-                        lift * scene.base_height,
-                    );
-                    rt.SetTransform(&(face * place));
-                    rt.DrawBitmap(
-                        &f.bitmap,
-                        Some(&dest),
-                        c.alpha.clamp(0.0, 1.0),
-                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                        None,
-                    );
-                }
-                rt.SetTransform(&Matrix3x2::identity());
-            }
-            let appear = Matrix3x2::scale_around(scene.appear, scene.appear, anchor);
-            let transform = match scene.pose.climb {
-                Some(side) => climb_transform(
-                    &scene.pose,
-                    side,
-                    scene.own_frames,
-                    anchor,
-                    f.width,
-                    scene.base_height,
-                ),
-                None => pose_transform(
-                    &scene.pose,
-                    scene.procedural,
-                    anchor,
-                    f.height,
-                    scene.base_height,
-                ),
-            };
-            // 在紙箱裡：分兩塊畫（`effects::BoxMask`）—— 箱口以上整隻照畫，箱口到箱底只畫在正面的左右範圍內，
-            // 箱底以下不畫。兩塊剛好接在箱口那條線上，不會有縫。
-            let clips: Vec<D2D_RECT_F> = if scene.pose.box_alpha > 0.0 {
-                let m = box_mask(anchor, scene.base_height, scene.pose.box_alpha);
-                let far = f32::MAX / 2.0;
-                vec![
-                    D2D_RECT_F {
-                        left: -far,
-                        top: -far,
-                        right: far,
-                        bottom: m.top,
-                    },
-                    D2D_RECT_F {
-                        left: m.left,
-                        top: m.top,
-                        right: m.right,
-                        bottom: m.floor,
-                    },
-                ]
-            } else {
-                Vec::new()
-            };
-            let draw_pet = |clip: Option<&D2D_RECT_F>| {
-                if let Some(c) = clip {
-                    rt.PushAxisAlignedClip(c, D2D1_ANTIALIAS_MODE_ALIASED);
-                }
-                rt.SetTransform(&(transform * appear));
-                rt.DrawBitmap(
-                    &f.bitmap,
-                    Some(&dest),
-                    scene.appear.clamp(0.0, 1.0),
-                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                    None,
-                );
-                rt.SetTransform(&Matrix3x2::identity());
-                if clip.is_some() {
-                    rt.PopAxisAlignedClip();
-                }
-            };
-            if clips.is_empty() {
-                draw_pet(None);
-            }
-            for c in &clips {
-                draw_pet(Some(c));
-            }
-            // 紙箱正面蓋住桌寵沉進去的身體。
-            let boxed = self.effects.draw_box(
-                &self.target,
-                anchor,
-                scene.base_height,
-                scene.pose.box_alpha,
-                true,
-            );
-            let zzz = match scene.pose.zzz {
-                Some(t) => self
-                    .effects
-                    .draw_zzz(&self.target, t, fx_anchor, (f.width, f.height)),
-                None => Ok(()),
-            };
-            let fx = self
-                .effects
-                .draw(&self.target, scene.effects, scene.now, fx_anchor);
-            let end = rt.EndDraw(None, None);
-            behind.and(boxed).and(zzz).and(fx).and(end)
         }
+        let mut drawn = Ok(());
+        for op in list {
+            let done = match op {
+                Op::Stamp(stamp) => self.effects.draw(&self.target, stamp, height),
+                Op::Pet {
+                    dest,
+                    transform,
+                    alpha,
+                    clip,
+                } => {
+                    unsafe {
+                        if let Some(c) = clip {
+                            rt.PushAxisAlignedClip(&rect(*c), D2D1_ANTIALIAS_MODE_ALIASED);
+                        }
+                        rt.SetTransform(&matrix(*transform));
+                        rt.DrawBitmap(
+                            bitmap,
+                            Some(&rect(*dest)),
+                            *alpha,
+                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                            None,
+                        );
+                        rt.SetTransform(&Matrix3x2::identity());
+                        if clip.is_some() {
+                            rt.PopAxisAlignedClip();
+                        }
+                    }
+                    Ok(())
+                }
+            };
+            drawn = drawn.and(done);
+        }
+        drawn.and(unsafe { rt.EndDraw(None, None) })
     }
-}
-
-/// 特效貼在桌寵身上的哪裡：頭頂跟著動作的伸縮、彈跳走。
-fn effect_anchor(anchor: Vector2, scene: &Scene) -> Anchor {
-    let f = scene.frame;
-    let (scale_y, lift) = if scene.procedural {
-        (scene.pose.scale_y, scene.pose.lift)
-    } else {
-        (1.0, 0.0)
-    };
-    let head = match scene.pose.climb {
-        // 轉 90 度貼在牆上時，頭在離牆一個身高的地方。
-        Some(side) if !scene.own_frames => Vector2 {
-            X: anchor.X - side * f.height,
-            Y: anchor.Y - f.width / 2.0,
-        },
-        _ => Vector2 {
-            X: anchor.X,
-            Y: anchor.Y - f.height * scale_y + lift * scene.base_height,
-        },
-    };
-    Anchor {
-        head,
-        feet: anchor,
-        height: scene.base_height,
-        facing_left: scene.pose.flip,
-    }
-}
-
-/// 貼在牆上：`side` -1 = 左牆、1 = 右牆，`anchor` 在牆線上。
-/// - 有攀爬圖：照原樣直立畫，臉朝牆、身體貼著牆的那一側（攀爬圖照規範面向右畫）。
-/// - 沒有：把走路圖以腳底為軸轉 90 度（頭朝離牆的方向、臉朝上），再往上挪半個寬度，
-///   整隻落在牆線的螢幕內側、腳底以上 —— 「把牆當地面」走上去。
-fn climb_transform(
-    pose: &Pose,
-    side: f32,
-    own_frames: bool,
-    anchor: Vector2,
-    width: f32,
-    base_height: f32,
-) -> Matrix3x2 {
-    // 爬的時候一步一步離牆一點點。
-    let away = -side * (-pose.lift) * base_height;
-    let flip = if side < 0.0 { -1.0 } else { 1.0 };
-    if own_frames {
-        let breathe = Matrix3x2::scale_around(flip, pose.scale_y, anchor);
-        return breathe * Matrix3x2::translation(-side * width / 2.0 + away, 0.0);
-    }
-    // 走路圖面向右：右牆逆時針轉 90 度後臉剛好朝上；左牆要先左右翻再順時針轉。
-    // 身體的縱軸轉 90 度後變成離牆的方向：scale_y 小於 1 = 往牆壓低。
-    let face_up = Matrix3x2::scale_around(flip, pose.scale_y, anchor);
-    let onto_wall = Matrix3x2::rotation_around(-side * 90.0, anchor);
-    face_up * onto_wall * Matrix3x2::translation(away, -width / 2.0)
-}
-
-/// 嘴巴在螢幕上的位置。`mouth` 是站姿圖上的比例（`pet.json`，照面向右量），`feet` 是腳底（桌寵的 x、y）。
-/// 跟 `pose_transform` 一樣跟著左右翻轉、伸縮、往上抬；不算旋轉（吃東西時不轉）。
-/// 用站姿圖量就好：其他動作的圖照規範跟站姿同一個身高、同一個構圖。
-pub fn mouth_point(
-    feet: (f32, f32),
-    pose: &Pose,
-    procedural: bool,
-    idle: &Frame,
-    base_height: f32,
-    (mx, my): (f32, f32),
-) -> (f32, f32) {
-    let flip = if pose.flip { -1.0 } else { 1.0 };
-    let (scale_x, scale_y, lift) = if procedural {
-        (pose.scale_x, pose.scale_y, pose.lift)
-    } else {
-        (1.0, 1.0, 0.0)
-    };
-    (
-        feet.0 + (mx * idle.width - idle.center_x) * scale_x * flip,
-        feet.1 - (1.0 - my) * idle.height * scale_y + lift * base_height,
-    )
-}
-
-fn pose_transform(
-    pose: &Pose,
-    procedural: bool,
-    anchor: Vector2,
-    height: f32,
-    base_height: f32,
-) -> Matrix3x2 {
-    let flip = if pose.flip { -1.0 } else { 1.0 };
-    if !procedural {
-        return Matrix3x2::scale_around(flip, 1.0, anchor);
-    }
-    let scale = Matrix3x2::scale_around(pose.scale_x * flip, pose.scale_y, anchor);
-    let pivot = match pose.pivot {
-        Pivot::Feet => anchor,
-        Pivot::Top => Vector2 {
-            X: anchor.X,
-            Y: anchor.Y - height * pose.scale_y,
-        },
-        Pivot::Center => Vector2 {
-            X: anchor.X,
-            Y: anchor.Y - height * pose.scale_y / 2.0,
-        },
-    };
-    let rotate = Matrix3x2::rotation_around(pose.rotation_deg, pivot);
-    let lift = Matrix3x2::translation(0.0, pose.lift * base_height);
-    scale * rotate * lift
 }

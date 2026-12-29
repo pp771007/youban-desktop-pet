@@ -144,24 +144,7 @@ fn shade(c: Rgba, amount: f32) -> Rgba {
     }
 }
 
-/// 三次貝茲緩動曲線（CSS `cubic-bezier` 同一種參數），`t` 0～1。
-pub fn ease([x1, y1, x2, y2]: [f32; 4], t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    // 用二分法從 x 反求參數 u，再算 y。
-    let bez = |a: f32, b: f32, u: f32| {
-        3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3)
-    };
-    let (mut lo, mut hi) = (0.0f32, 1.0f32);
-    for _ in 0..24 {
-        let mid = (lo + hi) / 2.0;
-        if bez(x1, x2, mid) < t {
-            lo = mid
-        } else {
-            hi = mid
-        }
-    }
-    bez(y1, y2, (lo + hi) / 2.0)
-}
+pub use petsim::easing::ease;
 
 #[cfg(test)]
 mod tests {

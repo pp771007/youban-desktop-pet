@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/petkit", "crates/petcore", "crates/petsettings"]
+members = ["crates/petkit", "crates/petsim", "crates/petcore","crates/petsettings"]
 
 [workspace.package]
 version = "0.31.0"

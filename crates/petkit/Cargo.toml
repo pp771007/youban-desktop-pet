@@ -15,7 +15,7 @@ zip.workspace = true
 chinese-lunisolar-calendar = { version = "0.2.5", default-features = false }
 
 # 送指令給核心（`ipc::send`）；機密資料存認證管理員（`secrets`）。
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
     "Win32_Foundation",

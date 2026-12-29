@@ -2462,6 +2462,7 @@ dependencies = [
  "chrono",
  "embed-resource",
  "petkit",
+ "petsim",
  "serde",
  "serde_json",
  "ureq",
@@ -2497,6 +2498,14 @@ dependencies = [
  "tauri",
  "tauri-build",
  "windows",
+]
+
+[[package]]
+name = "petsim"
+version = "0.31.0"
+dependencies = [
+ "petkit",
+ "serde_json",
 ]
 
 [[package]]

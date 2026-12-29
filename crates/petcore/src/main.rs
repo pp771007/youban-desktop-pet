@@ -2,10 +2,11 @@
 // log 都在 logs\petcore.log；命令列指令的輸出接管線時照樣拿得到。
 #![windows_subsystem = "windows"]
 
+use petsim::behavior;
+
 mod app;
 mod area_editor;
 mod autostart;
-mod behavior;
 mod bubble;
 mod card_stack;
 mod chatter;
@@ -30,7 +31,6 @@ mod key_hook;
 mod logger;
 mod memwatch;
 mod modules;
-mod motion;
 mod music;
 mod paths;
 mod pet_fetch;

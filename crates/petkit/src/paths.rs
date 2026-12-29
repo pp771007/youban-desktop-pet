@@ -165,7 +165,13 @@ pub fn pets_dir() -> Option<PathBuf> {
 /// 快速存檔沒設資料夾時，存在圖片資料夾底下的這個資料夾。
 pub const QUICK_SAVE_DIR: &str = "柚伴截圖";
 
+#[cfg(not(windows))]
+pub fn pictures_dir() -> Option<PathBuf> {
+    None
+}
+
 /// 使用者的圖片資料夾（在檔案總管搬過位置的話是新位置）。
+#[cfg(windows)]
 pub fn pictures_dir() -> Option<PathBuf> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};

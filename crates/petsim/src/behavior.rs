@@ -3224,41 +3224,44 @@ fn walk_bounds(env: &Env) -> (f32, f32) {
     (env.min_x, env.max_x)
 }
 
+/// 測試用：地面在 y = 1000、身高 128 的一般環境（`petcore` 的測試也用，所以不能只在這裡的測試裡有）。
+#[doc(hidden)]
+pub fn test_env() -> Env {
+    Env {
+        ground_y: 1000.0,
+        min_x: 100.0,
+        max_x: 1800.0,
+        px_per_dip: 1.0,
+        idle_input_secs: 0.0,
+        sleep_after_secs: 300.0,
+        walk_speed_dip: None,
+        cursor: None,
+        held: false,
+        pet_height: 128.0,
+        pet_half_width: 50.0,
+        platforms: Vec::new(),
+        activity: Activity::Normal,
+        blocks: Vec::new(),
+        invisible_floor: false,
+        invisible_walls: (false, false),
+        invisible_ceiling: false,
+        wall_left: 36.0,
+        wall_right: 1864.0,
+        ceiling: 0.0,
+        item: None,
+        critter: None,
+        focus_progress: None,
+        music: false,
+    }
+}
+
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
     const DT: f32 = 1.0 / 60.0;
 
-    /// 地面在 y = 1000、身高 128 的一般環境（`decide` 的測試也用）。
-    pub(crate) fn env() -> Env {
-        Env {
-            ground_y: 1000.0,
-            min_x: 100.0,
-            max_x: 1800.0,
-            px_per_dip: 1.0,
-            idle_input_secs: 0.0,
-            sleep_after_secs: 300.0,
-            walk_speed_dip: None,
-            cursor: None,
-            held: false,
-            pet_height: 128.0,
-            pet_half_width: 50.0,
-            platforms: Vec::new(),
-            activity: Activity::Normal,
-            blocks: Vec::new(),
-            invisible_floor: false,
-            invisible_walls: (false, false),
-            invisible_ceiling: false,
-            wall_left: 36.0,
-            wall_right: 1864.0,
-            ceiling: 0.0,
-            item: None,
-            critter: None,
-            focus_progress: None,
-            music: false,
-        }
-    }
+    use super::test_env as env;
 
     #[test]
     fn hops_into_the_box_peeks_and_hops_out() {

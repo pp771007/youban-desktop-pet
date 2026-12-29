@@ -12,7 +12,6 @@ use petkit::states;
 use windows::Win32::Foundation::E_FAIL;
 use windows::core::{Error, Result};
 
-use crate::app::{anchor, window_size};
 use crate::behavior::{Emote, Env, Input, Pet, Pose};
 use crate::bubble::{
     Card, CardPainter, HOURS_PER_DAY, HourlyRain, Scene as CardScene, Shown, Snooze, ZONES,
@@ -24,7 +23,7 @@ use crate::effects::Effects;
 use crate::icons::Icon;
 use crate::paths;
 use crate::popup_menu::{Entry, Item, MenuPainter};
-use crate::render::{Gfx, PetRenderer, Scene};
+use crate::render::{Gfx, PetRenderer, Scene, anchor, window_size};
 use crate::sprites::Wic;
 use crate::text_line::TextLine;
 use crate::theme;
@@ -233,8 +232,9 @@ pub fn pet(out: &Path, dpi: u32) -> Result<()> {
         if let Some((kind, age)) = emote {
             effects.spawn(*kind, now - *age as f64);
         }
+        let frame = &variant.frames[0];
         let scene = Scene {
-            frame: &variant.frames[0],
+            frame: frame.size,
             pose: *pose,
             procedural: !res.own || variant.procedural,
             base_height: sprites.base_height,
@@ -243,7 +243,7 @@ pub fn pet(out: &Path, dpi: u32) -> Result<()> {
             now,
             own_frames: res.own,
         };
-        renderer.draw(anchor(size), &scene)?;
+        renderer.draw(anchor(size), &frame.bitmap, &scene)?;
         sheet.push(size.0, size.1, renderer.canvas.pixels());
         println!("{}", pose.state);
     }

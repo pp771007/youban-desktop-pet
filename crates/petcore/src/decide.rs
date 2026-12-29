@@ -814,7 +814,7 @@ impl Decide {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::behavior::tests::env;
+    use crate::behavior::test_env as env;
 
     const DT: f32 = 1.0 / 60.0;
 

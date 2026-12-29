@@ -12,6 +12,7 @@ pub mod focus_status;
 pub mod holidays;
 pub mod hotkey;
 pub mod http;
+#[cfg(windows)]
 pub mod ipc;
 pub mod manifest;
 pub mod pack;
@@ -20,8 +21,10 @@ pub mod paths;
 pub mod pet_download;
 pub mod relay_log;
 pub mod reminders;
+#[cfg(windows)]
 pub mod secrets;
 pub mod sheet;
+#[cfg(windows)]
 pub mod shortcut;
 pub mod states;
 pub mod update_status;

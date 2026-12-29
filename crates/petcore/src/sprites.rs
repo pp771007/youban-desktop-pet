@@ -1,11 +1,10 @@
-//! 把桌寵包的圖解碼成 Direct2D 點陣圖：清掉幾乎看不見的殘影、裁到角色外框、縮成顯示大小。
+//! 把桌寵包的圖解碼成 Direct2D 點陣圖（怎麼清殘影、裁切、算大小在 `petsim::sheet`）。
 //! 記憶體裡只留顯示大小的圖（`docs/pet-pack-spec.md` 第 5 節）。
 
-use std::collections::HashMap;
 use std::path::Path;
 
-use petkit::pack::{PetPack, StateAnim};
-use petkit::states;
+use petkit::pack::PetPack;
+use petsim::sheet::{self, BYTES_PER_PIXEL, Bounds, clean_and_bound};
 use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget};
@@ -21,51 +20,11 @@ use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
 use windows::core::{HSTRING, Interface, Result};
 
-/// 透明度低於這個（約 5%）的像素歸零：AI 圖外圍常有一大片 1～3% 的霧，看不到卻會撐大點擊範圍。
-const ALPHA_NOISE: u8 = 12;
-/// 透明度高於這個的補成完全不透明（AI 圖的角色本體常是 253、254）。
-const ALPHA_SOLID: u8 = 248;
-const BYTES_PER_PIXEL: u32 = 4;
+pub type SpriteSet = sheet::SpriteSet<ID2D1Bitmap>;
+type Trimmed = sheet::Trimmed<IWICBitmap>;
 
 pub struct Wic {
     factory: IWICImagingFactory,
-}
-
-pub struct Frame {
-    pub bitmap: ID2D1Bitmap,
-    pub width: f32,
-    pub height: f32,
-    /// 身體重心離左緣多遠（不透明度加權的平均 x）。對齊腳底時用它不用外框中心：
-    /// 舉起來的鈴鐺、伸出去的腳會把外框撐寬，用外框中心對齊的話換格時身體會左右跳。
-    pub center_x: f32,
-}
-
-pub struct LoadedVariant {
-    pub weight: u32,
-    pub procedural: bool,
-    pub durations_ms: Vec<u32>,
-    pub frames: Vec<Frame>,
-}
-
-pub struct LoadedState {
-    pub looping: bool,
-    pub variants: Vec<LoadedVariant>,
-}
-
-pub struct SpriteSet {
-    pub states: HashMap<String, LoadedState>,
-    pub dpi: u32,
-    /// 站姿的身高（實體像素），其他尺寸都以它為基準。
-    pub base_height: f32,
-    pub max_width: f32,
-    pub max_height: f32,
-}
-
-struct Trimmed {
-    bitmap: IWICBitmap,
-    rect: WICRect,
-    /// 重心離外框左緣多遠（原圖像素）。
-    center_x: f32,
 }
 
 impl Wic {
@@ -105,7 +64,7 @@ impl Wic {
                 Width: w as i32,
                 Height: h as i32,
             };
-            let rect = {
+            let found = {
                 let lock =
                     bitmap.Lock(&full, (WICBitmapLockRead.0 | WICBitmapLockWrite.0) as u32)?;
                 let stride = lock.GetStride()?;
@@ -115,25 +74,28 @@ impl Wic {
                 let pixels = std::slice::from_raw_parts_mut(ptr, size as usize);
                 clean_and_bound(pixels, w, h, stride)
             };
-            Ok(match rect {
-                Some((rect, center_x)) => Trimmed {
-                    bitmap,
-                    rect,
-                    center_x,
-                },
-                None => Trimmed {
-                    bitmap,
-                    rect: full,
-                    center_x: w as f32 / 2.0,
-                },
-            })
+            Ok(Trimmed::new(bitmap, (w, h), found))
         }
     }
 
     fn scaled(&self, t: &Trimmed, width: u32, height: u32) -> Result<IWICBitmapScaler> {
         unsafe {
+            let Bounds {
+                x,
+                y,
+                width: w,
+                height: h,
+            } = t.bounds;
             let clipper = self.factory.CreateBitmapClipper()?;
-            clipper.Initialize(&t.bitmap, &t.rect)?;
+            clipper.Initialize(
+                &t.image,
+                &WICRect {
+                    X: x as i32,
+                    Y: y as i32,
+                    Width: w as i32,
+                    Height: h as i32,
+                },
+            )?;
             let scaler = self.factory.CreateBitmapScaler()?;
             scaler.Initialize(
                 &clipper,
@@ -153,72 +115,13 @@ impl Wic {
         base_height: f32,
         dpi: u32,
     ) -> Result<SpriteSet> {
-        let mut out = HashMap::new();
-        let (mut max_w, mut max_h) = (0.0f32, 0.0f32);
-        for (state, anim) in &pack.states {
-            let loaded = self.load_state(anim, rt, base_height)?;
-            for f in loaded.variants.iter().flat_map(|v| &v.frames) {
-                max_w = max_w.max(f.width);
-                max_h = max_h.max(f.height);
-            }
-            out.insert(state.clone(), loaded);
-        }
-        debug_assert!(out.contains_key(states::IDLE));
-        Ok(SpriteSet {
-            states: out,
-            dpi,
+        SpriteSet::load(
+            pack,
             base_height,
-            max_width: max_w,
-            max_height: max_h,
-        })
-    }
-
-    fn load_state(
-        &self,
-        anim: &StateAnim,
-        rt: &ID2D1RenderTarget,
-        base_height: f32,
-    ) -> Result<LoadedState> {
-        let mut variants = Vec::with_capacity(anim.variants.len());
-        for v in &anim.variants {
-            let target_h = base_height * v.height_ratio;
-            let trimmed: Vec<Trimmed> = v
-                .frames
-                .iter()
-                .map(|p| self.load_trimmed(p))
-                .collect::<Result<_>>()?;
-            // 同一組動作用同一個縮放比例，動作之間的高低差（跳起來、蹲下）才會保留。
-            let tallest = trimmed
-                .iter()
-                .map(|t| t.rect.Height)
-                .max()
-                .unwrap_or(1)
-                .max(1) as f32;
-            let scale = target_h / tallest;
-            let mut frames = Vec::with_capacity(trimmed.len());
-            for t in &trimmed {
-                let w = (t.rect.Width as f32 * scale).round() as u32;
-                let h = (t.rect.Height as f32 * scale).round() as u32;
-                let scaler = self.scaled(t, w, h)?;
-                let bitmap = unsafe { rt.CreateBitmapFromWicBitmap(&scaler, None)? };
-                frames.push(Frame {
-                    bitmap,
-                    width: w as f32,
-                    height: h as f32,
-                    center_x: t.center_x * scale,
-                });
-            }
-            variants.push(LoadedVariant {
-                weight: v.weight,
-                procedural: v.procedural,
-                durations_ms: v.durations_ms.clone(),
-                frames,
-            });
-        }
-        Ok(LoadedState {
-            looping: anim.looping,
-            variants,
-        })
+            dpi,
+            |path| self.load_trimmed(path),
+            |t, w, h| unsafe { rt.CreateBitmapFromWicBitmap(&self.scaled(t, w, h)?, None) },
+        )
     }
 
     /// 解碼編進執行檔的 PNG，縮到長邊 `max_side`（實體像素）：回傳（點陣圖, 寬, 高）。
@@ -386,9 +289,9 @@ impl Wic {
     /// 用站姿圖做托盤圖示。
     pub fn make_icon(&self, path: &Path, size: u32) -> Result<HICON> {
         let t = self.load_trimmed(path)?;
-        let scale = size as f32 / t.rect.Width.max(t.rect.Height).max(1) as f32;
-        let w = ((t.rect.Width as f32 * scale).round() as u32).clamp(1, size);
-        let h = ((t.rect.Height as f32 * scale).round() as u32).clamp(1, size);
+        let scale = size as f32 / t.bounds.width.max(t.bounds.height).max(1) as f32;
+        let w = ((t.bounds.width as f32 * scale).round() as u32).clamp(1, size);
+        let h = ((t.bounds.height as f32 * scale).round() as u32).clamp(1, size);
         unsafe {
             // 圖示要「未預乘」的 BGRA。
             let scaler = self.scaled(&t, w, h)?;
@@ -436,86 +339,5 @@ impl Wic {
             let _ = DeleteObject(mask.into());
             icon
         }
-    }
-}
-
-/// 就地清掉殘影、補滿近乎不透明的像素（預乘 BGRA），回傳角色外框；整張透明回傳 `None`。
-/// 清殘影；回傳角色外框，以及重心離外框左緣多遠。
-fn clean_and_bound(pixels: &mut [u8], w: u32, h: u32, stride: u32) -> Option<(WICRect, f32)> {
-    let (mut min_x, mut min_y, mut max_x, mut max_y) = (u32::MAX, u32::MAX, 0, 0);
-    let (mut mass, mut moment) = (0u64, 0u64);
-    for y in 0..h {
-        let row = &mut pixels[(y * stride) as usize..(y * stride + w * BYTES_PER_PIXEL) as usize];
-        for (x, px) in row
-            .as_chunks_mut::<{ BYTES_PER_PIXEL as usize }>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            let a = px[3];
-            if a <= ALPHA_NOISE {
-                px.fill(0);
-                continue;
-            }
-            if (ALPHA_SOLID..u8::MAX).contains(&a) {
-                for c in &mut px[..3] {
-                    *c = ((*c as u32 * u8::MAX as u32) / a as u32).min(u8::MAX as u32) as u8;
-                }
-                px[3] = u8::MAX;
-            }
-            let x = x as u32;
-            mass += px[3] as u64;
-            moment += px[3] as u64 * x as u64;
-            min_x = min_x.min(x);
-            max_x = max_x.max(x);
-            min_y = min_y.min(y);
-            max_y = max_y.max(y);
-        }
-    }
-    (min_x <= max_x).then(|| {
-        let rect = WICRect {
-            X: min_x as i32,
-            Y: min_y as i32,
-            Width: (max_x - min_x + 1) as i32,
-            Height: (max_y - min_y + 1) as i32,
-        };
-        // +0.5：像素的中心在格子中間。
-        (rect, moment as f32 / mass as f32 + 0.5 - min_x as f32)
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn center_follows_the_body_not_a_prop_sticking_out() {
-        // 一列 20 格：0～9 是身體，19 是舉出去的一個小鈴鐺。外框中心在 10，身體中心在 5。
-        let (w, h) = (20u32, 1u32);
-        let mut px = vec![0u8; (w * BYTES_PER_PIXEL) as usize];
-        for x in (0..10).chain([19]) {
-            px[x * 4..x * 4 + 4].copy_from_slice(&[255, 255, 255, 255]);
-        }
-        let (rect, center) = clean_and_bound(&mut px, w, h, w * BYTES_PER_PIXEL).unwrap();
-        assert_eq!(rect.Width, 20);
-        // 重心 = (0+…+9+19)/11 + 半格 ≈ 6.3：被鈴鐺拉過去一點點，遠不到外框中心。
-        assert!(
-            (center - (64.0 / 11.0 + 0.5)).abs() < 0.01,
-            "center {center}"
-        );
-    }
-
-    #[test]
-    fn haze_is_removed_and_body_becomes_opaque() {
-        // 4×2：一顆幾乎透明的霧、一顆 253 的本體、其他全透明。
-        let (w, h, stride) = (4u32, 2u32, 16u32);
-        let mut px = vec![0u8; (stride * h) as usize];
-        px[0..4].copy_from_slice(&[3, 3, 3, 3]);
-        let body = (stride + 2 * 4) as usize;
-        px[body..body + 4].copy_from_slice(&[100, 100, 100, 253]);
-        let (rect, _) = clean_and_bound(&mut px, w, h, stride).unwrap();
-        assert_eq!(&px[0..4], &[0, 0, 0, 0]);
-        assert_eq!(px[body + 3], 255);
-        assert_eq!((rect.X, rect.Y, rect.Width, rect.Height), (2, 1, 1, 1));
     }
 }

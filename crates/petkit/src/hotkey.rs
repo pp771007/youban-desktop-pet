@@ -4,12 +4,14 @@
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+#[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
     UnregisterHotKey,
 };
 
 /// 試註冊時用的編號：只在這個執行緒、這一下子用到，跟核心自己的編號不會撞。
+#[cfg(windows)]
 const PROBE_ID: i32 = 0x7F00;
 
 /// 可以當快捷鍵的按鍵：(設定檔與畫面上的名字, 虛擬鍵碼)。
@@ -99,6 +101,7 @@ impl Hotkey {
     }
 
     /// `RegisterHotKey` 要的修飾鍵（按住不放不會一直重複送）。
+    #[cfg(windows)]
     pub fn modifiers(&self) -> HOT_KEY_MODIFIERS {
         let mut m = MOD_NOREPEAT;
         for (on, flag) in [
@@ -208,6 +211,7 @@ pub enum Taken {
 }
 
 /// 單按就會在打字時誤觸的鍵（要配 Ctrl／Alt／Win 才能用）。
+#[cfg(windows)]
 fn typing_key(vk: u32) -> bool {
     const SPACE: u32 = 0x20;
     const ARROWS: std::ops::RangeInclusive<u32> = 0x25..=0x28;
@@ -219,6 +223,7 @@ fn typing_key(vk: u32) -> bool {
 
 /// 這組快捷鍵現在能不能用：在呼叫的執行緒上試註冊一次，成功就馬上放掉。
 /// 自己（核心）正在用的那組會被當成「被佔走」：呼叫端要先排除柚伴目前的設定值。
+#[cfg(windows)]
 pub fn available(hotkey: &Hotkey) -> Result<(), Taken> {
     let only_shift = !hotkey.ctrl && !hotkey.alt && !hotkey.win;
     if only_shift && typing_key(hotkey.key) {
@@ -267,6 +272,7 @@ mod tests {
         assert_eq!(Hotkey::parse(""), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_letter_alone_is_refused_but_a_function_key_alone_is_fine() {
         assert_eq!(available(&Hotkey::parse("A").unwrap()), Err(Taken::Typing));

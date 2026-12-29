@@ -1,0 +1,11 @@
+[package]
+name = "petsim"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+# 這裡不能有只在 Windows 上能用的東西：`petplay` 在 Linux、macOS 上也要編得過。
+[dependencies]
+petkit = { path = "../petkit" }
+serde_json.workspace = true

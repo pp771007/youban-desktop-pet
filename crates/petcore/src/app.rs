@@ -69,7 +69,7 @@ use crate::platforms;
 use crate::popup_menu::{Entry, Item, MenuInput, Outcome as MenuOutcome, PopupMenu};
 use crate::relay_module::{self, RelayModule};
 use crate::reminder_module::{self, ReminderModule};
-use crate::render::{self, Gfx, PetRenderer, Scene};
+use crate::render::{self, Gfx, PetRenderer, Scene, anchor, window_size};
 use crate::shots;
 use crate::shows::{Show, Shows};
 use crate::soak::{Action, Soak};
@@ -148,12 +148,6 @@ pub fn pet_class() -> PCWSTR {
     PCWSTR(PET_CLASS_NAME.as_ptr())
 }
 const BASE_DPI: u32 = 96;
-/// 腳底離視窗底邊留幾個像素，避免最底下一排像素被裁掉。
-const FOOT_PAD: f32 = 2.0;
-/// 視窗要比桌寵大一圈：被拎起來會左右擺、開心會跳起來、睡覺有 Zzz。
-const WINDOW_WIDTH_PER_HEIGHT: f32 = 1.35;
-const WINDOW_HEIGHT_PER_HEIGHT: f32 = 1.9;
-const CLIMB_MIN_WIDTH_PER_HEIGHT: f32 = 2.2;
 /// 有特效或過場在播時一律用這個更新率。
 const FPS_ANIMATING: u32 = 60;
 /// 全螢幕程式在前面、桌寵躲起來時，只需要偶爾醒來看一下。
@@ -1566,23 +1560,6 @@ extern "system" fn card_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-    }
-}
-
-pub fn window_size(s: &SpriteSet) -> (i32, i32) {
-    // 爬牆時桌寵橫躺在牆線的一側，視窗半寬至少要一個身高多一點。
-    let w = (s.max_width + s.max_height * WINDOW_WIDTH_PER_HEIGHT)
-        .max(s.max_height * CLIMB_MIN_WIDTH_PER_HEIGHT)
-        .ceil() as i32;
-    let h = (s.max_height * WINDOW_HEIGHT_PER_HEIGHT + FOOT_PAD).ceil() as i32;
-    (w, h)
-}
-
-/// 腳底在視窗裡的位置。
-pub fn anchor((w, h): (i32, i32)) -> Vector2 {
-    Vector2 {
-        X: w as f32 / 2.0,
-        Y: h as f32 - FOOT_PAD,
     }
 }
 
@@ -3279,11 +3256,11 @@ impl App {
         let procedural = !self.anim.own || variant.procedural;
         let anchor = anchor(self.window_size);
         let origin = POINT {
-            x: (self.pet.x - anchor.X).round() as i32,
-            y: (self.pet.y - anchor.Y).round() as i32,
+            x: (self.pet.x - anchor.x).round() as i32,
+            y: (self.pet.y - anchor.y).round() as i32,
         };
         let scene = Scene {
-            frame,
+            frame: frame.size,
             pose,
             procedural,
             base_height: self.sprites.base_height,
@@ -3292,7 +3269,7 @@ impl App {
             now,
             own_frames: self.anim.own,
         };
-        self.renderer.draw(anchor, &scene)?;
+        self.renderer.draw(anchor, &frame.bitmap, &scene)?;
         self.injected_fault(now)?;
         self.renderer.canvas.present(
             self.hwnd,
