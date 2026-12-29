@@ -2222,7 +2222,7 @@ impl Pet {
                 pose.scale_x = 1.0 - 0.05 * s;
             }
             Mode::Doze => {
-                // 打瞌睡：頭慢慢往前點兩下。
+                // 打瞌睡：頭慢慢往前點一下（前半段），後半段不動。
                 let nod = (pi * t / (DOZE_SECS / 2.0)).sin().max(0.0);
                 pose.rotation_deg = if pose.flip { -7.0 } else { 7.0 } * nod;
                 pose.scale_y = 1.0 - 0.03 * nod;
