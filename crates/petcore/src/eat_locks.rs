@@ -848,6 +848,35 @@ mod tests {
         dir
     }
 
+    /// 叫 PowerShell 開著這個檔案要寫（不跟別人共用），等它真的開了才回來。
+    fn hold_for_writing(file: &Path) -> Kill {
+        /// 平常三秒內就開了；忙碌的 CI 機器上光是 PowerShell 啟動就可能超過十秒。
+        const HOLD_TIMEOUT: Duration = Duration::from_secs(60);
+        let script = format!(
+            "$s=[IO.File]::Open('{}','Open','ReadWrite','None'); Start-Sleep 300",
+            file.display()
+        );
+        let mut ps = Kill(
+            Command::new("powershell.exe")
+                .args(["-NoProfile", "-Command", &script])
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let started = Instant::now();
+        while !pids_using(file).contains(&ps.0.id()) {
+            if let Some(status) = ps.0.try_wait().unwrap() {
+                panic!("PowerShell ended without holding the file: {status}");
+            }
+            assert!(
+                started.elapsed() < HOLD_TIMEOUT,
+                "PowerShell did not open the file within {HOLD_TIMEOUT:?}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        ps
+    }
+
     /// 終端機站在資料夾裡：找得到它、看得出只是開著看、搶過來之後資料夾刪得掉、終端機還活著。
     #[test]
     fn a_terminal_standing_in_a_folder_is_found_and_let_go() {
@@ -888,7 +917,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 開著要寫的檔案：看得出是寫，不會被當成可以直接搶的。
     #[test]
     fn a_file_dropped_through_another_spelling_of_its_folder_is_still_recognized() {
         // 程式手上的檔案路徑是磁碟上的真正路徑；拖過來的可能是捷徑資料夾、短檔名、subst 的磁碟代號。
@@ -906,57 +934,30 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
-        let script = format!(
-            "$s=[IO.File]::Open('{}','Open','ReadWrite','None'); Start-Sleep 30",
-            file.display()
-        );
-        let _ps = Kill(
-            Command::new("powershell.exe")
-                .args(["-NoProfile", "-Command", &script])
-                .stdout(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
+        let ps = hold_for_writing(&file);
         let through = alias.join("doc.txt");
-        let started = Instant::now();
-        while pids_using(&through).is_empty() && started.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
         let scan = scan(&[through]);
         let grips: Vec<Grip> = scan.holders[0].iter().map(|h| h.grip).collect();
-        drop(_ps);
+        drop(ps);
         std::thread::sleep(Duration::from_millis(300));
         let _ = std::fs::remove_dir(&alias);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(grips, [Grip::Writing]);
     }
 
+    /// 開著要寫的檔案：看得出是寫，不會被當成可以直接搶的。
     #[test]
     fn a_file_open_for_writing_is_marked_writing() {
         let dir = scratch("write");
         let file = dir.join("doc.txt");
         std::fs::write(&file, "x").unwrap();
-        let script = format!(
-            "$s=[IO.File]::Open('{}','Open','ReadWrite','None'); Start-Sleep 30",
-            file.display()
-        );
-        let _ps = Kill(
-            Command::new("powershell.exe")
-                .args(["-NoProfile", "-Command", &script])
-                .stdout(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
-        let started = Instant::now();
-        while pids_using(&file).is_empty() && started.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        let ps = hold_for_writing(&file);
         let scan = scan(&[dir.clone()]);
         let holders = &scan.holders[0];
         assert_eq!(holders.len(), 1);
         assert_eq!(holders[0].grip, Grip::Writing);
         assert!(holders[0].must_close());
-        drop(_ps);
+        drop(ps);
         std::thread::sleep(Duration::from_millis(300));
         let _ = std::fs::remove_dir_all(&dir);
     }
