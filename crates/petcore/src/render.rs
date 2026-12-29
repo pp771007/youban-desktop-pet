@@ -346,14 +346,9 @@ impl PetRenderer {
                 true,
             );
             let zzz = match scene.pose.zzz {
-                Some(t) => self.effects.draw_zzz(
-                    &self.target,
-                    t,
-                    anchor,
-                    f.width,
-                    f.height,
-                    scene.base_height,
-                ),
+                Some(t) => self
+                    .effects
+                    .draw_zzz(&self.target, t, fx_anchor, (f.width, f.height)),
                 None => Ok(()),
             };
             let fx = self

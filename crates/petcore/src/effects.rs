@@ -978,39 +978,61 @@ impl EffectPainter {
     }
 
     /// 睡覺：頭的前上方一個接一個飄出 Z，越飄越大、越淡。
+    /// `frame`：睡姿圖的寬、高。
     pub fn draw_zzz(
         &mut self,
         rt: &ID2D1RenderTarget,
         t: f32,
-        anchor: Vector2,
-        frame_width: f32,
-        frame_height: f32,
-        base_height: f32,
+        a: Anchor,
+        frame: (f32, f32),
     ) -> Result<()> {
-        self.ensure_sprites(rt, base_height)?;
+        self.ensure_sprites(rt, a.height)?;
         for i in 0..ZZZ_COUNT {
             let phase = (t / ZZZ_CYCLE_SECS + i as f32 / ZZZ_COUNT as f32).fract();
-            let c = Vector2 {
-                X: anchor.X + frame_width * 0.3 + phase * base_height * 0.25,
-                Y: anchor.Y - frame_height * 0.85 - phase * base_height * 0.35,
-            };
+            let (c, turn) = zzz_at(phase, a, frame);
             self.put(
                 rt,
                 Art::Z,
                 c,
-                base_height * (0.1 + 0.08 * phase),
+                a.height * (0.1 + 0.08 * phase),
                 (PI * phase).sin(),
                 false,
-                -10.0 + 20.0 * phase,
+                turn,
             );
         }
         Ok(())
     }
 }
 
+/// 飄到 `phase`（0～1）的 Z 在哪、轉幾度。睡姿的頭在面向的那一邊，Z 從那邊往外、往上飄。
+fn zzz_at(phase: f32, a: Anchor, (width, height): (f32, f32)) -> (Vector2, f32) {
+    let front = if a.facing_left { -1.0 } else { 1.0 };
+    let c = Vector2 {
+        X: a.feet.X + front * (width * 0.3 + phase * a.height * 0.25),
+        Y: a.feet.Y - height * 0.85 - phase * a.height * 0.35,
+    };
+    (c, front * (-10.0 + 20.0 * phase))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zzz_rises_from_the_side_the_head_is_on() {
+        let feet = Vector2 { X: 100.0, Y: 200.0 };
+        let x = |facing_left, phase| {
+            let a = Anchor {
+                head: feet,
+                feet,
+                height: 128.0,
+                facing_left,
+            };
+            zzz_at(phase, a, (150.0, 80.0)).0.X
+        };
+        assert!(x(false, 0.0) > feet.X && x(false, 1.0) > x(false, 0.0));
+        assert!(x(true, 0.0) < feet.X && x(true, 1.0) < x(true, 0.0));
+    }
 
     #[test]
     fn effects_are_capped_and_expire() {
