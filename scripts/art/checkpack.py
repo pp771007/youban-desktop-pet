@@ -5,9 +5,10 @@ usage: python checkpack.py <pets/<pet> folder>...
 ERROR = the engine refuses the pack, silently ignores something, or plays it wrong. Exit code 1.
 LOOK  = usually a mistake, but only an eye can tell. Exit code stays 0.
 
-What it cannot judge: head size (heightRatio), white shadow left under the feet, a bottom edge cut
-flat (a sitting pet is flat there too), small twitches between frames, the last frame joining up
-with the first. Use lineup.py and scripts/frames-video.sh for those (docs/pet-pack-spec.md, section 4.1).
+What it cannot judge: head size (heightRatio), whether "mouth" is on the mouth (mouth.py works it out),
+which way a sleeping pet lies, white shadow left under the feet, a bottom edge cut flat (a sitting pet is
+flat there too), small twitches between frames, the last frame joining up with the first.
+Use lineup.py and scripts/frames-video.sh for those (docs/pet-pack-spec.md, section 4.1).
 Needs numpy and Pillow. Reads only - never changes a pack.
 """
 import json
@@ -34,8 +35,9 @@ MOUTH_RANGES = (("x", -0.5, 1.5), ("y", 0.0, 1.0))
 
 # The engine lifts the pet in these; "procedural": false leaves it on the ground.
 LIFTED = ("hop", "happy")
-# Every frame of these holds the pose of the first one (blink: the pose of idle).
-SAME_POSE = ("sleep", "talk", "eat", "blink")
+# Every frame of these holds the pose of the first one (blink: the pose of idle). For idle only the
+# default variant: the others are there to move.
+SAME_POSE = ("idle", "sleep", "talk", "eat", "blink")
 COMPARE_H = 96
 # Mean colour difference (0-255) from the first frame. Measured on the ten bundled pets: good packs
 # reach 20, frames that turned over or changed pose start at 25.
@@ -208,7 +210,7 @@ class Pack:
             k = COMPARE_H * self.ratio(state, variant, defaults) / max(im.height for _, im in frames)
             if idle is None:
                 idle = (frames[0][1], k)
-            if state in SAME_POSE:
+            if state in SAME_POSE and (state != "idle" or variant == DEFAULT_VARIANT):
                 first = idle if state == "blink" else (frames[0][1], k)
                 rest = frames if state == "blink" else frames[1:]
                 self.check_same_pose("idle_01" if state == "blink" else frames[0][0].stem, first, rest, k)
