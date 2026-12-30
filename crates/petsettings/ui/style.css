@@ -312,7 +312,9 @@ button, input, select { font: inherit; color: inherit; }
     position-try-order: normal;
     /* 跟那一格一樣寬，太長的對話標題折行；窄的那幾格留得下打勾和捲軸。 */
     max-width: max(anchor-size(width), 200px);
-    max-height: 320px;
+    /* 最高 320px；那一側不夠高就縮到剛好（100% 是那一側的高度，扣掉上下 margin），裡面用捲的，不蓋住那一格。
+       縮到 240px 還放不下就換另一側：視窗縮到最矮（`tauri.conf.json` 的 minHeight 560）時，總有一側放得下。 */
+    max-height: clamp(240px, 100% - 12px, 320px);
     scrollbar-width: thin;
     overscroll-behavior: contain;
     margin: 6px 0;
@@ -331,6 +333,8 @@ button, input, select { font: inherit; color: inherit; }
     min-height: 38px;
     padding: calc(var(--space-1) * 1px) calc(var(--space-3) * 1px);
     border-radius: calc(var(--radius-sm) * 1px);
+    /* 蓋掉內建滑過去的灰底：亮哪一項只看焦點。 */
+    background: none;
     font-weight: 700;
     cursor: pointer;
   }
