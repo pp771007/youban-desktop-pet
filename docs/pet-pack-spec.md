@@ -213,7 +213,7 @@ pets/<id>/
 ```
 pets/<id>/
   pet.json                  # 選用；沒有就全部用預設值，名字用資料夾名
-  thumb.png                 # 選用；沒有就用 idle 第一張。跟著程式發的桌寵一定要有（選的時候動作圖可能還沒下載）
+  thumb.png                 # 選用；沒有就用 idle 第一張。跟著程式發的桌寵一定要有（選的時候動作圖可能還沒下載）。用 scripts/art/thumb.py 產生，不要直接放沒裁邊的站姿
   frames/<state>[-<variant>]_<nn>.png
 ```
 
@@ -308,7 +308,7 @@ python scripts/art/checkpack.py pets/<桌寵>
 ```
 
 （要先 `pip install pillow numpy`；在這個 repo 裡跑，不用建置桌寵。）它抓得到：編號缺號或重複、檔名不合、`pet.json` 不認得的欄位（一律報錯）／型別錯／張數不符／`spec` 太新、`mouth` 超出範圍、
-背景不透明、去背留下的粉紅邊、左右或上緣被切平、睡覺翻面、同姿勢的動作（含站姿的第二張）換了姿勢、`hop` 沒有先蹲。
+背景不透明、去背留下的粉紅邊、左右或上緣被切平、睡覺翻面、同姿勢的動作（含站姿的第二張）換了姿勢、`hop` 沒有先蹲、`thumb.png` 沒裁邊或大小不對（跑 `python scripts/art/thumb.py pets/<桌寵>` 重做）。
 
 抓不到的要**把圖排在一起或播起來看**：
 

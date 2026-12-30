@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
+import thumb
 from lineup import ALPHA_NOISE, STATES_RS, center_x, default_ratios, trimmed
 
 MANIFEST_RS = STATES_RS.with_name("manifest.rs")
@@ -50,6 +51,9 @@ CUT_FLAT = 0.16
 PINK_RIM_PIXELS = 20
 RIM_WIDTH = 7
 BACKGROUND_OPAQUE = 0.5
+# thumb.py leaves no empty border and hits its size exactly; this much off is still fine to look at.
+PICTURE_BORDER = 0.05
+PICTURE_SIZE_OFF = 0.1
 
 
 def known_states() -> set[str]:
@@ -130,6 +134,7 @@ class Pack:
         self.read_frames()
         self.read_manifest()
         self.check_images()
+        self.check_picture()
 
     def read_frames(self) -> None:
         frames = self.folder / "frames"
@@ -288,6 +293,40 @@ class Pack:
         if pink.sum() >= PINK_RIM_PIXELS:
             self.errors.append(f"{f.name}: pink rim left by background removal ({pink.sum()} pixels)")
         return im
+
+    def check_picture(self) -> None:
+        """The settings page fits the whole picture into a box, empty border included."""
+        picture, standing = self.folder / thumb.OUT, self.folder / thumb.SOURCE
+        if not standing.exists():
+            return
+        with Image.open(standing) as raw:
+            idle = raw.convert("RGBA")
+        idle_box = thumb.character_box(idle)
+        if idle_box is None:
+            return
+        im, box, where = idle, idle_box, f"no {thumb.OUT}, so picking a pet shows {standing.name}"
+        problems = []
+        if picture.exists():
+            with Image.open(picture) as raw:
+                im = raw.convert("RGBA")
+            box, where = thumb.character_box(im), thumb.OUT
+            if box is None:
+                self.errors.append(f"{thumb.OUT}: empty picture")
+                return
+            # A standing frame smaller than that is not enlarged.
+            wanted = min(thumb.MAX_SIDE, max(idle_box[2] - idle_box[0], idle_box[3] - idle_box[1]))
+            if abs(max(im.size) / wanted - 1) > PICTURE_SIZE_OFF:
+                problems.append(f"{im.width}x{im.height}, the long side should be about {wanted}")
+        left, top, right, bottom = box
+        borders = {
+            "left": left / im.width, "top": top / im.height,
+            "right": 1 - right / im.width, "bottom": 1 - bottom / im.height,
+        }
+        if max(borders.values()) > PICTURE_BORDER:
+            sizes = ", ".join(f"{side} {share:.0%}" for side, share in borders.items())
+            problems.append(f"empty border ({sizes}), the pet may look small or off to one side")
+        if problems:
+            self.looks.append(f"{where}: {'; '.join(problems)} - run scripts/art/thumb.py")
 
     def check_same_pose(self, first_name: str, first, rest, k: float) -> None:
         first_im, first_k = first

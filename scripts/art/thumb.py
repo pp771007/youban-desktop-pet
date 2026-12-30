@@ -18,10 +18,14 @@ OUT = "thumb.png"
 ALPHA_FLOOR = 8
 
 
+def character_box(im: Image.Image) -> tuple[int, int, int, int] | None:
+    """Left, top, right, bottom of the character in an RGBA picture; None when there is nothing in it."""
+    return im.getchannel("A").point(lambda a: 255 if a > ALPHA_FLOOR else 0).getbbox()
+
+
 def make(pet: Path) -> None:
     im = Image.open(pet / SOURCE).convert("RGBA")
-    mask = im.getchannel("A").point(lambda a: 255 if a > ALPHA_FLOOR else 0)
-    im = im.crop(mask.getbbox())
+    im = im.crop(character_box(im))
     scale = MAX_SIDE / max(im.size)
     if scale < 1:
         size = (max(1, round(im.width * scale)), max(1, round(im.height * scale)))
