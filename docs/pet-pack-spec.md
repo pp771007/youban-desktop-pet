@@ -318,7 +318,7 @@ python scripts/art/checkpack.py pets/<桌寵>
 ```
 
 （要先 `pip install pillow numpy`；在這個 repo 裡跑，不用建置桌寵。）它抓得到：編號缺號或重複、檔名不合、`pet.json` 不認得的欄位（一律報錯）／型別錯／張數不符／`spec` 太新、`mouth` 超出範圍、
-背景不透明、去背留下的底色邊（洋紅、綠、藍；底色是什麼就留什麼邊）、左右或上緣被切平、睡覺翻面、同姿勢的動作（含站姿的第二張）換了姿勢、`hop` 沒有先蹲、`climb` 有一截身體離牆太遠（用飛的不用理）、`thumb.png` 沒裁邊或大小不對（跑 `python scripts/art/thumb.py pets/<桌寵>` 重做）。
+背景不透明、去背留下的底色邊（洋紅、綠、藍；底色是什麼就留什麼邊）、左右或上緣被切平、睡覺翻面、同姿勢的動作（含站姿的第二張）換了姿勢、`hop` 沒有先蹲、`climb` 有一截身體離牆太遠、`thumb.png` 沒裁邊或大小不對（跑 `python scripts/art/thumb.py pets/<桌寵>` 重做）。
 
 抓不到的要**把圖排在一起或播起來看**：
 

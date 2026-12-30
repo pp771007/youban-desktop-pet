@@ -49,9 +49,9 @@ POSE_CHANGED = 23
 CUT_FLAT = 0.16
 # The engine puts the rightmost pixel of a climbing frame against the wall. When that is a whisker or one raised paw,
 # the rest hangs in the air: the top, middle and bottom third should each come close to the wall. This is the furthest
-# one, as a share of the height. Measured on the bundled pets: holding on (or swimming up close to it) stays below
-# 0.10, standing in the air next to the wall starts at 0.108.
-WALL_GAP = 0.10
+# one, as a share of the height. Measured on the bundled pets: climbing with one leg stretched down, or flying up,
+# reaches 0.125; hanging in the air next to the wall starts at 0.158.
+WALL_GAP = 0.14
 # Bright magenta left on the outline by background removal: no pet is that colour, and a clean pack has 2 such
 # pixels at most.
 PINK_RIM_PIXELS = 20
@@ -297,8 +297,7 @@ class Pack:
         away = [f"{f.stem} ({gap:.0%})" for f, im in frames if (gap := wall_gap(im)) > WALL_GAP]
         if away:
             self.looks.append(
-                f"{where}: part of the body is far from the wall on the right (share of the height) - "
-                f"fine only for a pet that flies up: {', '.join(away)}"
+                f"{where}: part of the body is far from the wall on the right (share of the height): {', '.join(away)}"
             )
 
     def open_frame(self, f: Path) -> Image.Image | None:
