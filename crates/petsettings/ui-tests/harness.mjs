@@ -175,7 +175,8 @@ export function mockBackend(tokens) {
     remove_frame: ({ state, variant, index }) => { db.actions.groups.find((x) => x.state === state && x.variant === variant).frames.splice(index, 1); return structuredClone(db.actions); },
     move_frame: ({ state, from, to }) => { db.calls.push({ cmd: 'move_frame', state, from, to }); return structuredClone(db.actions); },
     set_action_speed: ({ state, fps }) => { db.calls.push({ cmd: 'set_action_speed', state, fps }); db.actions.fps[state] = fps ?? db.actions.defaultFps[state]; return structuredClone(db.actions); },
-    example_frames: () => [png, png],
+    // 內建桌寵沒有爬牆圖，所以這個動作沒有範例。
+    example_frames: ({ state }) => (state === 'climb' ? [] : [png, png]),
     save_example: ({ state }) => { db.calls.push({ cmd: 'save_example', state }); },
     delete_pet: ({ id }) => { db.pets = db.pets.filter((p) => p.id !== id); },
     remove_pet_download: ({ id }) => { db.calls.push({ cmd: 'remove_pet_download', id }); Object.assign(db.pets.find((p) => p.id === id), { download: true, removable: false }); },
