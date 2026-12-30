@@ -47,9 +47,20 @@ POSE_CHANGED = 23
 # Share of the left, right or top side covered by one straight run. Bundled pets reach 0.13;
 # frames that were cut off start at 0.20.
 CUT_FLAT = 0.16
-# Magenta left on the outline by background removal: a clean pack has 2 such pixels at most.
+# Bright magenta left on the outline by background removal: no pet is that colour, and a clean pack has 2 such
+# pixels at most.
 PINK_RIM_PIXELS = 20
 RIM_WIDTH = 7
+# A fainter rim in the colour of the backdrop. Only a LOOK: a pet can be green or blue itself. An outline drawn in
+# that colour has it all the way through, a leftover only in the outermost pixel - so that pixel is compared with
+# the one right inside it. Dark pixels do not count, nobody sees the tint there.
+# Leftovers run from faint to strong without a gap, so there is no measured line between them: the faintest rim
+# somebody noticed by eye was 0.22, and this stays a little below it.
+BACKDROPS = ("magenta", "green", "blue")
+RIM_ALPHA = 60
+RIM_TINT = 12
+RIM_BRIGHT = 90
+RIM_SHARE = 0.15
 BACKGROUND_OPAQUE = 0.5
 # thumb.py leaves no empty border and hits its size exactly; this much off is still fine to look at.
 PICTURE_BORDER = 0.05
@@ -129,6 +140,7 @@ class Pack:
         self.looks: list[str] = []
         self.spec: dict = {}
         self.groups: dict[tuple[str, str], list[tuple[int, Path]]] = {}
+        self.rims: dict[str, list[tuple[float, str]]] = {}
 
     def check(self) -> None:
         self.read_frames()
@@ -263,6 +275,13 @@ class Pack:
                 self.check_same_pose("idle_01" if state == "blink" else frames[0][0].stem, first, rest, k)
             if state == "hop" and len(frames) > 1 and frames[0][1].height >= frames[1][1].height:
                 self.looks.append("hop: the first frame should crouch, so be shorter than the second")
+        for colour, found in self.rims.items():
+            share, worst = max(found)
+            names = ", ".join(name for _, name in sorted(found, key=lambda x: x[1]))
+            self.looks.append(
+                f"{colour} rim left by background removal? {len(found)} frames, worst {worst} "
+                f"({share:.0%} of the outline): {names}"
+            )
 
     def open_frame(self, f: Path) -> Image.Image | None:
         with Image.open(f) as raw:
@@ -292,6 +311,10 @@ class Pack:
         pink = (alpha_px > 60) & ~inside & (low > 150) & (g < 0.55 * low)
         if pink.sum() >= PINK_RIM_PIXELS:
             self.errors.append(f"{f.name}: pink rim left by background removal ({pink.sum()} pixels)")
+        else:
+            share, colour = max(zip(backdrop_rims(im), BACKDROPS))
+            if share >= RIM_SHARE:
+                self.rims.setdefault(colour, []).append((share, f.stem))
         return im
 
     def check_picture(self) -> None:
@@ -339,6 +362,23 @@ class Pack:
                 self.errors.append(f"{f.name}: faces the other way from {first_name}")
             elif same > POSE_CHANGED:
                 self.looks.append(f"{f.name}: the pose or size differs from {first_name} (difference {same:.0f})")
+
+
+def backdrop_rims(im: Image.Image) -> list[float]:
+    """For each of BACKDROPS: how much more of the outermost pixels has that tint than of the pixels right inside."""
+    pad = 2
+    solid = ImageOps.expand(im.getchannel("A").point(lambda a: 255 * (a > RIM_ALPHA)), pad)
+    shrunk = solid.filter(ImageFilter.MinFilter(3))
+    layers = [np.asarray(m)[pad:-pad, pad:-pad] > 0 for m in (solid, shrunk, shrunk.filter(ImageFilter.MinFilter(3)))]
+    outermost, next_to_it = layers[0] & ~layers[1], layers[1] & ~layers[2]
+    if not next_to_it.any():
+        return [0.0] * len(BACKDROPS)
+    r, g, b = np.moveaxis(np.asarray(im)[..., :3].astype(int), 2, 0)
+    out = []
+    for strong, weak in ((np.minimum(r, b), g), (g, np.maximum(r, b)), (b, np.maximum(r, g))):
+        tinted = (strong - weak > RIM_TINT) & (strong > RIM_BRIGHT)
+        out.append(float(tinted[outermost].mean() - tinted[next_to_it].mean()))
+    return out
 
 
 def label(state: str, variant: str) -> str:
