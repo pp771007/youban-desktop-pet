@@ -76,18 +76,22 @@ const ROLL_DIST_HEIGHTS: f32 = 1.3;
 const ROLL_LIFT: f32 = 0.25;
 /// 追滑鼠：滑鼠高出地面這麼多個身高就搆不到了。
 const CHASE_MAX_ABOVE_HEIGHTS: f32 = 3.0;
-/// 逗牠：滑鼠在牠身旁（不在身上，在身上晃是摸頭）這麼多個身高以內快速左右晃，
-/// `SHAKE_WINDOW_SECS` 內換方向 `TEASE_REVERSALS` 次，牠才跑過來撲。平常工作時滑鼠經過、停在附近都不算 ——
-/// 牠不會自己跑去滑鼠旁邊干擾人。
+/// 逗牠：滑鼠在牠身旁（不在身上，在身上晃是摸頭）這麼多個身高以內用力左右晃，
+/// `SHAKE_WINDOW_SECS` 內換方向 `TEASE_REVERSALS` 次，牠才跑過來撲。平常工作時滑鼠經過、停在附近、
+/// 選字或對準東西時小小來回都不算 —— 牠不會自己跑去滑鼠旁邊干擾人。
 const TEASE_NOTICE_HEIGHTS: f32 = 6.0;
-const TEASE_REVERSALS: usize = 3;
+const TEASE_REVERSALS: usize = 4;
 /// 來回晃：這段時間內換方向夠多次才算（見 `Shake`）。
 const SHAKE_WINDOW_SECS: f64 = 1.0;
-/// 每一下至少要晃這麼遠（以身高計），手抖不算。
-const TEASE_STEP_HEIGHTS: f32 = 0.05;
-/// 引誘爬牆：滑鼠貼著螢幕邊或視窗側邊（這麼多個身高以內）快速晃，牠就跑過去沿著那條邊爬上去。
-/// 怎樣算晃、離多遠注意得到都跟逗牠一樣（`TEASE_*`），只是牆是直的，上下晃也算。
+/// 每一下至少要晃這麼遠（以身高計）。`Shake` 從上次算進去的那一點量，不是從這一下的頭量，
+/// 所以晃到兩倍遠才每一下都算得到。
+const TEASE_STEP_HEIGHTS: f32 = 0.5;
+/// 引誘爬牆：滑鼠貼著螢幕邊或視窗側邊（這麼多個身高以內）晃，牠就跑過去沿著那條邊爬上去。
+/// 離多遠注意得到跟逗牠一樣（`TEASE_NOTICE_HEIGHTS`）；貼著邊的地方窄，輕輕晃就算，牆是直的，上下晃也算。
 const LURE_EDGE_HEIGHTS: f32 = 0.5;
+const LURE_REVERSALS: usize = 3;
+/// 每一下至少要晃這麼遠（以身高計），手抖不算。
+const LURE_STEP_HEIGHTS: f32 = 0.05;
 const CHASE_SECS: f32 = 6.0;
 /// 追到離滑鼠這麼近（以身高計）就撲上去。
 const POUNCE_RANGE_HEIGHTS: f32 = 0.6;
@@ -114,7 +118,7 @@ const DIZZY_THROW_SPEED_DIP: f32 = 1200.0;
 const DIZZY_THROWS: usize = 3;
 const DIZZY_WINDOW_SECS: f64 = 40.0;
 /// 狂甩視窗把站在上面、爬在旁邊的牠甩下來：`SHAKE_WINDOW_SECS` 內換方向這麼多次、每一下至少這麼遠（以身高計）。
-/// 比逗牠嚴很多：平常搬視窗、來回對位置都還抓得住。
+/// 平常搬視窗、來回對位置都還抓得住。
 const SHAKE_OFF_REVERSALS: usize = 4;
 const SHAKE_OFF_STEP_HEIGHTS: f32 = 0.5;
 /// 被甩下來時先往上彈多高（以身高計），再往甩的方向飛出去（速度同 `DIZZY_THROW_SPEED_DIP`，剛好算用力甩）。
@@ -759,8 +763,10 @@ pub struct Pet {
     hover_last_x: Option<f32>,
     hover_dir: f32,
     reversals: Vec<f64>,
-    /// 逗牠：滑鼠有沒有在牠旁邊來回晃。
+    /// 逗牠：滑鼠有沒有在牠旁邊用力來回晃。
     tease: Shake,
+    /// 引誘爬牆：滑鼠有沒有貼著牆邊晃。跟 `tease` 分開數，牆邊輕輕晃的次數才不會算成逗牠。
+    lure_shake: Shake,
     /// 牠抓著的視窗有沒有被人來回狂甩。
     window_shake: Shake,
     /// 剛從哪個視窗被甩下來：落地前不會又落回它頂上。
@@ -831,6 +837,7 @@ impl Pet {
             hover_dir: 0.0,
             reversals: Vec::new(),
             tease: Shake::default(),
+            lure_shake: Shake::default(),
             window_shake: Shake::default(),
             shaken_off: None,
             lean: 0.0,
@@ -2703,8 +2710,8 @@ impl Pet {
         self.lean += (target - self.lean) * 0.15;
     }
 
-    /// 有人拿滑鼠在牠旁邊快速左右晃（像拿逗貓棒）：牠正閒著、不是安靜模式就要撲過去；
-    /// 晃在牆邊（螢幕邊、視窗側邊）就跑過去爬上去。回傳要換成的動作。
+    /// 有人拿滑鼠在牠旁邊用力左右晃（像拿逗貓棒）：牠正閒著、不是安靜模式就要撲過去；
+    /// 在牆邊（螢幕邊、視窗側邊）輕輕晃就跑過去爬上去。回傳要換成的動作。
     fn teased(&mut self, env: &Env, now: f64) -> Option<Mode> {
         let h = env.pet_height;
         let idle = env.activity != Activity::Calm
@@ -2721,32 +2728,35 @@ impl Pet {
                     | Mode::Talk { .. }
             );
         let cursor = env.cursor.filter(|_| idle);
-        let lure = cursor.and_then(|c| self.lure_at(c, env));
-        // 牆是直的：上下晃也算。地上照舊只看左右晃。
-        let (c, axes) = match (cursor, lure) {
-            (Some(c), Some(_)) => (c, (1.0, 1.0)),
-            (Some(c), None)
-                if (c.0 - self.x).abs() > env.pet_half_width
-                    && self.cursor_reachable(c, env, h * TEASE_NOTICE_HEIGHTS) =>
+        if let Some((c, lure)) = cursor.and_then(|c| Some((c, self.lure_at(c, env)?))) {
+            // 牆是直的：上下晃也算。
+            let step = h * LURE_STEP_HEIGHTS;
+            if self
+                .lure_shake
+                .moved_to(c, (1.0, 1.0), step, LURE_REVERSALS, now)
             {
-                (c, (1.0, 0.0))
+                return Some(Mode::Lured { lure });
             }
-            _ => {
-                self.tease.reset();
-                return None;
-            }
-        };
-        let step = h * TEASE_STEP_HEIGHTS;
-        if !self.tease.moved_to(c, axes, step, TEASE_REVERSALS, now) {
-            return None;
+        } else {
+            self.lure_shake.reset();
         }
-        Some(match lure {
-            Some(lure) => Mode::Lured { lure },
-            None => Mode::Chase {
+        // 滑鼠在牆邊時也照數：在視窗側邊附近用力晃，每一下都會穿過牆邊那一小塊。
+        let beside = cursor.filter(|c| {
+            (c.0 - self.x).abs() > env.pet_half_width
+                && self.cursor_reachable(*c, env, h * TEASE_NOTICE_HEIGHTS)
+        });
+        let Some(c) = beside else {
+            self.tease.reset();
+            return None;
+        };
+        // 地上只看左右晃。
+        let step = h * TEASE_STEP_HEIGHTS;
+        self.tease
+            .moved_to(c, (1.0, 0.0), step, TEASE_REVERSALS, now)
+            .then_some(Mode::Chase {
                 until: now + CHASE_SECS as f64,
                 critter: false,
-            },
-        })
+            })
     }
 
     /// 滑鼠 `(cx, cy)` 貼著一條牠爬得上去的邊：螢幕邊（只從地面爬、滑鼠比牠爬得到的最低點高），
@@ -4493,12 +4503,16 @@ mod tests {
         );
     }
 
-    /// 滑鼠在 `cx` 附近左右晃（每 0.15 秒換一次邊）。
-    fn wiggle(cx: f32, now: f64) -> f32 {
+    /// 輕輕晃、用力晃：離中間多遠（像素）。
+    const LIGHT: f32 = 10.0;
+    const HARD: f32 = 80.0;
+
+    /// 滑鼠在 `center` 附近來回晃（每 0.15 秒換一次邊）。
+    fn wiggle(center: f32, by: f32, now: f64) -> f32 {
         if (now / 0.15) as i64 % 2 == 0 {
-            cx - 40.0
+            center - by
         } else {
-            cx + 40.0
+            center + by
         }
     }
 
@@ -4516,12 +4530,23 @@ mod tests {
                 "came to a resting cursor at {now:.1}s"
             );
         }
-        // 在牠旁邊晃：跑過去撲。
+        // 在旁邊輕輕晃（選字、對準東西）：不理。
+        let mut pet = Pet::new(700.0, 1000.0, now, 5);
+        for _ in 0..(30.0 / DT) as usize {
+            now += DT as f64;
+            env.cursor = Some((wiggle(1000.0, LIGHT, now), 980.0));
+            pet.update(now, DT, &env);
+            assert!(
+                !matches!(pet.mode, Mode::Chase { .. } | Mode::Pounce { .. }),
+                "came to a small wiggle at {now:.1}s"
+            );
+        }
+        // 在牠旁邊用力晃：跑過去撲。
+        let mut pet = Pet::new(700.0, 1000.0, now, 5);
         let mut pounced = false;
         for _ in 0..(30.0 / DT) as usize {
             now += DT as f64;
-            let x = (pet.x + 300.0).min(env.max_x - 100.0);
-            env.cursor = Some((wiggle(x, now), 980.0));
+            env.cursor = Some((wiggle(1000.0, HARD, now), 980.0));
             pet.update(now, DT, &env);
             pounced |= matches!(pet.mode, Mode::Pounce { .. });
         }
@@ -4530,7 +4555,7 @@ mod tests {
         let mut pet = Pet::new(700.0, 1000.0, now, 5);
         for _ in 0..(30.0 / DT) as usize {
             now += DT as f64;
-            env.cursor = Some((wiggle(1000.0, now), 300.0));
+            env.cursor = Some((wiggle(1000.0, HARD, now), 300.0));
             pet.update(now, DT, &env);
             assert!(
                 !matches!(pet.mode, Mode::Chase { .. }),
@@ -4545,17 +4570,12 @@ mod tests {
         // 站在注意得到的最遠處（跑過去要比追滑鼠的時限久）。
         let x = env.min_x + env.pet_height * TEASE_NOTICE_HEIGHTS - 1.0;
         let (mut now, mut pet) = (0.0, Pet::new(x, 1000.0, 0.0, 5));
-        // 貼著左邊螢幕邊、離地四個身高，上下晃。
+        // 貼著左邊螢幕邊、離地四個身高，輕輕上下晃。
         let cy = 1000.0 - 4.0 * env.pet_height;
         let mut turned = None;
         for _ in 0..(30.0 / DT) as usize {
             now += DT as f64;
-            let y = if (now / 0.15) as i64 % 2 == 0 {
-                cy - 40.0
-            } else {
-                cy + 40.0
-            };
-            env.cursor = Some((env.wall_left + 10.0, y));
+            env.cursor = Some((env.wall_left + 10.0, wiggle(cy, LIGHT, now)));
             pet.update(now, DT, &env);
             if matches!(pet.mode, Mode::Slide { side, .. } if side < 0.0) {
                 turned = Some(pet.y);
@@ -4585,15 +4605,7 @@ mod tests {
         let mut on_top = false;
         for _ in 0..(30.0 / DT) as usize {
             now += DT as f64;
-            env.cursor = Some((
-                900.0,
-                800.0
-                    + if (now / 0.15) as i64 % 2 == 0 {
-                        -40.0
-                    } else {
-                        40.0
-                    },
-            ));
+            env.cursor = Some((900.0, wiggle(800.0, LIGHT, now)));
             pet.update(now, DT, &env);
             if pet.y == 600.0 && pet.attached_window() == Some(7) {
                 on_top = true;
