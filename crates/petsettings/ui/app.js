@@ -50,6 +50,8 @@ const TOAST_MS = 2200;
 /** 失敗的通知留久一點：要讀完「怎麼了、怎麼辦」兩段。 */
 const TOAST_ERROR_MS = 4500;
 const CORE_POLL_MS = 3000;
+/** 工作區的「5 分鐘前」多久更新一次：最小的單位就是分鐘。 */
+const SAVED_LABEL_REFRESH_MS = 60_000;
 const PREVIEW_DEBOUNCE_MS = 150;
 /** 時間格停手多久才存（`timeSwitch`）：要比 Chromium 時間格「等第二個數字」的時間長，打得慢一點的「1、7」才不會先存成 01。 */
 const TIME_COMMIT_DELAY_MS = 1500;
@@ -275,6 +277,9 @@ function friendlyWhen(at) {
   if (date === isoDate(tomorrow)) return `明天 ${hm}`;
   return `${shortDate(date)} ${hm}`;
 }
+
+/** 「2026/12/20 14:30」：滑鼠停在「3 天前」這種字上時給的準確時間。 */
+const fullDateTime = (at) => at.slice(0, 16).replaceAll('-', '/').replace('T', ' ');
 
 function repeatSummary(r) {
   const rep = r.repeat;
@@ -1533,6 +1538,14 @@ async function saveWorkspaces() {
   loadWorkspaceIcons();
 }
 
+/** 停在工作區頁時讓「5 分鐘前」跟著走。只換字、不重畫：重畫會收掉正打開的選單。 */
+async function refreshSavedLabels() {
+  if (state.page !== 'workspaces') return;
+  const { saved } = await invoke('workspace_hints');
+  state.workspaceHints.saved = saved;
+  for (const el of document.querySelectorAll('.ws-saved')) el.textContent = saved[el.dataset.workspace] ?? '';
+}
+
 /** 讀好了再重畫，不擋著頁面（第一次讀要從每支程式拿圖示）。 */
 async function loadWorkspaceIcons() {
   const items = state.workspaces.list.flatMap((w) => w.items);
@@ -1642,7 +1655,7 @@ function workspaceSection(ws) {
   };
   return h('section', { class: 'section' },
     h('div', { class: 'section-head' },
-      h('h2', {}, ws.name, saved ? h('span', { class: 'ws-saved' }, saved) : null),
+      h('h2', {}, ws.name, saved ? h('span', { class: 'ws-saved', 'data-workspace': ws.id, title: fullDateTime(ws.savedAt) }, saved) : null),
       h('div', { class: 'section-actions' },
         h('button', { class: 'btn btn-ghost btn-small', onclick: () => removeWorkspace(ws) }, icon('trash-2'), '刪除'),
         h('button', { class: 'btn btn-ghost btn-small', onclick: () => openWorkspaceRename(ws) }, icon('pencil'), '改名'),
@@ -2962,6 +2975,7 @@ async function main() {
   await pollCore();
   await openPage(initialPage);
   setInterval(pollCore, CORE_POLL_MS);
+  setInterval(refreshSavedLabels, SAVED_LABEL_REFRESH_MS);
   setInterval(tickPlayers, PLAYER_TICK_MS);
 }
 

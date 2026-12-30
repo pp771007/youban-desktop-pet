@@ -540,7 +540,7 @@ for (const scheme of ['light', 'dark']) {
     const home = await page.evaluate(() => window.__mock.workspaces.list.find((w) => w.name === '下班')?.items.map((i) => `${i.title}:${i.tabOf ?? ''}`).join());
     check(home === '記事本:,小算盤:,my-app:,undead:c-cl', `saving current windows keeps tabs in their window (${home})`);
     const savedTime = (name) => page.locator('.section', { has: page.locator('h2', { hasText: name }) }).locator('.ws-saved').allInnerTexts();
-    check(/^今天 \d\d:\d\d$/.test((await savedTime('下班')).join()) && !(await savedTime('上班')).length, 'a workspace shows when it was saved, and nothing when that is unknown');
+    check((await savedTime('下班')).join() === '剛剛' && !(await savedTime('上班')).length, 'a workspace shows when it was saved, and nothing when that is unknown');
     // 加入目前的視窗：這套已經有的不能勾；全選只管勾得到的；新分頁加進這套裡原本那個視窗
     await work.getByRole('button', { name: '加入目前的視窗' }).click();
     await page.waitForSelector('.drawer.open');

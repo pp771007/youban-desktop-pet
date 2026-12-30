@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 
 /// 右鍵選單每個功能最多 99 個編號（`modules::MENU_STRIDE`），留幾個給「新增工作區…」「管理工作區…」。
 pub const MAX_WORKSPACES: usize = 90;
+/// 存了滿幾天就從「N 天前」改寫日期（Atlassian Design System 的 Date and time：滿 7 天換成日期，
+/// 位子小的地方用短日期）。
+const SAVED_DATE_AFTER_DAYS: i64 = 7;
 /// 設定程式挑「固定接這場」時，一個資料夾最多列幾場（新的在前）。
 pub const MAX_LISTED_SESSIONS: usize = 30;
 /// 找對話標題時只讀檔尾這麼多：Claude 每一輪都會再寫一次標題，檔尾一定有最新的；整份可能好幾十 MB。
@@ -139,16 +142,21 @@ pub struct Workspace {
 
 impl Workspace {
     /// 寫在名稱後面的「哪時候存的」（右鍵選單、設定頁都用這個）：
-    /// 「今天 14:30」「昨天 14:30」「12/20 14:30」，不是今年的加上年份。
+    /// 「剛剛」「5 分鐘前」「3 小時前」「昨天」「3 天前」，滿 `SAVED_DATE_AFTER_DAYS` 天寫「12/20」，不是今年的加上年份。
+    /// 一天以內看過了多久，再久看差幾個日期：昨晚存的，過了半夜還是「2 小時前」。
     pub fn saved_label(&self, now: NaiveDateTime) -> Option<String> {
         let at = self.saved_at?;
-        let day = match (now.date() - at.date()).num_days() {
-            0 => "今天".to_owned(),
-            1 => "昨天".to_owned(),
+        let elapsed = now - at;
+        let days = (now.date() - at.date()).num_days();
+        Some(match (elapsed.num_minutes(), elapsed.num_hours()) {
+            (0, _) => "剛剛".to_owned(),
+            (minutes @ 1.., 0) => format!("{minutes} 分鐘前"),
+            (_, hours @ 1..=23) => format!("{hours} 小時前"),
+            _ if days == 1 => "昨天".to_owned(),
+            _ if (2..SAVED_DATE_AFTER_DAYS).contains(&days) => format!("{days} 天前"),
             _ if at.year() == now.year() => format!("{}/{}", at.month(), at.day()),
             _ => format!("{}/{}/{}", at.year(), at.month(), at.day()),
-        };
-        Some(format!("{day} {}", at.format("%H:%M")))
+        })
     }
 }
 
@@ -1633,17 +1641,30 @@ mod tests {
     }
 
     #[test]
-    fn the_saved_time_reads_from_today_back_to_last_year() {
-        let label = |saved_at: &str| {
+    fn the_saved_time_counts_up_then_turns_into_a_date_after_a_week() {
+        let label = |saved_at: &str, now: &str| {
             let ws: Workspace = serde_json::from_str(&format!(
                 r#"{{"id":"w","name":"上班","savedAt":"{saved_at}","items":[]}}"#
             ))
             .unwrap();
-            ws.saved_label("2027-01-02T00:05:00".parse().unwrap())
+            ws.saved_label(now.parse().unwrap()).unwrap()
         };
-        assert_eq!(label("2027-01-02T00:01:09").unwrap(), "今天 00:01");
-        assert_eq!(label("2027-01-01T23:59:00").unwrap(), "昨天 23:59");
-        assert_eq!(label("2026-12-31T09:05:00").unwrap(), "2026/12/31 09:05");
+        let now = "2027-01-02T00:05:00";
+        for (saved_at, expected) in [
+            ("2027-01-02T00:04:01", "剛剛"),
+            ("2027-01-02T00:04:00", "1 分鐘前"),
+            // 過了半夜、過了年都還是照過了多久算。
+            ("2027-01-01T23:05:01", "59 分鐘前"),
+            ("2027-01-01T23:05:00", "1 小時前"),
+            ("2027-01-01T00:05:01", "23 小時前"),
+            ("2027-01-01T00:05:00", "昨天"),
+            ("2026-12-31T23:00:00", "2 天前"),
+            ("2026-12-27T00:00:00", "6 天前"),
+            ("2026-12-26T23:59:00", "2026/12/26"),
+        ] {
+            assert_eq!(label(saved_at, now), expected, "{saved_at}");
+        }
+        assert_eq!(label("2026-12-20T14:30:00", "2026-12-27T09:00:00"), "12/20");
         // 還沒記時間的版本存的：讀得進來，只是沒有時間。
         let old: Workspaces =
             serde_json::from_str(r#"{"list":[{"id":"w","name":"上班","items":[]}]}"#).unwrap();

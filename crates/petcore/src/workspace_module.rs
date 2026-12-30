@@ -1978,7 +1978,7 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("上班", Some("今天 17:40")),
+                ("上班", Some("20 分鐘前")),
                 ("舊的", None),
                 ("新增工作區…", None),
                 ("管理工作區…", None),

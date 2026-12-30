@@ -251,7 +251,7 @@ export function mockBackend(tokens) {
     load_workspaces: () => structuredClone(db.workspaces),
     save_workspaces: ({ list }) => { db.workspaces = structuredClone(list); },
     workspace_hints: () => {
-      const saved = db.workspaces.list.filter((w) => w.savedAt).map((w) => [w.id, `今天 ${w.savedAt.slice(11, 16)}`]);
+      const saved = db.workspaces.list.filter((w) => w.savedAt).map((w) => [w.id, '剛剛']);
       return { ...structuredClone(db.workspaceHints), saved: Object.fromEntries(saved) };
     },
     // 拿得到圖示的只有記事本（真的向系統要，見 src/app_icons.rs）。
