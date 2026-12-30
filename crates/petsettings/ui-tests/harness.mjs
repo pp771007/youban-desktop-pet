@@ -267,7 +267,7 @@ export function mockBackend(tokens) {
       dataChanged('workspaces');
       return structuredClone(db.captured);
     },
-    claude_sessions: () => [{ id: 's-new', title: '修登入', modified: Date.parse('2026-12-03T10:00:00') }, { id: 's-old', title: '', modified: Date.parse('2026-12-01T10:00:00') }],
+    claude_sessions: () => [{ id: 's-new', title: '修登入', when: '3 小時前' }, { id: 's-old', title: '', when: '12/1' }],
     pick_path: ({ folder }) => (folder ? 'D:\\Repos\\other' : 'C:\\Tools\\tool.exe'),
   };
   // 後端主動發的事件（例：`src/watch.rs` 的 open-page）。

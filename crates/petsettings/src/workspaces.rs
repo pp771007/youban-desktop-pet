@@ -119,7 +119,7 @@ pub async fn capture_windows() -> CmdResult<Capture> {
 
 #[tauri::command]
 pub fn claude_sessions(folder: String) -> Vec<SessionInfo> {
-    workspace::list_sessions(&folder)
+    workspace::list_sessions(&folder, chrono::Local::now().naive_local())
 }
 
 /// 跳出 Windows 的「開啟」對話框挑一個檔案（`folder` 時挑資料夾）；按取消是 `None`。

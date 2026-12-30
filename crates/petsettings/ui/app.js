@@ -2011,7 +2011,7 @@ async function openItemEdit(ws, original, isNew) {
       const sessionPicker = d.resume === 'pinned'
         ? (sessions.length
           ? h('select', { class: 'select', 'aria-label': '固定接哪一場', onchange: (e) => { d.session = e.target.value; refresh(); } },
-            sessions.map((s) => h('option', { value: s.id, selected: s.id === d.session }, `${sessionLabel(s)}　${new Date(s.modified).toLocaleDateString()}`)))
+            sessions.map((s) => h('option', { value: s.id, selected: s.id === d.session }, `${sessionLabel(s)}　${s.when}`)))
           : errorNote('pinnedSession', '這個資料夾還沒有對話'))
         : d.resume === 'latest' && hint ? h('div', { class: 'row-meta' }, `上次：${sessionLabel(hint)}`) : null;
       drawer.replaceChildren(

@@ -10,14 +10,14 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use chrono::{Datelike, NaiveDateTime};
+use chrono::{DateTime, Datelike, Local, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
 /// 右鍵選單每個功能最多 99 個編號（`modules::MENU_STRIDE`），留幾個給「新增工作區…」「管理工作區…」。
 pub const MAX_WORKSPACES: usize = 90;
-/// 存了滿幾天就從「N 天前」改寫日期（Atlassian Design System 的 Date and time：滿 7 天換成日期，
+/// 滿幾天就從「N 天前」改寫日期（Atlassian Design System 的 Date and time：滿 7 天換成日期，
 /// 位子小的地方用短日期）。
-const SAVED_DATE_AFTER_DAYS: i64 = 7;
+const DATE_AFTER_DAYS: i64 = 7;
 /// 設定程式挑「固定接這場」時，一個資料夾最多列幾場（新的在前）。
 pub const MAX_LISTED_SESSIONS: usize = 30;
 /// 找對話標題時只讀檔尾這麼多：Claude 每一輪都會再寫一次標題，檔尾一定有最新的；整份可能好幾十 MB。
@@ -141,22 +141,26 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// 寫在名稱後面的「哪時候存的」（右鍵選單、設定頁都用這個）：
-    /// 「剛剛」「5 分鐘前」「3 小時前」「昨天」「3 天前」，滿 `SAVED_DATE_AFTER_DAYS` 天寫「12/20」，不是今年的加上年份。
-    /// 一天以內看過了多久，再久看差幾個日期：昨晚存的，過了半夜還是「2 小時前」。
+    /// 寫在名稱後面的「哪時候存的」（右鍵選單、設定頁都用這個）。
     pub fn saved_label(&self, now: NaiveDateTime) -> Option<String> {
-        let at = self.saved_at?;
-        let elapsed = now - at;
-        let days = (now.date() - at.date()).num_days();
-        Some(match (elapsed.num_minutes(), elapsed.num_hours()) {
-            (0, _) => "剛剛".to_owned(),
-            (minutes @ 1.., 0) => format!("{minutes} 分鐘前"),
-            (_, hours @ 1..=23) => format!("{hours} 小時前"),
-            _ if days == 1 => "昨天".to_owned(),
-            _ if (2..SAVED_DATE_AFTER_DAYS).contains(&days) => format!("{days} 天前"),
-            _ if at.year() == now.year() => format!("{}/{}", at.month(), at.day()),
-            _ => format!("{}/{}/{}", at.year(), at.month(), at.day()),
-        })
+        self.saved_at.map(|at| ago_label(at, now))
+    }
+}
+
+/// 過去的某個時間，寫成離現在多久：「剛剛」「5 分鐘前」「3 小時前」「昨天」「3 天前」，
+/// 滿 `DATE_AFTER_DAYS` 天寫「12/20」，不是今年的加上年份。
+/// 一天以內看過了多久，再久看差幾個日期：昨晚的，過了半夜還是「2 小時前」。
+fn ago_label(at: NaiveDateTime, now: NaiveDateTime) -> String {
+    let elapsed = now - at;
+    let days = (now.date() - at.date()).num_days();
+    match (elapsed.num_minutes(), elapsed.num_hours()) {
+        (0, _) => "剛剛".to_owned(),
+        (minutes @ 1.., 0) => format!("{minutes} 分鐘前"),
+        (_, hours @ 1..=23) => format!("{hours} 小時前"),
+        _ if days == 1 => "昨天".to_owned(),
+        _ if (2..DATE_AFTER_DAYS).contains(&days) => format!("{days} 天前"),
+        _ if at.year() == now.year() => format!("{}/{}", at.month(), at.day()),
+        _ => format!("{}/{}/{}", at.year(), at.month(), at.day()),
     }
 }
 
@@ -1223,12 +1227,12 @@ pub fn project_dir_name(folder: &str) -> String {
 pub struct SessionInfo {
     pub id: String,
     pub title: String,
-    /// 最後改動時間（epoch 毫秒）。
-    pub modified: i64,
+    /// 最後一次用是多久以前（`ago_label`）。
+    pub when: String,
 }
 
 /// 這個資料夾的對話，新的在前，最多 `MAX_LISTED_SESSIONS` 場。
-pub fn list_sessions(folder: &str) -> Vec<SessionInfo> {
+pub fn list_sessions(folder: &str, now: NaiveDateTime) -> Vec<SessionInfo> {
     let Some(dir) = claude_dir().map(|d| d.join("projects").join(project_dir_name(folder))) else {
         return Vec::new();
     };
@@ -1247,11 +1251,11 @@ pub fn list_sessions(folder: &str) -> Vec<SessionInfo> {
         .take(MAX_LISTED_SESSIONS)
         .filter_map(|(p, at)| {
             let id = p.file_stem()?.to_str()?.to_owned();
-            let modified = at.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_millis() as i64;
+            let at = DateTime::<Local>::from(at).naive_local();
             Some(SessionInfo {
                 title: session_title(&p).unwrap_or_default(),
                 id,
-                modified,
+                when: ago_label(at, now),
             })
         })
         .collect()
