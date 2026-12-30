@@ -1,0 +1,48 @@
+{
+  "spec": 1,
+  "id": "maid",
+  "name": "女僕",
+  "author": "",
+  "accent": "#F4A7C3",
+  "mouth": [0.62, 0.34],
+  "chat": [
+    "主人，今天也辛苦了",
+    "女僕把圍裙整理好了",
+    "要喝杯熱茶嗎",
+    "辮子有沒有亂掉呢",
+    "桌面我都擦乾淨了",
+    "休息一下也沒關係喔",
+    "女僕會乖乖等你",
+    "點心要慢慢吃才好吃",
+    "今天的你也很努力",
+    "有什麼事交給女僕吧"
+  ],
+  "states": {
+    "idle": {
+      "variants": [
+        { "id": "default", "weight": 6 },
+        { "id": "bow", "weight": 1, "frames": 4, "fps": 4, "heightRatio": 1.05 },
+        { "id": "apron", "weight": 1, "frames": 4, "fps": 4, "heightRatio": 1.0 },
+        { "id": "braid", "weight": 1, "frames": 4, "fps": 4, "heightRatio": 1.02 }
+      ]
+    },
+    "walk": { "frames": 4, "fps": 6, "speed": 38, "heightRatio": 1.17, "procedural": false },
+    "sleep": { "frames": 2, "fps": 1, "heightRatio": 0.62 },
+    "notify": { "frames": 2, "fps": 5, "heightRatio": 1.06 },
+    "drag": { "frames": 4, "fps": 6, "heightRatio": 1.1 },
+    "fall": { "frames": 1, "heightRatio": 1.05 },
+    "land": { "frames": 1, "heightRatio": 0.85 },
+    "happy": { "frames": 2, "fps": 5, "heightRatio": 1.06 },
+    "sit": { "frames": 1, "heightRatio": 0.9 },
+    "blink": { "frames": 1, "heightRatio": 1.0 },
+    "look": { "frames": 1, "heightRatio": 1.03 },
+    "doze": { "frames": 1, "heightRatio": 1.21 },
+    "yawn": { "frames": 1, "heightRatio": 1.0 },
+    "wake": { "frames": 1, "heightRatio": 1.05 },
+    "climb": { "frames": 4, "fps": 5, "heightRatio": 1.26 },
+    "talk": { "frames": 2, "fps": 6, "heightRatio": 1.03 },
+    "dizzy": { "frames": 2, "fps": 4, "heightRatio": 0.92 },
+    "eat": { "frames": 2, "fps": 4, "heightRatio": 1.04 },
+    "hop": { "frames": 2, "durations": [175, 375], "heightRatio": 1.0 }
+  }
+}
