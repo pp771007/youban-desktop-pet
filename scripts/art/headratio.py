@@ -10,7 +10,8 @@ Where to measure: the head at its widest, straight across, outline included; wit
 worn. A tilted head is measured along its own tilt - the distance is taken in a straight line.
 When the back of the head runs into the body, use two other points that are easy to find in both pictures
 (eye to tip of the nose). What matters is that both pairs are the same two spots, far apart, seen from the
-same side.
+same side. Standing pose from the front and the action from the side: measure top of the head to chin instead,
+because the width from the side includes the back of the head and gives a number that is too big.
 Put the number under the state, or under the variant when the frame belongs to one. Picking points by eye
 moves the result by about 0.03; that is fine (4 pixels on a pet of medium size).
 Needs Pillow. Prints the value, changes nothing. Then compare the heads in lineup.py.
