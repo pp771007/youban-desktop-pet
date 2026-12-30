@@ -61,6 +61,9 @@ RIM_ALPHA = 60
 RIM_TINT = 12
 RIM_BRIGHT = 90
 RIM_SHARE = 0.15
+# Green mixed into pink hair, skin or fur turns olive, not green: red may be this much above green. Clean frames
+# stay below 0.04 with it; at 20 golden fur starts to count.
+RIM_OLIVE = 10
 BACKGROUND_OPAQUE = 0.5
 # thumb.py leaves no empty border and hits its size exactly; this much off is still fine to look at.
 PICTURE_BORDER = 0.05
@@ -375,8 +378,12 @@ def backdrop_rims(im: Image.Image) -> list[float]:
         return [0.0] * len(BACKDROPS)
     r, g, b = np.moveaxis(np.asarray(im)[..., :3].astype(int), 2, 0)
     out = []
-    for strong, weak in ((np.minimum(r, b), g), (g, np.maximum(r, b)), (b, np.maximum(r, g))):
-        tinted = (strong - weak > RIM_TINT) & (strong > RIM_BRIGHT)
+    purple = np.minimum(r, b)
+    for tinted in (
+        (purple - g > RIM_TINT) & (purple > RIM_BRIGHT),
+        (g - b > RIM_TINT) & (g - r > -RIM_OLIVE) & (g > RIM_BRIGHT),
+        (b - np.maximum(r, g) > RIM_TINT) & (b > RIM_BRIGHT),
+    ):
         out.append(float(tinted[outermost].mean() - tinted[next_to_it].mean()))
     return out
 
