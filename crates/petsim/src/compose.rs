@@ -100,14 +100,7 @@ pub fn ops(anchor: Vec2, scene: &Scene) -> Vec<Op> {
     }
     let appear = Affine::scale_around(scene.appear, scene.appear, anchor);
     let transform = match pose.climb {
-        Some(side) => climb_transform(
-            pose,
-            side,
-            scene.own_frames,
-            anchor,
-            f.width,
-            scene.base_height,
-        ),
+        Some(side) => climb_transform(pose, side, scene.own_frames, anchor, &f, scene.base_height),
         None => pose_transform(pose, scene.procedural, anchor, f.height, scene.base_height),
     };
     let pet = |clip| Op::Pet {
@@ -160,7 +153,11 @@ fn effect_anchor(anchor: Vec2, scene: &Scene) -> Anchor {
             x: anchor.x - side * f.height,
             y: anchor.y - f.width / 2.0,
         },
-        _ => Vec2 {
+        Some(_) => Vec2 {
+            x: anchor.x,
+            y: anchor.y - f.height * scale_y + lift * scene.base_height - f.tuck * scene.pose.tuck,
+        },
+        None => Vec2 {
             x: anchor.x,
             y: anchor.y - f.height * scale_y + lift * scene.base_height,
         },
@@ -174,7 +171,7 @@ fn effect_anchor(anchor: Vec2, scene: &Scene) -> Anchor {
 }
 
 /// 貼在牆上：`side` -1 = 左牆、1 = 右牆，`anchor` 在牆線上。
-/// - 有攀爬圖：照原樣直立畫，臉朝牆、身體貼著牆的那一側（攀爬圖照規範面向右畫）。
+/// - 有攀爬圖：照原樣直立畫，臉朝牆、身體貼著牆的那一側（攀爬圖照規範面向右畫），縮起來的那張腳往上收。
 /// - 沒有：把走路圖以腳底為軸轉 90 度（頭朝離牆的方向、臉朝上），再往上挪半個寬度，
 ///   整隻落在牆線的螢幕內側、腳底以上 —— 「把牆當地面」走上去。
 fn climb_transform(
@@ -182,15 +179,17 @@ fn climb_transform(
     side: f32,
     own_frames: bool,
     anchor: Vec2,
-    width: f32,
+    frame: &FrameSize,
     base_height: f32,
 ) -> Affine {
+    let width = frame.width;
     // 爬的時候一步一步離牆一點點。
     let away = -side * (-pose.lift) * base_height;
     let flip = if side < 0.0 { -1.0 } else { 1.0 };
     if own_frames {
         let breathe = Affine::scale_around(flip, pose.scale_y, anchor);
-        return breathe * Affine::translation(-side * width / 2.0 + away, 0.0);
+        let up = frame.tuck * pose.tuck;
+        return breathe * Affine::translation(-side * width / 2.0 + away, -up);
     }
     // 走路圖面向右：右牆逆時針轉 90 度後臉剛好朝上；左牆要先左右翻再順時針轉。
     // 身體的縱軸轉 90 度後變成離牆的方向：scale_y 小於 1 = 往牆壓低。
@@ -248,4 +247,114 @@ fn pose_transform(
     let rotate = Affine::rotation_around(pose.rotation_deg, pivot);
     let lift = Affine::translation(0.0, pose.lift * base_height);
     scale * rotate * lift
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::convert::Infallible;
+    use std::path::PathBuf;
+
+    use petkit::pack::{PetPack, StateAnim, Variant};
+    use petkit::states;
+
+    use super::*;
+    use crate::behavior::Pet;
+    use crate::sheet::{Bounds, Trimmed};
+
+    const FEET: Vec2 = Vec2 { x: 200.0, y: 300.0 };
+
+    /// 一組兩張：身體伸長（高 100）、縮起來（高 60），重心都在正中間。
+    fn stretch_and_curl() -> SpriteSet<()> {
+        let anim = || StateAnim {
+            variants: vec![Variant {
+                id: "default".into(),
+                weight: 1,
+                frames: vec![PathBuf::from("100"), PathBuf::from("60")],
+                durations_ms: vec![100, 100],
+                procedural: true,
+                height_ratio: 1.0,
+            }],
+            looping: true,
+            speed: None,
+            height_ratio: 1.0,
+        };
+        let pack = PetPack {
+            id: "test".into(),
+            name: "test".into(),
+            accent: None,
+            editable: false,
+            dir: PathBuf::new(),
+            states: BTreeMap::from([
+                (states::IDLE.to_owned(), anim()),
+                (states::CLIMB.to_owned(), anim()),
+            ]),
+            mouth: None,
+            chat: Vec::new(),
+        };
+        SpriteSet::load(
+            &pack,
+            100.0,
+            96,
+            |p| {
+                let height: u32 = p.to_str().unwrap().parse().unwrap();
+                let center = Vec2 {
+                    x: 20.0,
+                    y: height as f32 / 2.0,
+                };
+                let bounds = Bounds {
+                    x: 0,
+                    y: 0,
+                    width: 40,
+                    height,
+                };
+                Ok::<_, Infallible>(Trimmed::new((), (40, height), Some((bounds, center))))
+            },
+            |_, _, _| Ok(()),
+        )
+        .unwrap()
+    }
+
+    /// 這一張畫出來的上緣與下緣。
+    fn edges(sprites: &SpriteSet<()>, frame: usize, climb: Option<f32>, tuck: f32) -> (f32, f32) {
+        let mut pose = Pet::new(0.0, 0.0, 0.0, 1).pose(0.0);
+        (pose.scale_x, pose.scale_y, pose.lift) = (1.0, 1.0, 0.0);
+        (pose.climb, pose.tuck) = (climb, tuck);
+        let scene = Scene {
+            frame: sprites.states[states::CLIMB].variants[0].frames[frame].size,
+            pose,
+            procedural: true,
+            base_height: 100.0,
+            appear: 1.0,
+            effects: &Effects::default(),
+            now: 0.0,
+            own_frames: true,
+        };
+        ops(FEET, &scene)
+            .into_iter()
+            .find_map(|op| match op {
+                Op::Pet {
+                    dest, transform, ..
+                } => {
+                    let y = |y| transform.apply(Vec2 { x: dest.left, y }).y;
+                    Some((y(dest.top), y(dest.bottom)))
+                }
+                Op::Stamp(_) => None,
+            })
+            .unwrap()
+    }
+
+    /// 爬牆時身體縮起來：頭往下、腳往上各一半，不是腳釘住、頭往下掉。站在地上的動作照樣踩著地。
+    #[test]
+    fn a_climbing_body_curls_up_around_its_middle() {
+        let sprites = stretch_and_curl();
+        assert_eq!(edges(&sprites, 0, Some(1.0), 1.0), (200.0, 300.0));
+        assert_eq!(edges(&sprites, 1, Some(1.0), 1.0), (220.0, 280.0));
+        assert_eq!(
+            edges(&sprites, 1, Some(1.0), 0.0),
+            (240.0, 300.0),
+            "準備跳下來"
+        );
+        assert_eq!(edges(&sprites, 1, None, 1.0), (240.0, 300.0), "站在地上");
+    }
 }

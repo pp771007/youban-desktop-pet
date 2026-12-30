@@ -734,6 +734,8 @@ pub struct Pose {
     pub zzz: Option<f32>,
     /// 貼在牆上（-1 左牆、1 右牆）：繪圖層把桌寵轉成腳貼著牆；`lift` 這時代表離牆的距離。
     pub climb: Option<f32>,
+    /// 爬牆圖的 `FrameSize::tuck` 用幾成（0～1）：準備跳下來時收回 0，接到空中的圖才不會突然往下掉一截。
+    pub tuck: f32,
     /// 動作停在目前這一格、不往下播：沿著牆滑、準備跳下來時，爬牆的動作繼續播會像在原地空爬。
     pub still: bool,
     /// 腳邊的紙箱（0 = 沒有）：繪圖層把箱子後半畫在桌寵後面、前半畫在前面。
@@ -2022,6 +2024,7 @@ impl Pet {
             flip: self.facing_left,
             zzz: None,
             climb: None,
+            tuck: 1.0,
             still: false,
             box_alpha: 0.0,
             clones: None,
@@ -2240,6 +2243,7 @@ impl Pet {
                 // 跳下來前先往牆壓低身體（預備動作）。
                 let windup = (1.0 - (until - now) as f32 / LEAP_WINDUP_SECS).clamp(0.0, 1.0);
                 pose.scale_y = 1.0 - LEAP_WINDUP_SQUASH * windup * windup;
+                pose.tuck = 1.0 - windup * windup;
             }
             Mode::Slide { side, .. } => {
                 // 貼著牆滑：抓著牆的那一格不動。

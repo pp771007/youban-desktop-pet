@@ -8,6 +8,8 @@ use std::path::Path;
 use petkit::pack::PetPack;
 use petkit::states;
 
+use crate::geom::Vec2;
+
 /// 透明度低於這個（約 5%）的像素歸零：AI 圖外圍常有一大片 1～3% 的霧，看不到卻會撐大點擊範圍。
 const ALPHA_NOISE: u8 = 12;
 /// 透明度高於這個的補成完全不透明（AI 圖的角色本體常是 253、254）。
@@ -27,24 +29,28 @@ pub struct Bounds {
 pub struct Trimmed<I> {
     pub image: I,
     pub bounds: Bounds,
-    /// 重心離外框左緣多遠（原圖像素）。
-    pub center_x: f32,
+    /// 重心離外框左上角多遠（原圖像素）。
+    pub center: Vec2,
 }
 
 impl<I> Trimmed<I> {
     /// `found` 是 `clean_and_bound` 的結果；整張透明就照整張算。
-    pub fn new(image: I, (width, height): (u32, u32), found: Option<(Bounds, f32)>) -> Self {
+    pub fn new(image: I, (width, height): (u32, u32), found: Option<(Bounds, Vec2)>) -> Self {
         let whole = Bounds {
             x: 0,
             y: 0,
             width,
             height,
         };
-        let (bounds, center_x) = found.unwrap_or((whole, width as f32 / 2.0));
+        let middle = Vec2 {
+            x: width as f32 / 2.0,
+            y: height as f32 / 2.0,
+        };
+        let (bounds, center) = found.unwrap_or((whole, middle));
         Self {
             image,
             bounds,
-            center_x,
+            center,
         }
     }
 }
@@ -57,6 +63,9 @@ pub struct FrameSize {
     /// 身體重心離左緣多遠（不透明度加權的平均 x）。對齊腳底時用它不用外框中心：
     /// 舉起來的鈴鐺、伸出去的腳會把外框撐寬，用外框中心對齊的話換格時身體會左右跳。
     pub center_x: f32,
+    /// 往上收多少，重心才跟同一組裡最高的那張同高（0 以上）。爬牆用：對齊腳底的話，身體縮起來時是頭往下掉；
+    /// 對齊重心，伸長時頭往上、縮起來時腳往上收，手腳才像抓著牆。
+    pub tuck: f32,
 }
 
 pub struct Frame<B> {
@@ -121,6 +130,8 @@ impl<B> SpriteSet<B> {
                 // 同一組動作用同一個縮放比例，動作之間的高低差（跳起來、蹲下）才會保留。
                 let tallest = trimmed.iter().map(|t| t.bounds.height).max();
                 let k = base_height * v.height_ratio / tallest.unwrap_or(1).max(1) as f32;
+                let above_feet = |t: &Trimmed<I>| (t.bounds.height as f32 - t.center.y) * k;
+                let highest = trimmed.iter().map(above_feet).fold(0.0, f32::max);
                 let mut frames = Vec::with_capacity(trimmed.len());
                 for t in &trimmed {
                     let w = (t.bounds.width as f32 * k).round() as u32;
@@ -128,7 +139,8 @@ impl<B> SpriteSet<B> {
                     let size = FrameSize {
                         width: w as f32,
                         height: h as f32,
-                        center_x: t.center_x * k,
+                        center_x: t.center.x * k,
+                        tuck: highest - above_feet(t),
                     };
                     out.max_width = out.max_width.max(size.width);
                     out.max_height = out.max_height.max(size.height);
@@ -157,10 +169,10 @@ impl<B> SpriteSet<B> {
     }
 }
 
-/// 就地清掉殘影、補滿近乎不透明的像素（預乘 BGRA），回傳角色外框與重心離外框左緣多遠；整張透明回傳 `None`。
-pub fn clean_and_bound(pixels: &mut [u8], w: u32, h: u32, stride: u32) -> Option<(Bounds, f32)> {
+/// 就地清掉殘影、補滿近乎不透明的像素（預乘 BGRA），回傳角色外框與重心離外框左上角多遠；整張透明回傳 `None`。
+pub fn clean_and_bound(pixels: &mut [u8], w: u32, h: u32, stride: u32) -> Option<(Bounds, Vec2)> {
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (u32::MAX, u32::MAX, 0, 0);
-    let (mut mass, mut moment) = (0u64, 0u64);
+    let (mut mass, mut moment_x, mut moment_y) = (0u64, 0u64, 0u64);
     for y in 0..h {
         let row = &mut pixels[(y * stride) as usize..(y * stride + w * BYTES_PER_PIXEL) as usize];
         for (x, px) in row
@@ -182,7 +194,8 @@ pub fn clean_and_bound(pixels: &mut [u8], w: u32, h: u32, stride: u32) -> Option
             }
             let x = x as u32;
             mass += px[3] as u64;
-            moment += px[3] as u64 * x as u64;
+            moment_x += px[3] as u64 * x as u64;
+            moment_y += px[3] as u64 * y as u64;
             min_x = min_x.min(x);
             max_x = max_x.max(x);
             min_y = min_y.min(y);
@@ -197,7 +210,12 @@ pub fn clean_and_bound(pixels: &mut [u8], w: u32, h: u32, stride: u32) -> Option
             height: max_y - min_y + 1,
         };
         // +0.5：像素的中心在格子中間。
-        (rect, moment as f32 / mass as f32 + 0.5 - min_x as f32)
+        let from = |moment: u64, edge: u32| moment as f32 / mass as f32 + 0.5 - edge as f32;
+        let center = Vec2 {
+            x: from(moment_x, min_x),
+            y: from(moment_y, min_y),
+        };
+        (rect, center)
     })
 }
 
@@ -217,8 +235,8 @@ mod tests {
         assert_eq!(rect.width, 20);
         // 重心 = (0+…+9+19)/11 + 半格 ≈ 6.3：被鈴鐺拉過去一點點，遠不到外框中心。
         assert!(
-            (center - (64.0 / 11.0 + 0.5)).abs() < 0.01,
-            "center {center}"
+            (center.x - (64.0 / 11.0 + 0.5)).abs() < 0.01,
+            "center {center:?}"
         );
     }
 
