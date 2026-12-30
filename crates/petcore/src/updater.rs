@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use petkit::config::write_atomic;
+use petkit::config::{DEFAULT_PET, write_atomic};
+use petkit::pack::FRAMES_DIR;
 use petkit::update_status::UpdateStatus;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -54,6 +55,14 @@ const SETUP_ARGS: [&str; 5] = [
 /// 背景安裝的紀錄（放在 update 資料夾）：裝失敗、柚伴沒回來時查原因用。
 const SETUP_LOG: &str = "setup.log";
 const OLD_EXT: &str = "old";
+/// 以前跟著預設桌寵一起裝、現在不用的圖（爬牆改用走路圖）。更新只覆寫、不刪檔，不清掉的話牠會繼續用舊圖爬。
+/// 其他桌寵的圖是整個資料夾換掉（`petkit::pet_download`），不用管。
+const RETIRED_FRAMES: [&str; 4] = [
+    "climb_01.png",
+    "climb_02.png",
+    "climb_03.png",
+    "climb_04.png",
+];
 /// 解好的新版旁邊記一下版本號（放在 staged 外面，換檔時不會被複製進安裝資料夾）。
 const VERSION_FILE: &str = "staged-version";
 /// 新版的包裡一定要有這支，沒有就是壞的包。
@@ -284,8 +293,12 @@ fn copy_tree(from: &Path, to: &Path, moved: &mut Vec<PathBuf>) -> io::Result<()>
     Ok(())
 }
 
-/// 上次更新留下的 `.old`（舊核心已經結束了，這時刪得掉）。
+/// 上次更新留下的 `.old`（舊核心已經結束了，這時刪得掉）和不再用的圖。
 pub fn cleanup(install_dir: &Path) {
+    let frames = install_dir.join("pets").join(DEFAULT_PET).join(FRAMES_DIR);
+    for name in RETIRED_FRAMES {
+        let _ = fs::remove_file(frames.join(name));
+    }
     let Ok(entries) = fs::read_dir(install_dir) else {
         return;
     };
@@ -349,6 +362,28 @@ mod tests {
         assert!(!staged.exists());
         cleanup(&install);
         assert!(!install.join(CORE_EXE).with_extension(OLD_EXT).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 從還有爬牆圖的版本更新上來：預設桌寵的舊爬牆圖要不見，其他圖和使用者自己的桌寵不動。
+    #[test]
+    fn climbing_art_left_by_an_older_version_is_removed() {
+        let root = std::env::temp_dir().join(format!("petcore-retired-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let frame = |pet: &str, name: &str| root.join("pets").join(pet).join(FRAMES_DIR).join(name);
+        for pet in [DEFAULT_PET, "my-cat"] {
+            fs::create_dir_all(root.join("pets").join(pet).join(FRAMES_DIR)).unwrap();
+            for name in ["walk_01.png", "climb_01.png", "climb_04.png"] {
+                fs::write(frame(pet, name), b"png").unwrap();
+            }
+        }
+
+        cleanup(&root);
+
+        assert!(!frame(DEFAULT_PET, "climb_01.png").exists());
+        assert!(!frame(DEFAULT_PET, "climb_04.png").exists());
+        assert!(frame(DEFAULT_PET, "walk_01.png").exists());
+        assert!(frame("my-cat", "climb_01.png").exists(), "使用者自己的不刪");
         let _ = fs::remove_dir_all(&root);
     }
 }
