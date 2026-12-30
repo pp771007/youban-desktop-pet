@@ -47,6 +47,11 @@ POSE_CHANGED = 23
 # Share of the left, right or top side covered by one straight run. Bundled pets reach 0.13;
 # frames that were cut off start at 0.20.
 CUT_FLAT = 0.16
+# The engine puts the rightmost pixel of a climbing frame against the wall. When that is a whisker or one raised paw,
+# the rest hangs in the air: the top, middle and bottom third should each come close to the wall. This is the furthest
+# one, as a share of the height. Measured on the bundled pets: holding on (or swimming up close to it) stays below
+# 0.10, standing in the air next to the wall starts at 0.108.
+WALL_GAP = 0.10
 # Bright magenta left on the outline by background removal: no pet is that colour, and a clean pack has 2 such
 # pixels at most.
 PINK_RIM_PIXELS = 20
@@ -278,12 +283,22 @@ class Pack:
                 self.check_same_pose("idle_01" if state == "blink" else frames[0][0].stem, first, rest, k)
             if state == "hop" and len(frames) > 1 and frames[0][1].height >= frames[1][1].height:
                 self.looks.append("hop: the first frame should crouch, so be shorter than the second")
+            if state == "climb":
+                self.check_wall(label(state, variant), frames)
         for colour, found in self.rims.items():
             share, worst = max(found)
             names = ", ".join(name for _, name in sorted(found, key=lambda x: x[1]))
             self.looks.append(
                 f"{colour} rim left by background removal? {len(found)} frames, worst {worst} "
                 f"({share:.0%} of the outline): {names}"
+            )
+
+    def check_wall(self, where: str, frames: list[tuple[Path, Image.Image]]) -> None:
+        away = [f"{f.stem} ({gap:.0%})" for f, im in frames if (gap := wall_gap(im)) > WALL_GAP]
+        if away:
+            self.looks.append(
+                f"{where}: part of the body is far from the wall on the right (share of the height) - "
+                f"fine only for a pet that flies up: {', '.join(away)}"
             )
 
     def open_frame(self, f: Path) -> Image.Image | None:
@@ -386,6 +401,16 @@ def backdrop_rims(im: Image.Image) -> list[float]:
     ):
         out.append(float(tinted[outermost].mean() - tinted[next_to_it].mean()))
     return out
+
+
+def wall_gap(im: Image.Image) -> float:
+    """How far the top, middle or bottom third stays from the rightmost pixel, whichever is furthest."""
+    solid = np.asarray(im.getchannel("A")) > 128
+    if not solid.any():
+        return 0.0
+    solid = solid[np.ix_(solid.any(1), solid.any(0))]
+    gaps = np.where(solid.any(1), solid[:, ::-1].argmax(1), solid.shape[1]) / len(solid)
+    return float(max(third.min() for third in np.array_split(gaps, 3) if third.size))
 
 
 def label(state: str, variant: str) -> str:
