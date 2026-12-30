@@ -2011,7 +2011,9 @@ async function openItemEdit(ws, original, isNew) {
       const sessionPicker = d.resume === 'pinned'
         ? (sessions.length
           ? h('select', { class: 'select', 'aria-label': '固定接哪一場', onchange: (e) => { d.session = e.target.value; refresh(); } },
-            sessions.map((s) => h('option', { value: s.id, selected: s.id === d.session }, `${sessionLabel(s)}　${s.when}`)))
+            // 收起來那一格也要分左右排，不能只有字：照著選中的那一項畫。
+            h('button', {}, h('selectedcontent')),
+            sessions.map((s) => h('option', { value: s.id, selected: s.id === d.session }, h('span', { class: 'option-label' }, sessionLabel(s)), ' ', h('span', { class: 'option-note' }, s.when))))
           : errorNote('pinnedSession', '這個資料夾還沒有對話'))
         : d.resume === 'latest' && hint ? h('div', { class: 'row-meta' }, `上次：${sessionLabel(hint)}`) : null;
       drawer.replaceChildren(
@@ -2963,7 +2965,14 @@ async function main() {
   content.addEventListener('scroll', spySub, { passive: true });
   for (const type of ['wheel', 'pointerdown', 'keydown']) content.addEventListener(type, releasePinnedSub, { passive: true });
   document.getElementById('drawer-backdrop').addEventListener('click', closeEditor);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && editor) closeEditor(); });
+  // 下拉選單點開時焦點在選項上：那時的 Esc 只關清單，不關整個面板。
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && editor && !e.target.closest('option')) closeEditor(); });
+  // 下拉選單的清單：滑鼠移到哪一項焦點就跟過去，同一時間只亮一項（同 `menuButton`）。
+  // 用 pointermove：方向鍵換項時清單會在不動的滑鼠底下捲，不能算滑鼠移過去。
+  document.addEventListener('pointermove', (e) => {
+    const option = e.target.closest('option');
+    if (option && option !== document.activeElement) option.focus({ preventScroll: true });
+  });
   document.getElementById('start-core').addEventListener('click', async () => { await invoke('start_core'); setTimeout(pollCore, 800); });
   // 切到別的視窗時，滑鼠移開範圍那一列的通知收不到：框一起收掉。
   window.addEventListener('blur', () => previewArea());

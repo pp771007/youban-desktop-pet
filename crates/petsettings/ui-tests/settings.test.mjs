@@ -565,6 +565,12 @@ for (const scheme of ['light', 'dark']) {
     check(await page.locator('.drawer').getByText('上次：修登入').isVisible(), 'a Claude item shows which conversation it will resume');
     await page.locator('.drawer').getByRole('button', { name: '固定一場' }).click();
     await page.getByRole('combobox', { name: '固定接哪一場' }).selectOption('s-new');
+    // 清單開著時按 Esc 只關清單：面板一起關掉的話，改到一半的東西就沒了
+    await page.getByRole('combobox', { name: '固定接哪一場' }).click();
+    const listOpen = () => page.evaluate(() => !!document.querySelector('select:open'));
+    const openedList = await listOpen();
+    await page.keyboard.press('Escape');
+    check(openedList && !(await listOpen()) && await page.locator('.drawer.open').count() === 1, 'Escape in an open dropdown closes the list, not the editor');
     // 開好之後的樣子三選一：一般、最大化、縮小
     check(await page.locator('.drawer').getByRole('button', { name: '最大化' }).getAttribute('aria-pressed') === 'true', 'the item editor shows the saved window state');
     await page.locator('.drawer').getByRole('button', { name: '縮小' }).click();

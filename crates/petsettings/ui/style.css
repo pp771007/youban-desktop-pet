@@ -291,6 +291,65 @@ button, input, select { font: inherit; color: inherit; }
 /* 跟停用的按鈕同一套（例：天氣那一列開關關著時，時間那格不能改）。
    瀏覽器內建會把停用的 select 再調成 0.7 透明，要蓋掉，不然它比輸入框更淡。 */
 .input:disabled, .select:disabled { cursor: not-allowed; background: var(--color-surface-sunken); border-color: var(--color-border); color: var(--color-text-disabled); opacity: 1; }
+
+/* 下拉選單點開的清單：跟 `.menu` 同一種長相。還是原生的 <select>，鍵盤操作、讀螢幕軟體都照舊；
+   WebView2 太舊（Chromium 135 以前）不認得 base-select，就退回瀏覽器內建的樣子。 */
+@supports (appearance: base-select) {
+  .select, .select::picker(select) { appearance: base-select; }
+  /* 最窄剛好放得下四個字（「那瑪夏區」「最後一個」）：寬度跟著選中的那一項走，太窄的話換一項旁邊的東西就跟著跳。 */
+  .select { display: inline-flex; align-items: center; gap: calc(var(--space-2) * 1px); min-width: 120px; cursor: pointer; }
+  .select::picker-icon {
+    content: '';
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-left: auto;
+    background: var(--color-text-muted);
+    mask: url(icons/chevron-down.svg) center / contain no-repeat;
+  }
+  /* 往下開，放不下才往上（內建是哪邊空間大就往哪邊）。 */
+  .select::picker(select) {
+    position-try-order: normal;
+    /* 跟那一格一樣寬，太長的對話標題折行；窄的那幾格留得下打勾和捲軸。 */
+    max-width: max(anchor-size(width), 200px);
+    max-height: 320px;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+    margin: 6px 0;
+    padding: calc(var(--space-1) * 1px);
+    border: var(--outline) solid var(--color-border);
+    border-radius: calc(var(--radius-md) * 1px);
+    background: var(--color-surface-raised);
+    color: var(--color-text);
+    box-shadow: 0 12px 32px color-mix(in srgb, var(--color-shadow) 22%, transparent);
+  }
+  .select:open::picker(select) { animation: pop calc(var(--motion-fast) * 1ms) ease-out; }
+  .select option {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space-2) * 1px);
+    min-height: 38px;
+    padding: calc(var(--space-1) * 1px) calc(var(--space-3) * 1px);
+    border-radius: calc(var(--radius-sm) * 1px);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .select option:focus { outline: none; background: var(--color-hover-accent); }
+  .select option:disabled { display: none; }
+  .select option::checkmark {
+    content: '';
+    flex: none;
+    width: 18px;
+    height: 18px;
+    background: var(--color-accent);
+    mask: url(icons/check.svg) center / contain no-repeat;
+  }
+}
+/* 選項右邊淡淡的補充（這場對話多久以前用過）：收起來時顯示的那一格也一樣排。 */
+.select selectedcontent { flex: 1; min-width: 0; display: flex; align-items: center; gap: calc(var(--space-3) * 1px); }
+.option-label { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.select selectedcontent .option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.option-note { flex: none; color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); font-weight: 400; }
 .input-time { width: 140px; }
 .input-number { width: 88px; }
 /* 數字框後面的單位：寬度固定，上下幾列的數字框才對得齊。 */
