@@ -150,6 +150,11 @@ const PET_WINDOW_SECS: f64 = 1.2;
 const PET_MIN_STEP_PX: f32 = 2.0;
 /// 滑鼠在這麼多個桌寵身高以內，桌寵會轉頭看它。
 const LOOK_AT_CURSOR_HEIGHTS: f32 = 2.5;
+/// 牠自己走動時不走到滑鼠底下：滑鼠在身上會被當成要點牠（`Env::held`），滑鼠不移開就一直站在那裡。
+/// 身體邊緣離滑鼠這麼多個身高就停（走路的圖比站姿寬，現有桌寵最多寬 0.47），
+/// 滑鼠比腳底高這麼多個身高以內才算擋在前面（走路的圖最高 1.15）。
+const CURSOR_GAP_HEIGHTS: f32 = 0.5;
+const CURSOR_IN_WAY_HEIGHTS: f32 = 1.25;
 
 /// 走到視窗邊緣、前面有別的視窗頂端（距離都以身寬、高度以身高計）：
 /// 縫比 `STEP_OVER_GAP_WIDTHS` 窄（而且兩邊差不多高）直接走過去，身體跨得過去；
@@ -1397,6 +1402,12 @@ impl Pet {
                 if !matches!(self.mode, Mode::Walk { .. }) {
                     return false;
                 }
+                // 在禁止範圍裡的要先走出去，滑鼠擋著也走。
+                if self.cursor_in_way(dir, 0.0, env) && self.block_at(self.x, self.y, env).is_none()
+                {
+                    self.set_idle(now);
+                    return false;
+                }
                 let ease = walk_ease(t, (until - now) as f32);
                 let speed = env.walk_speed_dip.unwrap_or(DEFAULT_WALK_SPEED_DIP)
                     * env.px_per_dip
@@ -1648,7 +1659,16 @@ impl Pet {
                         let dx = cx - self.x;
                         let dir = dx.signum();
                         self.facing_left = dir < 0.0;
-                        if dx.abs() <= POUNCE_RANGE_HEIGHTS * env.pet_height {
+                        let in_range = dx.abs() <= POUNCE_RANGE_HEIGHTS * env.pet_height;
+                        // 撲上去會再往前衝一段。
+                        let lunge = if in_range {
+                            POUNCE_SPEED_HEIGHTS * env.pet_height * POUNCE.secs
+                        } else {
+                            0.0
+                        };
+                        if critter && self.cursor_in_way(dir, lunge, env) {
+                            self.give_up_chase(critter, now);
+                        } else if in_range {
                             self.emote(Emote::Note);
                             if critter {
                                 self.happen(Happening::Pounced);
@@ -2688,6 +2708,28 @@ impl Pet {
         self.set_mode(Mode::Climb { side, target_y }, now);
     }
 
+    /// 往 `dir` 再走 `dist` 遠，會不會走到滑鼠底下。
+    fn cursor_in_way(&self, dir: f32, dist: f32, env: &Env) -> bool {
+        let h = env.pet_height;
+        env.cursor.is_some_and(|(cx, cy)| {
+            let ahead = (cx - self.x) * dir;
+            ahead > 0.0
+                && ahead <= env.pet_half_width + h * CURSOR_GAP_HEIGHTS + dist
+                && cy <= self.y
+                && cy >= self.y - h * CURSOR_IN_WAY_HEIGHTS
+        })
+    }
+
+    /// 隨機挑一邊走 `dist` 遠；那一邊有滑鼠就走另一邊。
+    fn pick_dir(&mut self, dist: f32, env: &Env) -> f32 {
+        let dir = if self.rand01() < 0.5 { -1.0 } else { 1.0 };
+        if self.cursor_in_way(dir, dist, env) {
+            -dir
+        } else {
+            dir
+        }
+    }
+
     /// 滑鼠靠近時轉頭看它、身體微微往那邊傾。
     fn look_at_cursor(&mut self, env: &Env) {
         let target = match env.cursor {
@@ -3089,7 +3131,7 @@ impl Pet {
         }
         match index {
             0 => {
-                let dir = if self.rand01() < 0.5 { -1.0 } else { 1.0 };
+                let dir = self.pick_dir(0.0, env);
                 let until = now + self.rand_range(WALK_SECS) as f64;
                 let run_chance = if env.activity == Activity::Lively {
                     RUN_CHANCE_LIVELY
@@ -3132,7 +3174,7 @@ impl Pet {
             }
             7 => self.set_mode(Mode::Spin, now),
             8 => {
-                let dir = if self.rand01() < 0.5 { -1.0 } else { 1.0 };
+                let dir = self.pick_dir(ROLL_DIST_HEIGHTS * env.pet_height, env);
                 self.set_mode(Mode::Roll { dir }, now);
             }
             9 => {
@@ -3880,6 +3922,41 @@ mod tests {
         env.held = false;
         run(&mut pet, &mut now, 120.0, &env);
         assert_ne!(pet.x, x, "walks again once the cursor leaves");
+    }
+
+    /// 滑鼠停在地上：散步、翻滾、追小蟲都不會走到它底下（走到就被當成要點牠，再也不動）。
+    #[test]
+    fn never_wanders_onto_a_resting_cursor() {
+        let mut env = env();
+        env.activity = Activity::Lively;
+        let cursor_x = 1000.0;
+        env.cursor = Some((cursor_x, 960.0));
+        for critter in [None, Some((1100.0, 900.0))] {
+            env.critter = critter;
+            for start in [600.0, 1400.0] {
+                let (mut now, mut pet) = (0.0, Pet::new(start, 1000.0, 0.0, 13));
+                let (mut low, mut high) = (start, start);
+                for _ in 0..(600.0 / DT) as usize {
+                    now += DT as f64;
+                    pet.update(now, DT, &env);
+                    if [states::WALK, states::ROLL].contains(&pet.state()) && pet.y == env.ground_y
+                    {
+                        assert!(
+                            (pet.x - cursor_x).abs() > env.pet_half_width,
+                            "{} onto the cursor at {now:.1}s (x {}, critter {critter:?})",
+                            pet.state(),
+                            pet.x
+                        );
+                    }
+                    (low, high) = (low.min(pet.x), high.max(pet.x));
+                }
+                // 小蟲在測試裡不會飛走，牠會一直回去追。
+                assert!(
+                    critter.is_some() || high - low > 300.0,
+                    "stopped wandering ({low} to {high})"
+                );
+            }
+        }
     }
 
     #[test]
