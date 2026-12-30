@@ -11,7 +11,7 @@ usage: python colormatch.py measure <frame.png>...
          the map is computed before anything is written). Pick refs with a similar pose.
 
 Fur detection assumes warm, light fur (the capybara); other palettes need the thresholds adjusted.
-Overwrites the files - commit the originals first, and never run apply twice on the same batch.
+Overwrites the files. Never run apply twice on the same batch.
 """
 import sys
 

@@ -23,7 +23,7 @@ Separate drawings never match exactly (the eye sits a little elsewhere), so a fe
 is noise: moving the box changes the answer by that much. Fix only what is clearly off (8% and up)
 and what the overlay confirms - the right tile should line up the outline and the orange where the
 left one shows them doubled.
-Needs numpy and Pillow. Overwrites the files with --apply - commit the originals first.
+Needs numpy and Pillow. Overwrites the files with --apply.
 """
 import argparse
 

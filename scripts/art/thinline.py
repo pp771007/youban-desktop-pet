@@ -9,7 +9,7 @@ usage: python thinline.py <target_pct> <height_ratio> <frame.png>...
   Pass all frames of ONE state/variant at once: N is computed from the tallest frame,
   because the engine scales a whole variant by its tallest frame.
 
-Overwrites the files - commit the originals first.
+Overwrites the files.
 """
 import math
 import sys
