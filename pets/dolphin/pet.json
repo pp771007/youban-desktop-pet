@@ -67,6 +67,10 @@
       ],
       "procedural": false
     },
+    "climb": {
+      "heightRatio": 1.99,
+      "fps": 6
+    },
     "hop": {
       "heightRatio": 1.51,
       "durations": [

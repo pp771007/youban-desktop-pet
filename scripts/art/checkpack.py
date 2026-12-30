@@ -49,7 +49,7 @@ POSE_CHANGED = 23
 CUT_FLAT = 0.16
 # The engine puts the rightmost pixel of a climbing frame against the wall. When that is a whisker or one raised paw,
 # the rest hangs in the air: the top, middle and bottom third should each come close to the wall. This is the furthest
-# one, as a share of the height. Measured on eleven pets' climbing art: one leg stretched down, or flying up,
+# one, as a share of the height. Measured on the bundled pets: climbing with one leg stretched down, or flying up,
 # reaches 0.125; hanging in the air next to the wall starts at 0.158.
 WALL_GAP = 0.14
 # Bright magenta left on the outline by background removal: no pet is that colour, and a clean pack has 2 such

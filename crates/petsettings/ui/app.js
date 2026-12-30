@@ -1298,9 +1298,9 @@ function actionGroup(s, g, gi, count, fps, example) {
   h('button', { class: 'thumb-remove', 'aria-label': `刪掉第 ${i + 1} 張`, onclick: () => applyActions(invoke('remove_frame', { id: e.id, state: s, variant: g.variant, index: i }), s) }, icon('x'))));
   return h('div', { class: 'action-group' },
     h('div', { class: 'compare' },
-      // 範例只放在第一組旁邊；其他組、沒有範例的動作（爬牆）留同寬的空位，你的圖才會對齊。
-      gi === 0 && example.length
-        ? h('div', { class: 'compare-cell' }, player(example, fps, 'compare-img'), h('span', { class: 'compare-label' }, '範例'))
+      // 範例只放在第一組旁邊；其他組留同寬的空位，你的圖才會對齊。
+      gi === 0
+        ? h('div', { class: 'compare-cell' }, example.length ? player(example, fps, 'compare-img') : h('span', { class: 'compare-empty' }), h('span', { class: 'compare-label' }, '範例'))
         : h('div', { class: 'compare-cell spacer' }),
       h('div', { class: `compare-cell mine${g.frames.length ? '' : ' empty'}` },
         g.frames.length ? player(g.frames, fps, 'compare-img') : h('span', { class: 'compare-empty' }, icon('plus')),
@@ -1325,7 +1325,7 @@ async function addFrames(s, variant, files) {
 }
 
 function promptPanel(s, example) {
-  const text = actionPrompt(s, example.length > 0);
+  const text = actionPrompt(s);
   return h('div', { class: 'prompt-panel' },
     h('pre', { class: 'prompt-text' }, text),
     h('div', { class: 'row' },
