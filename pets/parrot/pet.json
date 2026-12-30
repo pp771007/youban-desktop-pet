@@ -34,7 +34,7 @@
     "doze": { "heightRatio": 1.04 },
     "yawn": { "heightRatio": 1.06 },
     "wake": { "heightRatio": 1.09, "durations": [550, 550], "procedural": false },
-    "climb": { "heightRatio": 1.2, "fps": 6 },
+    "climb": { "heightRatio": 1.03, "fps": 6 },
     "hop": { "heightRatio": 1.09, "durations": [150, 400] },
     "dizzy": { "heightRatio": 1.03, "fps": 4 },
     "notify": { "heightRatio": 1.0 },

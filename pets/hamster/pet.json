@@ -44,7 +44,7 @@
     "doze": { "frames": 1, "heightRatio": 0.92 },
     "yawn": { "frames": 1, "heightRatio": 0.97 },
     "wake": { "frames": 1, "heightRatio": 0.96, "procedural": false },
-    "climb": { "frames": 4, "fps": 5, "heightRatio": 0.98 },
+    "climb": { "frames": 4, "fps": 5, "heightRatio": 1.13 },
     "talk": { "frames": 2, "fps": 6, "heightRatio": 0.89 },
     "dizzy": { "frames": 2, "fps": 4, "heightRatio": 0.97 },
     "eat": { "frames": 2, "fps": 4, "heightRatio": 0.89 },
