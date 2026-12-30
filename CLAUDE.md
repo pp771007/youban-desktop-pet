@@ -68,5 +68,6 @@ repo 公開在 GitHub 上，這份檔、其他文件、程式註解、commit 訊
 ## Git
 
 - GitHub 上是**公開** repo（私人 repo 的 Release 下載要權杖，自動更新用不了）；什麼不能寫見最上面那節。
+- **提交和 PR 不帶 Claude 署名**：作者、提交者用 repo 主人的身分；訊息和 PR 說明不加 `Co-Authored-By`、`Claude-Session`、「Generated with Claude Code」、工作階段或討論串連結，工具預設要加也不加。`attribution.yml` 會檢查 PR，有就紅。
 - 發版照 `docs/DEVELOPMENT.md` 的「發版」：改版號、本機打帶玩家說明的 annotated tag → 先只推 main，等 `ci.yml` 綠 → 才推 tag → GitHub Actions 打包、發 Release。不用在本機跑測試。已發布的 tag 不要再動。
 - **推 tag 之前先把版號、玩家看的更新說明全文、會影響誰講給使用者聽，等他同意**。`.claude/hooks/release-guard.mjs` 會擋推 tag、`gh release create` 這類指令，擋下時的訊息會說怎麼放行。缺口：它只在「這個 repo 開的 session」裡生效，從別的資料夾開的 session 進來操作不會被擋；用變數拼出來的指令也認不出來。

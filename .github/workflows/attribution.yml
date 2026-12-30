@@ -1,0 +1,30 @@
+# PR 新增的提交、標題和說明帶 Claude 署名就紅（規則在 scripts/check-attribution.mjs）。
+# 跟 ci.yml 分開：改 PR 說明也要重查（edited），不必連測試一起重跑。
+name: attribution
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  attribution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: 檢查規則的測試
+        run: node --test scripts/check-attribution.test.mjs
+
+      - name: 沒有 Claude 署名
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-attribution.mjs "$BASE" "$HEAD"
