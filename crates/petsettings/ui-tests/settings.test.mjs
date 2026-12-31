@@ -335,6 +335,7 @@ for (const scheme of ['light', 'dark']) {
 
     // 動作編輯：一次加好幾張 → 出現速度；調快、看提示詞、刪一張、多一組待機
     const walk = page.locator('#action-walk');
+    check(await page.evaluate(() => Object.keys(ACTIONS).every((s) => document.getElementById(`action-${s}`))), 'every action can be edited');
     await walk.locator('.thumb.add input[type=file]').setInputFiles([{ name: 'w1.png', mimeType: 'image/png', buffer: tinyPng }, { name: 'w2.png', mimeType: 'image/png', buffer: tinyPng }]);
     await walk.locator('.thumb:not(.add)').nth(1).waitFor();
     check(await page.evaluate(() => window.__mock.calls.some((c) => c.cmd === 'add_frames' && c.state === 'walk' && c.count === 2)), 'several images can be added to an action at once');
