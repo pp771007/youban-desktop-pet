@@ -90,6 +90,11 @@ fn fetch(asset: &str) -> Result<Vec<u8>, DownloadError> {
     Ok(bytes)
 }
 
+/// 這一版製作包的下載網址，給能自己開連結的 AI。
+pub fn kit_url() -> String {
+    url(ASSET_KIT)
+}
+
 /// 下載給 AI 的製作包，存成 `dest`。會等到下載完才回來，在背景執行緒呼叫。
 pub fn download_kit(dest: &Path) -> Result<(), DownloadError> {
     save_kit(dest, &fetch(ASSET_KIT)?)
@@ -233,6 +238,17 @@ mod tests {
         fs::create_dir_all(bundled.join(FRAMES_DIR)).unwrap();
         assert!(!removable(&bundled) && remove(&bundled).is_err());
         assert!(bundled.join(FRAMES_DIR).is_dir(), "跟著程式發的不刪");
+    }
+
+    #[test]
+    fn the_kit_link_points_at_this_version() {
+        assert_eq!(
+            kit_url(),
+            format!(
+                "https://github.com/pp771007/youban-desktop-pet/releases/download/v{}/ai-pet-kit.zip",
+                env!("CARGO_PKG_VERSION")
+            )
+        );
     }
 
     #[test]

@@ -1058,6 +1058,7 @@ function renderPets(page) {
   page.append(subSection('選桌寵', grid,
     h('div', { class: 'pets-more' },
       h('button', { class: 'btn btn-ghost btn-small', disabled: state.kitDownloading, onclick: saveAiKit }, icon('download'), state.kitDownloading ? '下載中…' : '下載給 AI 的製作包'),
+      h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '複製製作包的連結', title: '複製製作包的連結', onclick: copyKitLink }, icon('link')),
       h('button', { class: 'btn btn-ghost btn-small', onclick: () => invoke('open_pets_dir') }, icon('folder-open'), '打開桌寵資料夾'))));
   page.append(...renderBehavior());
 }
@@ -1075,6 +1076,12 @@ async function saveAiKit() {
     state.kitDownloading = false;
     render();
   }
+}
+
+/** 有的 AI 給連結就會自己下載，不用先存到電腦。 */
+async function copyKitLink() {
+  await navigator.clipboard.writeText(await invoke('ai_kit_url'));
+  toast('已複製製作包的連結，可以貼給 AI');
 }
 
 /** 刪掉下載的內建桌寵（卡片留著，變回「下載」）；正在用的那隻先換回預設那隻。 */

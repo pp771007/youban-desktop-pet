@@ -696,6 +696,12 @@ async fn save_ai_kit() -> CmdResult<()> {
     .map_err(err)?
 }
 
+/// 製作包的下載網址，畫面複製給使用者貼給 AI。
+#[tauri::command]
+fn ai_kit_url() -> String {
+    pet_download::kit_url()
+}
+
 fn downloads_dir() -> CmdResult<std::path::PathBuf> {
     std::env::var_os("USERPROFILE")
         .map(|p| std::path::PathBuf::from(p).join("Downloads"))
@@ -1045,6 +1051,7 @@ fn main() {
             example_frames,
             save_example,
             save_ai_kit,
+            ai_kit_url,
             delete_pet,
             autostart_status,
             set_autostart,
