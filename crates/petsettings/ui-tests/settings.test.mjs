@@ -260,6 +260,16 @@ for (const scheme of ['light', 'dark']) {
     check(await page.locator('.pet-cell', { hasText: '海豚' }).getByRole('button', { name: '刪除' }).count() === 0, 'a removed pet can be downloaded again, not removed');
     await page.locator('.pet-card', { hasText: '水豚（側面）' }).click();
     check((await page.locator('.pet-card', { hasText: '水豚' }).first().innerText()).includes('陪你 12 天'), 'pet card shows days together');
+    // 給 AI 的製作包：下載時按鈕不能再按，失敗會說，好了告訴使用者存在哪
+    const kit = page.locator('.pets-more button').first();
+    for (const [ok, message] of [[false, '下載失敗'], [true, '製作包已存到「下載」']]) {
+      await page.getByRole('button', { name: '下載給 AI 的製作包' }).click();
+      await page.waitForFunction(() => window.__mock.finishKit);
+      check(await kit.isDisabled() && (await kit.innerText()).includes('下載中'), 'the AI kit button shows it is downloading');
+      await page.evaluate((v) => window.__mock.finishKit(v), ok);
+      await page.waitForFunction((m) => document.getElementById('toast').textContent.includes(m), message);
+      check(await kit.isEnabled(), `the AI kit button is back after: ${message}`);
+    }
     // 取名字：寫進設定，卡片與側欄跟著換；清空就回到桌寵包自己的名字
     const nameBox = () => page.getByRole('textbox', { name: '名字' });
     check(await nameBox().getAttribute('placeholder') === '水豚（側面）' && await nameBox().inputValue() === '', 'name box shows the pet kind until named');

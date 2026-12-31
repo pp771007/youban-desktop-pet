@@ -107,6 +107,8 @@ const state = {
   pets: [],
   /** 正在下載動作圖的那隻（id）。 */
   downloading: null,
+  /** 正在下載給 AI 的製作包。 */
+  kitDownloading: false,
   sizes: [],
   version: '',
   coreRunning: false,
@@ -1055,8 +1057,24 @@ function renderPets(page) {
       h('button', { class: 'pet-card add', onclick: openNewPet }, h('span', { class: 'add-plus' }, icon('plus')), h('span', { class: 'pet-name' }, '新增桌寵'))));
   page.append(subSection('選桌寵', grid,
     h('div', { class: 'pets-more' },
+      h('button', { class: 'btn btn-ghost btn-small', disabled: state.kitDownloading, onclick: saveAiKit }, icon('download'), state.kitDownloading ? '下載中…' : '下載給 AI 的製作包'),
       h('button', { class: 'btn btn-ghost btn-small', onclick: () => invoke('open_pets_dir') }, icon('folder-open'), '打開桌寵資料夾'))));
   page.append(...renderBehavior());
+}
+
+/** 下載給 AI 的製作包（規範、提示詞、範例、檢查工具），存到「下載」資料夾。 */
+async function saveAiKit() {
+  state.kitDownloading = true;
+  render();
+  try {
+    await invoke('save_ai_kit');
+    toast('製作包已存到「下載」，跟角色圖一起交給 AI');
+  } catch {
+    toastError('下載失敗，請確認網路後再試');
+  } finally {
+    state.kitDownloading = false;
+    render();
+  }
 }
 
 /** 刪掉下載的內建桌寵（卡片留著，變回「下載」）；正在用的那隻先換回預設那隻。 */

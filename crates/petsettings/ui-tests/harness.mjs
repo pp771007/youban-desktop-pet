@@ -188,6 +188,9 @@ export function mockBackend(tokens) {
         resolve();
       };
     }),
+    save_ai_kit: () => new Promise((resolve, reject) => {
+      db.finishKit = (ok) => { db.finishKit = null; if (ok) resolve(); else reject(new Error('offline')); };
+    }),
     window_layout: () => [{ id: 4242, title: '記事本', exe: 'notepad.exe', left: 100, top: 50, width: 800, height: 600 }],
     core_running: () => db.running,
     send_core: ({ command }) => {
