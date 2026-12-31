@@ -23,8 +23,11 @@ const INTERVAL_ENV: &str = "YOUBAN_DESKTOP_PET_MEM_INTERVAL_SECS";
 pub const TREND_SAMPLES: usize = 144;
 /// 把這段切成幾塊比中位數：每一塊都比前一塊高，才算「一路往上」（中間持平或降回來就是正常擺盪）。
 const TREND_BLOCKS: usize = 6;
-/// 而且頭尾差超過這麼多才回報（平常用量約 7～20MB）。
-const LEAK_ALERT_BYTES: usize = 10 * 1024 * 1024;
+/// 塊與塊之間漲最多的這幾次不算：有些功能第一次用到才載入系統元件、用完不會退（第一次截圖約多 8～15MB，
+/// 再用幾次又多一點），跳一階後持平不是漏。真的在漏的每一塊都會漲，扣掉這幾次還是很多。
+const IGNORED_STEPS: usize = 2;
+/// 扣掉之後還漲超過這麼多才回報（穩定地漏大約一天 16MB 以上）。
+const LEAK_ALERT_BYTES: usize = 8 * 1024 * 1024;
 
 pub struct MemWatch {
     path: PathBuf,
@@ -129,7 +132,7 @@ impl MemWatch {
     }
 }
 
-/// 滿 24 小時份、每一塊的中位數都比前一塊高、頭尾差夠大 → 在漏。
+/// 滿 24 小時份、每一塊的中位數都比前一塊高、扣掉漲最多的幾次還是漲得夠多 → 在漏。
 fn rising(samples: &[usize]) -> Option<Leak> {
     if samples.len() < TREND_SAMPLES {
         return None;
@@ -143,10 +146,16 @@ fn rising(samples: &[usize]) -> Option<Leak> {
             b[b.len() / 2]
         })
         .collect();
-    // 嚴格往上：平平的一段最後突然變高（剛好在忙）不算漏。
+    // 嚴格往上：中間持平或降回來就不算漏。
     let climbing = medians.windows(2).all(|w| w[1] > w[0]);
     let (from, to) = (medians[0], medians[TREND_BLOCKS - 1]);
-    (climbing && to >= from + LEAK_ALERT_BYTES).then(|| Leak {
+    let mut steps: Vec<usize> = medians
+        .windows(2)
+        .map(|w| w[1].saturating_sub(w[0]))
+        .collect();
+    steps.sort_unstable();
+    let steady: usize = steps[..steps.len() - IGNORED_STEPS].iter().sum();
+    (climbing && steady >= LEAK_ALERT_BYTES).then(|| Leak {
         from_bytes: from,
         to_bytes: to,
         samples: samples.to_vec(),
@@ -200,5 +209,37 @@ mod tests {
             let swing = [16, 22, 18, 20][i % 4] * MB;
             assert!(w.record(swing + busy).is_none(), "sample {i}");
         }
+    }
+
+    /// 每一塊的用量（KB）排成一天份的取樣。
+    fn day(blocks_kb: [usize; TREND_BLOCKS]) -> Vec<usize> {
+        blocks_kb
+            .iter()
+            .flat_map(|kb| [kb * 1024; TREND_SAMPLES / TREND_BLOCKS])
+            .collect()
+    }
+
+    #[test]
+    fn one_step_up_then_flat_is_not_a_leak() {
+        // 第一次截圖跳一階，前後各自慢慢多一點點：每一塊都比前一塊高，但不是漏。
+        assert_eq!(
+            rising(&day([20_100, 20_600, 21_600, 21_800, 36_800, 38_900])),
+            None
+        );
+        // 早上、傍晚各截了一輪圖：分兩次上去，之後持平。
+        assert_eq!(
+            rising(&day([20_000, 20_900, 31_400, 35_200, 39_100, 40_200])),
+            None
+        );
+    }
+
+    #[test]
+    fn a_leak_is_still_reported_when_a_step_happens_the_same_day() {
+        let leak = rising(&day([20_000, 23_000, 26_000, 41_000, 44_000, 47_000]))
+            .expect("still climbing apart from the step");
+        assert_eq!(
+            (leak.from_bytes, leak.to_bytes),
+            (20_000 * 1024, 47_000 * 1024)
+        );
     }
 }
