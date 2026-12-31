@@ -49,6 +49,27 @@ foreach ($pet in Get-ChildItem 'pets' -Directory) {
     if ($LASTEXITCODE -ne 0) { throw "tar failed for $($pet.Name)" }
 }
 
+# What players hand to an AI to make a whole pet (ASSET_KIT in crates/petkit/src/pet_download.rs).
+# Same layout as the repo, so the commands in the spec work as written. The .rs files are read by the tools.
+$kit = Join-Path $root 'dist\ai-pet-kit'
+if (Test-Path $kit) { Remove-Item -Recurse -Force $kit }
+$kitFiles = @(
+    'docs\pet-pack-spec.md', 'docs\pet-art-prompts.md'
+    'scripts\art\checkpack.py', 'scripts\art\lineup.py', 'scripts\art\thumb.py'
+    'scripts\art\mouth.py', 'scripts\art\headratio.py', 'scripts\art\framescale.py'
+    'crates\petkit\src\states.rs', 'crates\petkit\src\manifest.rs', 'crates\petsim\src\sheet.rs'
+)
+foreach ($file in $kitFiles) {
+    $dest = Join-Path $kit $file
+    New-Item -ItemType Directory -Force (Split-Path -Parent $dest) | Out-Null
+    Copy-Item $file $dest
+}
+New-Item -ItemType Directory -Force (Join-Path $kit 'pets') | Out-Null
+Copy-Item -Recurse "pets\$defaultPet" (Join-Path $kit "pets\$defaultPet")
+tar.exe -a -c -f (Join-Path $petZips 'ai-pet-kit.zip') -C $kit docs scripts crates pets
+if ($LASTEXITCODE -ne 0) { throw 'tar failed for the AI pet kit' }
+Remove-Item -Recurse -Force $kit
+
 if (Test-Path $zip) { Remove-Item -Force $zip }
 # Not Compress-Archive: Windows PowerShell 5.1 writes backslashes into zip entry names,
 # which other tools (and the updater's zip reader) treat as part of the file name.

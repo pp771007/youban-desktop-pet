@@ -679,11 +679,30 @@ fn save_example(state: String, label: String) -> CmdResult<()> {
         image::imageops::replace(&mut strip, f, x as i64, (height - f.height()) as i64);
         x += f.width() + EXAMPLE_GAP;
     }
-    let downloads = std::env::var_os("USERPROFILE")
-        .map(|p| std::path::PathBuf::from(p).join("Downloads"))
-        .ok_or("找不到下載資料夾")?;
-    let path = downloads.join(format!("桌寵範例-{label}.png"));
+    let path = downloads_dir()?.join(format!("桌寵範例-{label}.png"));
     strip.save(&path).map_err(err)?;
+    show_in_explorer(&path)
+}
+
+/// 下載給 AI 的製作包（規範、提示詞、水豚、檢查工具）到「下載」資料夾，並打開它所在的位置。
+#[tauri::command]
+async fn save_ai_kit() -> CmdResult<()> {
+    let path = downloads_dir()?.join(format!("柚伴桌寵製作包-{}.zip", env!("CARGO_PKG_VERSION")));
+    tauri::async_runtime::spawn_blocking(move || {
+        pet_download::download_kit(&path).map_err(|e| e.to_string())?;
+        show_in_explorer(&path)
+    })
+    .await
+    .map_err(err)?
+}
+
+fn downloads_dir() -> CmdResult<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .map(|p| std::path::PathBuf::from(p).join("Downloads"))
+        .ok_or("找不到下載資料夾".into())
+}
+
+fn show_in_explorer(path: &std::path::Path) -> CmdResult<()> {
     Command::new("explorer")
         .arg(format!("/select,{}", path.display()))
         .spawn()
@@ -1025,6 +1044,7 @@ fn main() {
             set_action_speed,
             example_frames,
             save_example,
+            save_ai_kit,
             delete_pet,
             autostart_status,
             set_autostart,

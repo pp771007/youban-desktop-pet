@@ -3,7 +3,7 @@
 - 規劃與技術選型：[PLAN.md](PLAN.md)
 - 視覺與 UI 設計系統：[design-system.md](design-system.md)
 - 桌寵包規範：[pet-pack-spec.md](pet-pack-spec.md)
-- 出圖提示詞：[art-prompts.md](art-prompts.md)
+- 做桌寵圖的提示詞：[pet-art-prompts.md](pet-art-prompts.md)；其他圖（畫風、道具、圖示）：[art-prompts.md](art-prompts.md)
 
 ## 組成
 
@@ -94,7 +94,13 @@ target/release/petplay --list     # 動作名稱
 安裝包裡只有預設那隻（`petkit::config::DEFAULT_PET`）帶動作圖。其他隻只帶 `pet.json`、`thumb.png` 和 `frames.sha256`（這一版動作圖的雜湊），動作圖打包成同一個 Release 的 `pet-<id>.zip`，使用者在設定裡第一次選它時才下載（`petkit::pet_download`）。新版改了某隻的圖，雜湊就會變，下載過的人會在背景重抓，舊圖先照用。
 repo 的 `pets/` 一律放完整的桌寵包，開發時跑的就是完整版，不會下載。
 
-在本機試下載：`scripts\package.ps1` 打包後，在 `dist\pets` 跑 `python -m http.server`，`YOUBAN_DESKTOP_PET_PETS_URL` 指過去（例 `http://127.0.0.1:8000`），再從解開的 zip 啟動。
+### 給 AI 的製作包
+
+設定 →「桌寵」的「下載給 AI 的製作包」抓的是同一個 Release 的 `ai-pet-kit.zip`（`petkit::pet_download::download_kit`），存到使用者的「下載」。
+`scripts\package.ps1` 打包：桌寵包規範、`pet-art-prompts.md`、水豚整隻、檢查工具，還有工具會讀的那幾個引擎原始檔。資料夾結構跟 repo 一樣，規範裡的指令才能照抄。
+檢查工具多讀了別的檔案或引用別支工具時，那裡的清單要一起加。
+
+在本機試下載（桌寵和製作包都是）：`scripts\package.ps1` 打包後，在 `dist\pets` 跑 `python -m http.server`，`YOUBAN_DESKTOP_PET_PETS_URL` 指過去（例 `http://127.0.0.1:8000`），再從解開的 zip 啟動。
 
 設定 →「一般」的「檢查更新」不等每天的定時，馬上查（自動更新關著也能按）；進度由核心寫在 `%LOCALAPPDATA%\youban-desktop-pet\update\status.json`。
 從 `target\` 底下跑的開發版不會自動更新，按「檢查更新」會說「開發中的版本不會更新」。

@@ -22,7 +22,9 @@ const RELEASE_URL: &str = "https://github.com/pp771007/youban-desktop-pet/releas
 /// Release 附件的檔名：`pet-<id>.zip`，跟 `scripts/package.ps1` 一致；不能用 `youban-desktop-pet-` 開頭（那是自動更新要抓的包）。
 const ASSET_PREFIX: &str = "pet-";
 const ASSET_EXT: &str = ".zip";
-/// 測試用：改從這個網址底下抓 `pet-<id>.zip`（本機假伺服器）。
+/// 給 AI 的製作包（規範、提示詞、水豚、檢查工具）在 Release 上的檔名，跟 `scripts/package.ps1` 一致。
+const ASSET_KIT: &str = "ai-pet-kit.zip";
+/// 測試用：改從這個網址底下抓 `pet-<id>.zip`、`ai-pet-kit.zip`（本機假伺服器）。
 pub const URL_ENV: &str = "YOUBAN_DESKTOP_PET_PETS_URL";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_DOWNLOAD_BYTES: u64 = 50 * 1024 * 1024;
@@ -63,13 +65,10 @@ pub fn remove(dir: &Path) -> std::io::Result<()> {
 }
 
 /// 跟這支程式同一版的 Release：桌寵包的格式一定對得上。
-fn url(id: &str) -> String {
+fn url(asset: &str) -> String {
     let base = std::env::var(URL_ENV)
         .unwrap_or_else(|_| format!("{RELEASE_URL}/v{}", env!("CARGO_PKG_VERSION")));
-    format!(
-        "{}/{ASSET_PREFIX}{id}{ASSET_EXT}",
-        base.trim_end_matches('/')
-    )
+    format!("{}/{asset}", base.trim_end_matches('/'))
 }
 
 fn agent() -> ureq::Agent {
@@ -79,21 +78,37 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+fn fetch(asset: &str) -> Result<Vec<u8>, DownloadError> {
+    let mut bytes = Vec::new();
+    agent()
+        .get(url(asset))
+        .call()?
+        .body_mut()
+        .as_reader()
+        .take(MAX_DOWNLOAD_BYTES)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// 下載給 AI 的製作包，存成 `dest`。會等到下載完才回來，在背景執行緒呼叫。
+pub fn download_kit(dest: &Path) -> Result<(), DownloadError> {
+    save_kit(dest, &fetch(ASSET_KIT)?)
+}
+
+/// 先確認真的是完整的 zip 才存：公司網路擋下來時常回一頁網頁，不能當成製作包交給使用者。
+fn save_kit(dest: &Path, zip: &[u8]) -> Result<(), DownloadError> {
+    zip::ZipArchive::new(Cursor::new(zip))?;
+    fs::write(dest, zip)?;
+    Ok(())
+}
+
 /// 下載這隻的動作圖、換進 `<dir>/frames/`。會等到下載完才回來，在背景執行緒呼叫。
 pub fn download(dir: &Path) -> Result<(), DownloadError> {
     let id = dir
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("桌寵資料夾名稱不對")?;
-    let mut bytes = Vec::new();
-    agent()
-        .get(url(id))
-        .call()?
-        .body_mut()
-        .as_reader()
-        .take(MAX_DOWNLOAD_BYTES)
-        .read_to_end(&mut bytes)?;
-    install(dir, &bytes)
+    install(dir, &fetch(&format!("{ASSET_PREFIX}{id}{ASSET_EXT}"))?)
 }
 
 /// 把下載的 zip（裡面是 `frames/…`）換進桌寵資料夾。先解到旁邊的暫存資料夾，
@@ -218,6 +233,20 @@ mod tests {
         fs::create_dir_all(bundled.join(FRAMES_DIR)).unwrap();
         assert!(!removable(&bundled) && remove(&bundled).is_err());
         assert!(bundled.join(FRAMES_DIR).is_dir(), "跟著程式發的不刪");
+    }
+
+    #[test]
+    fn the_kit_is_saved_only_when_it_is_a_whole_zip() {
+        let dest = stub("kit", None).join("kit.zip");
+        let zip = zip_of(&["idle_01.png"]);
+        assert!(save_kit(&dest, b"<html>blocked</html>").is_err());
+        assert!(
+            save_kit(&dest, &zip[..zip.len() / 2]).is_err(),
+            "下載到一半"
+        );
+        assert!(!dest.exists(), "壞的不留檔案");
+        save_kit(&dest, &zip).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), zip);
     }
 
     #[test]
