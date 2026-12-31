@@ -5,7 +5,7 @@
 
 const ACTION_GROUPS = [
   { title: '最常看到', items: ['idle', 'walk', 'sleep'] },
-  { title: '跟你互動', items: ['happy', 'notify', 'drag', 'fall', 'land'] },
+  { title: '跟你互動', items: ['happy', 'talk', 'notify', 'eat', 'drag', 'dizzy', 'fall', 'land'] },
   { title: '小動作', items: ['look', 'sit', 'yawn', 'doze', 'wake', 'blink', 'hop', 'climb'] },
 ];
 
@@ -14,7 +14,9 @@ const ACTIONS = {
   walk: { label: '走路', hint: '側面朝右，腳一前一後', count: 4, pose: '正側面、面向右、慢慢走路：① 前腳往前踏 ② 四腳靠攏、身體在最高點 ③ 另一邊的腳往前踏 ④ 再次靠攏' },
   sleep: { label: '睡覺', hint: '趴著睡，兩張做出呼吸', count: 2, pose: '趴著睡覺、眼睛閉著；第二張同一個睡姿、身體微微鼓起（吸氣）' },
   happy: { label: '開心', hint: '被點一下、被摸頭時', count: 2, pose: '正面、舉起手、眼睛笑成彎月；第二張開心地跳起離地' },
+  talk: { label: '說話', hint: '頭上冒出泡泡時，只有嘴巴在動', count: 2, pose: '站著說話、嘴巴閉著；第二張只有嘴巴張開，頭、身體、手、眼睛都跟第一張一模一樣' },
   notify: { label: '有提醒', hint: '叫你看提醒，例如搖鈴', count: 2, pose: '正面站著、一隻手拿小鈴鐺在低處搖；第二張同一隻手把鈴鐺舉高、嘴巴張開像在喊' },
+  eat: { label: '吃點心', hint: '嚼嚼嚼，不用畫點心', count: 2, pose: '跟第一張附圖一樣的站姿、眼睛滿足地閉著、嘴巴閉著在嚼；第二張頭和身體的位置都不動、嘴巴微微張開。不要畫食物' },
   drag: { label: '被拎起來', hint: '懸空、手腳往下垂', count: 2, pose: '被人從背上拎起來懸空、手腳自然下垂；第二張手腳在空中划動' },
   fall: { label: '掉下來', hint: '在空中、手腳張開', count: 1, pose: '從空中往下掉、手腳張開、表情驚訝' },
   land: { label: '落地', hint: '壓扁一點緩衝', count: 1, pose: '剛落地、身體壓扁一點、腳彎曲緩衝' },

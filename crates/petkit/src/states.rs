@@ -21,16 +21,17 @@ pub const CLIMB: &str = "climb";
 /// 被甩暈。沒有頭暈圖時引擎拿站姿圖左右搖晃。
 pub const DIZZY: &str = "dizzy";
 
+/// 吃點心。沒有吃的圖時引擎拿站姿圖一壓一壓。
+pub const EAT: &str = "eat";
+
 /// 引擎自己畫的特技：不在規範裡、不用出圖，拿站姿圖轉、翻出來。
 pub const SPIN: &str = "spin";
 pub const ROLL: &str = "roll";
-/// 吃點心（引擎自己畫：低頭一口一口咬）。
-pub const EAT: &str = "eat";
 
 /// 規範裡所有的狀態（設定程式驗證「補動作」的對象用）。
-pub const ALL: [&str; 18] = [
+pub const ALL: [&str; 19] = [
     IDLE, WALK, DRAG, FALL, SLEEP, NOTIFY, BLINK, HAPPY, SIT, LAND, YAWN, WAKE, TALK, HOP, LOOK,
-    DOZE, CLIMB, DIZZY,
+    DOZE, CLIMB, DIZZY, EAT,
 ];
 
 /// 缺圖時怎麼辦。
