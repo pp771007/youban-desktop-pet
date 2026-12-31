@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/petkit", "crates/petsim", "crates/petcore", "crates/petplay", "crates/petsettings"]
 
 [workspace.package]
-version = "0.32.0"
+version = "0.32.1"
 edition = "2024"
 license-file = "LICENSE"
 publish = false
