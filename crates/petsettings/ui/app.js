@@ -1657,7 +1657,7 @@ function workspaceSection(ws) {
     h('div', { class: 'section-head' },
       h('h2', {}, ws.name, saved ? h('span', { class: 'ws-saved', 'data-workspace': ws.id, title: fullDateTime(ws.savedAt) }, saved) : null),
       h('div', { class: 'section-actions' },
-        h('button', { class: 'btn btn-ghost btn-small', onclick: () => removeWorkspace(ws) }, icon('trash-2'), '刪除'),
+        h('button', { class: 'btn btn-danger btn-small', onclick: () => removeWorkspace(ws) }, icon('trash-2'), '刪除'),
         h('button', { class: 'btn btn-ghost btn-small', onclick: () => openWorkspaceRename(ws) }, icon('pencil'), '改名'),
         h('button', { class: 'btn btn-primary btn-small', disabled: !state.coreRunning || !ws.items.length, onclick: open }, icon('play'), some ? `開啟 ${checked.size} 項` : '全部開啟'))),
     // 清單最上面一列：左邊全選，右邊加東西（清單再長都不用捲到底）；勾了之後刪除出現在加入的左邊。
