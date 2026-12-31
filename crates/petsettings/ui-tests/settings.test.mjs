@@ -270,6 +270,10 @@ for (const scheme of ['light', 'dark']) {
       await page.waitForFunction((m) => document.getElementById('toast').textContent.includes(m), message);
       check(await kit.isEnabled(), `the AI kit button is back after: ${message}`);
     }
+    await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
+    await page.getByRole('button', { name: '複製製作包的連結' }).click();
+    await page.waitForFunction(() => document.getElementById('toast').textContent.includes('已複製製作包的連結'));
+    check(await page.evaluate(() => window.__copied) === 'https://example.com/ai-pet-kit.zip', 'the link button copies where the AI kit can be downloaded');
     // 取名字：寫進設定，卡片與側欄跟著換；清空就回到桌寵包自己的名字
     const nameBox = () => page.getByRole('textbox', { name: '名字' });
     check(await nameBox().getAttribute('placeholder') === '水豚（側面）' && await nameBox().inputValue() === '', 'name box shows the pet kind until named');

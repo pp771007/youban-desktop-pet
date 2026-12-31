@@ -188,6 +188,7 @@ export function mockBackend(tokens) {
         resolve();
       };
     }),
+    ai_kit_url: () => 'https://example.com/ai-pet-kit.zip',
     save_ai_kit: () => new Promise((resolve, reject) => {
       db.finishKit = (ok) => { db.finishKit = null; if (ok) resolve(); else reject(new Error('offline')); };
     }),
