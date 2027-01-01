@@ -390,3 +390,7 @@ python scripts/art/checkpack.py pets/<桌寵>
 ## 交付方式
 
 要收進這個 repo 的桌寵走 PR，不寄 zip：`pets/<id>/`（frames＋pet.json＋thumb.png）進分支開 PR。PR 說明附 checkpack 結果與未驗證項目（未實機等），未驗證項與檢查數字寫同一處。開工前查 upstream `pets/` 撞名。做圖學到的新規矩同一支 PR 直接改 `docs/`。
+
+## 取名規則
+
+桌寵名字取完整一點，要能看出主題＋物種／角色，不能只有單一元素（例：檸檬小鴨不能只有「檸檬」，要完整名字）。
