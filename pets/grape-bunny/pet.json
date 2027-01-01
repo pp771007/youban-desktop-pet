@@ -1,0 +1,125 @@
+{
+  "spec": 1,
+  "id": "grape-bunny",
+  "name": "葡萄小兔",
+  "accent": "#7B4FA6",
+  "mouth": [
+    0.5,
+    0.6
+  ],
+  "chat": [
+    "頭上的葡萄不要偷吃喔",
+    "耳朵豎好，今天也精神",
+    "一顆一顆，慢慢嚼",
+    "蹦蹦跳跳去散步",
+    "鈴鐺響了，快看我",
+    "睡覺時耳朵放下來",
+    "紫紫的，是我的顏色",
+    "摸摸我，軟軟的",
+    "點心來了，嘴巴張好",
+    "慢慢走也會到喔"
+  ],
+  "states": {
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "id": "wave",
+          "weight": 1,
+          "frames": 3,
+          "fps": 3,
+          "heightRatio": 1.03
+        }
+      ]
+    },
+    "walk": {
+      "frames": 4,
+      "fps": 6,
+      "speed": 42,
+      "heightRatio": 1.0
+    },
+    "sleep": {
+      "frames": 2,
+      "fps": 1,
+      "heightRatio": 0.68
+    },
+    "notify": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 0.98
+    },
+    "drag": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 0.87
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.05
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.62
+    },
+    "happy": {
+      "frames": 2,
+      "fps": 5,
+      "heightRatio": 1.0
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.98
+    },
+    "blink": {
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 0.98
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.9
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.01
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.05
+    },
+    "climb": {
+      "frames": 4,
+      "fps": 5,
+      "heightRatio": 1.05
+    },
+    "talk": {
+      "frames": 2,
+      "fps": 5,
+      "heightRatio": 1.01
+    },
+    "dizzy": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 0.96
+    },
+    "eat": {
+      "frames": 2,
+      "fps": 3,
+      "heightRatio": 1.01
+    },
+    "hop": {
+      "frames": 2,
+      "durations": [
+        170,
+        400
+      ],
+      "heightRatio": 0.94
+    }
+  }
+}
