@@ -161,7 +161,7 @@ Background: one solid flat magenta color #FF00FF filling the whole image — no 
 5. **同一組的每張，頭畫得一樣大**（規則見 `pet-pack-spec.md` 的「`heightRatio` 怎麼算」）：AI 分開畫的幾張常常大小不一（水豚走路差到 8%），程式整組用同一個比例播，畫小的那張就像身體縮一下。
    `framescale.py --overlay <疊圖.png> <那組的全部圖>` 量每張的大小；比的是頭這種不會動的部位（`--box` 指定），不要比整隻（腳和尾巴一動就量歪）。
    差 8% 以上、而且疊圖確認對得上才加 `--apply`；差幾 % 是畫法本身的誤差。左右歪頭的動作（頭暈）疊不起來，這招量不了。
-6. 照 `pet-pack-spec.md` 的「交件前逐項看」檢查一遍，排列圖上順便看每張的顏色一不一致，再 commit。
+6. 照 `pet-pack-spec.md` 的「交件前逐項看」檢查一遍，排列圖上順便看每張的顏色一不一致。還要改的先不 commit，定稿了再一次放進去：換掉的舊圖會永遠留在 Git 歷史裡佔空間。
 
 ---
 
