@@ -1,0 +1,125 @@
+{
+  "accent": "#E8A020",
+  "chat": [
+    "罐子裡的蜂蜜分你一點",
+    "頭上的蜂蜜不要舔掉喔",
+    "走路搖搖，罐子晃晃",
+    "點心來了，嘴巴張好",
+    "甜甜的，今天也要加油",
+    "鈴鐺響了，快看我",
+    "睡在罐子裡最安心",
+    "摸摸我，軟軟甜甜的",
+    "爬牆也要護著蜂蜜",
+    "慢慢走，蜂蜜不會灑"
+  ],
+  "id": "honeypot-bear",
+  "mouth": [
+    0.5,
+    0.4
+  ],
+  "name": "蜂蜜罐小熊精靈",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 1.05
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.03
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.98
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.03
+    },
+    "eat": {
+      "fps": 3,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.04
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.01
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 3,
+          "frames": 3,
+          "heightRatio": 1.0,
+          "id": "lick",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.79
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.05
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.93
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.95
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.09
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 1.0,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.0
+    }
+  }
+}

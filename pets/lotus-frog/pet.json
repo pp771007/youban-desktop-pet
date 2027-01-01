@@ -1,0 +1,126 @@
+{
+  "spec": 1,
+  "id": "lotus-frog",
+  "name": "雨滴荷葉小青蛙",
+  "author": "拉姆",
+  "accent": "#58B368",
+  "mouth": [
+    0.53,
+    0.37
+  ],
+  "chat": [
+    "下雨天，荷葉借你躲",
+    "呱，雨滴在葉尖跳舞",
+    "池塘邊的風好舒服",
+    "我跳一下，雨就停了",
+    "荷葉帽子不能弄丟喔",
+    "呱呱，今天也要開心"
+  ],
+  "states": {
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "id": "pat",
+          "weight": 1,
+          "frames": 3,
+          "durations": [
+            350,
+            450,
+            350
+          ],
+          "heightRatio": 1.03
+        }
+      ]
+    },
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "talk": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.0
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.04
+    },
+    "walk": {
+      "frames": 4,
+      "fps": 8,
+      "speed": 45,
+      "heightRatio": 1.05
+    },
+    "sleep": {
+      "frames": 2,
+      "fps": 1,
+      "heightRatio": 0.69
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 1.03
+    },
+    "notify": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.06
+    },
+    "happy": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.07
+    },
+    "drag": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.12
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.04
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.78
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.02
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.06
+    },
+    "eat": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.02
+    },
+    "hop": {
+      "frames": 2,
+      "durations": [
+        180,
+        400
+      ],
+      "heightRatio": 1.03
+    },
+    "dizzy": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 0.99
+    },
+    "climb": {
+      "frames": 4,
+      "fps": 8,
+      "heightRatio": 1.01
+    }
+  }
+}

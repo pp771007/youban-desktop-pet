@@ -1,0 +1,126 @@
+{
+  "spec": 1,
+  "id": "telescope-fox",
+  "name": "星空望遠鏡小狐狸",
+  "author": "拉姆",
+  "accent": "#2B4C8C",
+  "mouth": [
+    0.4,
+    0.51
+  ],
+  "chat": [
+    "今晚的星星很亮喔",
+    "我看到一顆流星了",
+    "望遠鏡擦乾淨了嗎",
+    "一起去看銀河吧",
+    "月亮今天是圓的",
+    "數星星數到睡著了"
+  ],
+  "states": {
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "id": "wave",
+          "weight": 1,
+          "frames": 4,
+          "durations": [
+            300,
+            250,
+            350,
+            250
+          ],
+          "heightRatio": 1.0
+        }
+      ]
+    },
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "talk": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.0
+    },
+    "walk": {
+      "frames": 4,
+      "fps": 8,
+      "speed": 45,
+      "heightRatio": 1.02
+    },
+    "climb": {
+      "frames": 4,
+      "fps": 8,
+      "heightRatio": 1.02
+    },
+    "sleep": {
+      "frames": 2,
+      "fps": 1,
+      "heightRatio": 0.94
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.94
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.96
+    },
+    "notify": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.02
+    },
+    "happy": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.02
+    },
+    "drag": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.06
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.97
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.14
+    },
+    "eat": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "hop": {
+      "frames": 2,
+      "durations": [
+        180,
+        400
+      ],
+      "heightRatio": 1.03
+    },
+    "dizzy": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.0
+    }
+  }
+}
