@@ -1,0 +1,124 @@
+{
+  "spec": 1,
+  "id": "deepsea-jellyfish-lamp",
+  "name": "深海水母燈精靈",
+  "author": "拉姆",
+  "accent": "#4AB2DE",
+  "mouth": [
+    0.5,
+    0.47
+  ],
+  "chat": [
+    "我亮著，你慢慢忙",
+    "深海裡也要記得喝水",
+    "漂一下，腦袋放空",
+    "燈芯暖暖的，休息吧",
+    "我陪你待在這片海"
+  ],
+  "states": {
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "id": "pulse",
+          "weight": 1,
+          "frames": 3,
+          "durations": [
+            500,
+            350,
+            450
+          ],
+          "heightRatio": 1.038
+        }
+      ]
+    },
+    "walk": {
+      "frames": 4,
+      "fps": 8,
+      "heightRatio": 1.128
+    },
+    "drag": {
+      "frames": 2,
+      "fps": 5,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 0.819
+    },
+    "sleep": {
+      "frames": 2,
+      "fps": 1,
+      "heightRatio": 0.824
+    },
+    "notify": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.019
+    },
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "happy": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.015
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.599
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.494
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.18
+    },
+    "talk": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.0
+    },
+    "hop": {
+      "frames": 2,
+      "durations": [
+        180,
+        400
+      ],
+      "heightRatio": 1.106
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.002
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.994
+    },
+    "climb": {
+      "frames": 4,
+      "fps": 8,
+      "heightRatio": 1.03
+    },
+    "dizzy": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.0
+    },
+    "eat": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.0
+    }
+  }
+}
