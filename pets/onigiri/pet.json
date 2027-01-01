@@ -1,0 +1,126 @@
+{
+  "spec": 1,
+  "id": "onigiri",
+  "name": "飯糰小管家",
+  "author": "拉姆",
+  "accent": "#D64541",
+  "mouth": [
+    0.5,
+    0.44
+  ],
+  "chat": [
+    "我幫你把事情包好啦",
+    "先喝口水，再繼續喔",
+    "熱呼呼的，休息一下吧",
+    "我盯著，你放心忙",
+    "肚子餓了記得吃飯"
+  ],
+  "states": {
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "id": "wave",
+          "weight": 1,
+          "frames": 5,
+          "durations": [
+            250,
+            200,
+            200,
+            200,
+            300
+          ],
+          "heightRatio": 1.09
+        }
+      ]
+    },
+    "walk": {
+      "frames": 4,
+      "fps": 8,
+      "heightRatio": 1.02
+    },
+    "drag": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.08
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.06
+    },
+    "sleep": {
+      "frames": 2,
+      "fps": 1,
+      "heightRatio": 0.83
+    },
+    "notify": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.05
+    },
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "happy": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.1
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.9
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.1
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.04
+    },
+    "talk": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.06
+    },
+    "hop": {
+      "frames": 2,
+      "durations": [
+        180,
+        400
+      ],
+      "heightRatio": 1.06
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.11
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 1.07
+    },
+    "climb": {
+      "frames": 4,
+      "fps": 8,
+      "heightRatio": 1.06
+    },
+    "dizzy": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.08
+    },
+    "eat": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.08
+    }
+  }
+}

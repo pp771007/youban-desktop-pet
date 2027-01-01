@@ -1,0 +1,129 @@
+{
+  "accent": "#2B4C8C",
+  "chat": [
+    "頭上的星星今天也亮亮的",
+    "走路要搖搖擺擺才可愛",
+    "肚子白白的，摸起來軟軟",
+    "想吃點心，喙已經準備好",
+    "冷冷的天最適合我了",
+    "星星歪了嗎？幫我看看",
+    "慢慢走，也會走到喔",
+    "睡覺時星星會陪我",
+    "揮揮鰭，跟你打招呼",
+    "今天也要閃閃發亮"
+  ],
+  "id": "star-penguin",
+  "mouth": [
+    0.5,
+    0.51
+  ],
+  "name": "星空小企鵝波波",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 1.05
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.98
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.95
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.02
+    },
+    "eat": {
+      "fps": 3,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 3,
+          "frames": 3,
+          "heightRatio": 1.02,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.76
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.95
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.65
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "durations": [
+        550,
+        550
+      ],
+      "frames": 2,
+      "heightRatio": 1.08
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 0.98,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.0
+    }
+  }
+}
