@@ -1,0 +1,125 @@
+{
+  "spec": 1,
+  "id": "star-bulb",
+  "name": "暖光星星燈泡精靈閃閃",
+  "accent": "#F5B544",
+  "mouth": [
+    0.5,
+    0.53
+  ],
+  "chat": [
+    "我亮起來了，看見我嗎",
+    "肚子裡的星星在發光喔",
+    "暗暗的地方交給我",
+    "閃閃陪你把事情做完",
+    "想睡就先把我調暗一點",
+    "叮鈴鈴，時間到啦",
+    "走路要一彈一彈的",
+    "今天也要暖暖亮亮",
+    "別拎我帽子啦，會歪掉",
+    "點心來了，我準備好了"
+  ],
+  "states": {
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "id": "glow",
+          "weight": 1,
+          "frames": 3,
+          "fps": 3,
+          "heightRatio": 1.015
+        }
+      ]
+    },
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "walk": {
+      "frames": 4,
+      "fps": 6,
+      "speed": 42,
+      "heightRatio": 1.029
+    },
+    "sleep": {
+      "frames": 2,
+      "fps": 1,
+      "heightRatio": 0.784
+    },
+    "notify": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.01
+    },
+    "drag": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.02
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.015
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.716
+    },
+    "happy": {
+      "frames": 2,
+      "fps": 5,
+      "heightRatio": 1.016
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.929
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.01
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.975
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 0.997
+    },
+    "climb": {
+      "frames": 4,
+      "fps": 5,
+      "heightRatio": 1.088
+    },
+    "talk": {
+      "frames": 2,
+      "fps": 5,
+      "heightRatio": 1.0
+    },
+    "dizzy": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.017
+    },
+    "eat": {
+      "frames": 2,
+      "fps": 3,
+      "heightRatio": 1.0
+    },
+    "hop": {
+      "frames": 2,
+      "durations": [
+        170,
+        400
+      ],
+      "heightRatio": 1.025
+    }
+  }
+}
