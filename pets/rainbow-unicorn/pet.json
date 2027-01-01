@@ -1,0 +1,124 @@
+{
+  "accent": "#F28BB4",
+  "chat": [
+    "彩虹橋的另一端有點心嗎",
+    "我的鬃毛今天也很蓬鬆",
+    "踩著彩虹走路不會跌倒",
+    "金角閃閃，願望成真",
+    "翅膀小小的，夢想大大的",
+    "陪你走過每一道彩虹",
+    "鈴鐺響了，該休息一下",
+    "雲朵軟軟，想躺著睡",
+    "粉紅蹄子踏踏踏",
+    "雨後的天空最漂亮了"
+  ],
+  "id": "rainbow-unicorn",
+  "mouth": [
+    0.53,
+    0.4
+  ],
+  "name": "彩虹橋小獨角獸精靈",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 1.02
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.01
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.98
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.09
+    },
+    "eat": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.08
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.1
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.12
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 3,
+          "frames": 4,
+          "heightRatio": 1.01,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.83
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.05
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.94
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.7
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.02
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 1.01,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.0
+    }
+  }
+}
