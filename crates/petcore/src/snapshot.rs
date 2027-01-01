@@ -1061,6 +1061,8 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         })
         .collect();
     pets.sort();
+    // 真的選單只列最近用過的幾隻（`app.rs` 的 `MENU_PETS_MAX`）。
+    pets.truncate(crate::app::MENU_PETS_MAX);
     let mut children: Vec<Entry> = pets
         .into_iter()
         .enumerate()
@@ -1078,6 +1080,7 @@ pub fn cards(out: &Path, dpi: u32) -> Result<()> {
         })
         .collect();
     children.push(Entry::Separator);
+    children.push(Item::entry(34, "全部桌寵…", Icon::Book));
     children.push(Item::entry(30, "桌寵設定…", Icon::Settings));
     let switch = Item {
         id: 2,

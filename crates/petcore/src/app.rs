@@ -261,7 +261,7 @@ const MENU_SWITCH_PET: u32 = 15;
 const MENU_RELAY_LOG: u32 = 16;
 const MENU_HIDE_PET: u32 = 17;
 const MENU_SHOW_PET: u32 = 18;
-/// 桌寵清單最底下：開設定的桌寵頁（下載、新增桌寵）。
+/// 桌寵清單最底下：開設定的桌寵頁（名字、大小、活動）。
 const MENU_PET_SETTINGS: u32 = 19;
 /// 打開點心、球那一層（本身不會被選到）。
 const MENU_PLAY: u32 = 20;
@@ -296,6 +296,8 @@ const MENU_CLICK_THROUGH: u32 = 41;
 const MENU_PIN_QUICK_SAVE: u32 = 42;
 /// 透明度那幾檔：`MENU_OPACITY_BASE` 加上在 `PET_OPACITY_CHOICES` 的位置。
 const MENU_OPACITY_BASE: u32 = 43;
+/// 桌寵清單底下：開設定的圖鑑頁（全部的桌寵，下載、新增也在那）。
+const MENU_ALL_PETS: u32 = 99;
 /// 活潑程度那幾檔：`MENU_ACTIVITY_BASE` 加上在 `Activity::CHOICES` 的位置。
 const MENU_ACTIVITY_BASE: u32 = MENU_OPACITY_BASE + PET_OPACITY_CHOICES.len() as u32;
 /// 「隱藏桌寵」右邊寫的：藏起來之後去哪叫回來（托盤圖示的選單第一格是「顯示桌寵」）。
@@ -304,10 +306,13 @@ const SHOW_PET_HINT: &str = "從右下角圖示叫回來";
 const CLICK_THROUGH_SAY_SECS: f32 = 6.0;
 const SNIP_DELAY_SECS: u32 = 3;
 const MENU_PET_BASE: u32 = 100;
+/// 「換一隻桌寵」最多列幾隻（最近用過的）：桌寵會越來越多，全部排出來螢幕放不下。
+pub(crate) const MENU_PETS_MAX: usize = 5;
 const SETTINGS_PAGE_REMINDERS: &str = "reminders";
 /// 提醒頁，並打開新增提醒的編輯框（`ui/app.js` 的 `ADD_REMINDER_PAGE`）。
 const SETTINGS_PAGE_ADD_REMINDER: &str = "add-reminder";
 const SETTINGS_PAGE_PETS: &str = "pets";
+const SETTINGS_PAGE_GALLERY: &str = "gallery";
 const SETTINGS_PAGE_RELAY: &str = "relay";
 const SETTINGS_PAGE_SNIP: &str = "snip";
 const SETTINGS_PAGE_CLICKER: &str = "clicker";
@@ -2372,6 +2377,7 @@ impl App {
             })
             .collect();
         choices.push(Entry::Separator);
+        choices.push(Item::entry(MENU_ALL_PETS, "全部桌寵…", Icon::Book));
         choices.push(Item::entry(MENU_PET_SETTINGS, "桌寵設定…", Icon::Settings));
         entries.push(Entry::Item(Item {
             id: MENU_SWITCH_PET,
@@ -2536,7 +2542,12 @@ impl App {
     fn open_menu(&mut self) -> Result<()> {
         self.menu = None;
         self.menu_pin = None;
-        let pets = list_pets(&self.pets_dir, &self.config);
+        let pets = self.companions.most_recent(
+            list_pets(&self.pets_dir, &self.config),
+            |p| &p.id,
+            &self.pack.id,
+            MENU_PETS_MAX,
+        );
         let entries = self.menu_entries(&pets);
         self.menu_pets = pets;
         let (x, y) = cursor();
@@ -2619,6 +2630,7 @@ impl App {
             MENU_REMINDERS => self.open_settings(Some(SETTINGS_PAGE_REMINDERS)),
             MENU_RELAY_LOG => self.open_settings(Some(SETTINGS_PAGE_RELAY)),
             MENU_SETTINGS => self.open_settings(None),
+            MENU_ALL_PETS => self.open_settings(Some(SETTINGS_PAGE_GALLERY)),
             MENU_PET_SETTINGS => self.open_settings(Some(SETTINGS_PAGE_PETS)),
             MENU_FEED => self.spawn_toy(false),
             MENU_BALL => self.spawn_toy(true),

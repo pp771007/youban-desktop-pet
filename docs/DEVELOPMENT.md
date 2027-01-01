@@ -96,7 +96,7 @@ repo 的 `pets/` 一律放完整的桌寵包，開發時跑的就是完整版，
 
 ### 給 AI 的製作包
 
-設定 →「桌寵」的「下載給 AI 的製作包」抓的是同一個 Release 的 `ai-pet-kit.zip`（`petkit::pet_download::download_kit`），存到使用者的「下載」。
+設定 →「圖鑑」→「新增桌寵」的「下載給 AI 的製作包」抓的是同一個 Release 的 `ai-pet-kit.zip`（`petkit::pet_download::download_kit`），存到使用者的「下載」。
 `scripts\package.ps1` 打包：桌寵包規範、`pet-art-prompts.md`、水豚整隻、檢查工具，還有工具會讀的那幾個引擎原始檔。資料夾結構跟 repo 一樣，規範裡的指令才能照抄。
 檢查工具多讀了別的檔案或引用別支工具時，那裡的清單要一起加。
 

@@ -708,16 +708,16 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---------- 桌寵卡片 ---------- */
 
-.pet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: calc(var(--space-4) * 1px); }
+.pet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: calc(var(--space-3) * 1px); }
 .pet-card {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: calc(var(--space-3) * 1px);
-  padding: calc(var(--space-5) * 1px) calc(var(--space-4) * 1px) calc(var(--space-4) * 1px);
+  gap: calc(var(--space-1) * 1px);
+  padding: calc(var(--space-3) * 1px) calc(var(--space-2) * 1px);
   border: 2px solid var(--color-border);
-  border-radius: calc(var(--radius-lg) * 1px + 4px);
+  border-radius: calc(var(--radius-lg) * 1px);
   background: var(--color-surface-raised);
   box-shadow: 0 var(--lift) 0 var(--color-border);
   cursor: pointer;
@@ -731,28 +731,41 @@ button, input, select { font: inherit; color: inherit; }
   box-shadow: 0 var(--lift) 0 var(--color-accent-pressed);
 }
 /* 桌寵站在一小塊地面上，跟它在桌面上的樣子一樣。 */
-.pet-card .stage {
+.pet-card .stage, .current-pet .stage {
   display: grid;
   place-items: end center;
-  width: 128px;
-  height: 120px;
+  width: 92px;
+  height: 84px;
   background: radial-gradient(ellipse 46% 9% at 50% 94%, color-mix(in srgb, var(--color-shadow) 14%, transparent) 0 100%, transparent 101%);
 }
-.pet-card img { width: 112px; height: 112px; object-fit: contain; }
-.pet-card .pet-name { font-weight: 700; }
+.pet-card .stage img, .current-pet .stage img { width: 80px; height: 80px; object-fit: contain; }
+.pet-card .pet-name { max-width: 100%; font-weight: 700; overflow-wrap: anywhere; }
+
+/* 桌寵頁最上面：左邊現在這隻，右邊牠的名字、大小。 */
+.current-pet { display: flex; align-items: center; }
+.current-pet-look { display: flex; flex-direction: column; align-items: center; gap: calc(var(--space-3) * 1px); padding: calc(var(--space-4) * 1px) 0 calc(var(--space-4) * 1px) calc(var(--space-5) * 1px); }
+.current-pet .stage { width: 128px; height: 120px; }
+.current-pet .stage img { width: 112px; height: 112px; }
+.current-pet-set { flex: 1; min-width: 0; }
+.current-pet-switch { display: flex; justify-content: flex-end; padding: calc(var(--space-2) * 1px) calc(var(--space-5) * 1px) calc(var(--space-4) * 1px); }
+
+/* 圖鑑最上面：找名字、看哪一類。 */
+.head-count { margin-left: calc(var(--space-3) * 1px); color: var(--color-text-muted); font-size: calc(var(--font-size-body) * 1px); font-weight: 400; letter-spacing: 0; }
+.gallery-bar { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--space-3) * 1px); margin-bottom: calc(var(--space-4) * 1px); }
+.gallery-bar .input { flex: 1; min-width: 0; max-width: 280px; }
+.pet-none { grid-column: 1 / -1; color: var(--color-text-muted); margin: calc(var(--space-6) * 1px) 0; text-align: center; }
 
 /* 陪伴天數 */
-.days { display: inline-flex; align-items: center; gap: 6px; margin-top: calc(var(--space-1) * -1px); color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
+.days { display: inline-flex; align-items: center; gap: 6px; color: var(--color-text-muted); font-size: calc(var(--font-size-caption) * 1px); }
 .days .icon { width: 14px; height: 14px; color: var(--color-accent); }
 .pet-card .badge {
   position: absolute;
-  top: calc(var(--space-3) * 1px);
-  right: calc(var(--space-3) * 1px);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 calc(var(--space-3) * 1px);
+  top: calc(var(--space-2) * 1px);
+  right: calc(var(--space-2) * 1px);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
   border-radius: calc(var(--radius-full) * 1px);
   background: var(--color-accent);
   color: var(--color-on-accent);
@@ -770,16 +783,29 @@ button, input, select { font: inherit; color: inherit; }
 .pet-card[aria-busy="true"] { cursor: progress; }
 .pet-card[aria-busy="true"] .stage { animation: pulse calc(var(--motion-slow) * 2ms) ease-in-out infinite alternate; }
 @keyframes pulse { to { opacity: 0.45; } }
-.pet-card.add { border-style: dashed; box-shadow: none; background: transparent; justify-content: center; color: var(--color-text-muted); min-height: 210px; }
-.pet-card.add:hover { color: var(--color-text); background: var(--color-surface-raised); }
-.pet-card.add .icon { width: 32px; height: 32px; }
-
-.pet-cell { display: flex; flex-direction: column; align-items: stretch; gap: calc(var(--space-2) * 1px); }
-.pet-cell .pet-card { flex: 1; }
-.pet-edit { align-self: center; }
+.pet-cell { position: relative; display: flex; }
+.pet-cell .pet-card { flex: 1; min-width: 0; }
+/* 卡片左上角的「更多」：疊在卡片上，不是卡片的一部分（點它不會換桌寵）。 */
+.icon-menu {
+  position: absolute;
+  top: calc(var(--space-2) * 1px);
+  left: calc(var(--space-2) * 1px);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--radius-sm) * 1px);
+  background: var(--color-button-secondary);
+  box-shadow: inset 0 0 0 1.5px var(--color-button-secondary-edge);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.icon-menu .icon { width: 16px; height: 16px; }
+.icon-menu:hover, .icon-menu[aria-expanded="true"] { background: var(--color-border); color: var(--color-text); }
+.icon-menu:active { transform: translateY(1px); }
 .add-plus { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--color-accent-soft); color: var(--color-accent); }
-.pet-card.add .add-plus .icon { width: 28px; height: 28px; }
-.pets-more { display: flex; justify-content: flex-end; margin-top: calc(var(--space-2) * 1px); }
 
 /* ---------- 新增桌寵／補動作 ---------- */
 
