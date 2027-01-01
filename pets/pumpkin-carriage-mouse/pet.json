@@ -1,0 +1,124 @@
+{
+  "accent": "#E8842C",
+  "chat": [
+    "南瓜車出發，坐穩喔",
+    "藤蔓捲捲是我的方向盤",
+    "十二點前要回家喔",
+    "車輪咕嚕咕嚕轉不停",
+    "點心放車上一起走",
+    "我的馬車不用馬拉",
+    "南瓜香香的，好想咬",
+    "載你去兜風好不好",
+    "爬牆也要護著我的車",
+    "鈴鐺響了就是要出發"
+  ],
+  "id": "pumpkin-carriage-mouse",
+  "mouth": [
+    0.52,
+    0.44
+  ],
+  "name": "南瓜馬車小老鼠",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 1.16
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.99
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "eat": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.08
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.03
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.4
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 3,
+          "frames": 4,
+          "heightRatio": 1.02,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.95
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.04
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.9
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 1.01
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.18
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 0.91,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.0
+    }
+  }
+}

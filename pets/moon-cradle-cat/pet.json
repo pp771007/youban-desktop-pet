@@ -1,0 +1,124 @@
+{
+  "accent": "#D9932E",
+  "chat": [
+    "月亮搖籃借你靠一下",
+    "星星睡帽戴好才不冷",
+    "我把月亮抱得穩穩的",
+    "陪你數完星星再睡",
+    "夢裡有牛奶和月光",
+    "搖啊搖，煩惱都睡著",
+    "爬牆也要護著月亮",
+    "晚安，要蓋好被子喔",
+    "月亮說今晚很好睡",
+    "抱著月亮就不怕黑"
+  ],
+  "id": "moon-cradle-cat",
+  "mouth": [
+    0.5,
+    0.56
+  ],
+  "name": "月亮搖籃小貓",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 1.04
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.1
+    },
+    "eat": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.08
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.02
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 3,
+          "frames": 4,
+          "heightRatio": 1.0,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.86
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.14
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.93
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.59
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.08
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 1.0,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.0
+    }
+  }
+}
