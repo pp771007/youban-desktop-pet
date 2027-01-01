@@ -1,0 +1,145 @@
+{
+  "spec": 1,
+  "id": "snowman-scarf-yuki",
+  "name": "雪人圍巾小雪",
+  "accent": "#D7263D",
+  "mouth": [
+    0.57,
+    0.37
+  ],
+  "chat": [
+    "圍巾圍好，不怕冷喔",
+    "我是小雪，雪做的小雪",
+    "慢慢挪，腳步小小的",
+    "太陽出來我會躲好喔",
+    "紅圍巾是我的寶貝",
+    "點心來了，嘴巴張好",
+    "抱抱我，涼涼軟軟的",
+    "下雪天是我最開心的日子",
+    "鈴鐺響了，快看我",
+    "睡覺時圍巾當被被"
+  ],
+  "states": {
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "id": "wave",
+          "weight": 1,
+          "frames": 2,
+          "fps": 3,
+          "heightRatio": 1.0
+        }
+      ]
+    },
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.002
+    },
+    "walk": {
+      "frames": 4,
+      "durations": [
+        190,
+        130,
+        190,
+        130
+      ],
+      "heightRatio": 1.013,
+      "speed": 42
+    },
+    "climb": {
+      "frames": 4,
+      "durations": [
+        210,
+        150,
+        210,
+        150
+      ],
+      "heightRatio": 0.98
+    },
+    "sleep": {
+      "frames": 2,
+      "fps": 1,
+      "heightRatio": 0.79
+    },
+    "notify": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 1.02
+    },
+    "drag": {
+      "frames": 2,
+      "fps": 4,
+      "heightRatio": 0.996
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.004
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.81
+    },
+    "happy": {
+      "frames": 2,
+      "durations": [
+        220,
+        380
+      ],
+      "heightRatio": 1.029
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.998
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.016
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.97
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.011
+    },
+    "wake": {
+      "frames": 2,
+      "durations": [
+        550,
+        550
+      ],
+      "heightRatio": 1.049
+    },
+    "talk": {
+      "frames": 2,
+      "fps": 6,
+      "heightRatio": 1.007
+    },
+    "dizzy": {
+      "frames": 2,
+      "durations": [
+        420,
+        420
+      ],
+      "heightRatio": 0.98
+    },
+    "eat": {
+      "frames": 2,
+      "fps": 3,
+      "heightRatio": 1.002
+    },
+    "hop": {
+      "frames": 2,
+      "durations": [
+        170,
+        400
+      ],
+      "heightRatio": 0.993
+    }
+  }
+}

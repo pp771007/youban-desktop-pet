@@ -1,0 +1,127 @@
+{
+  "accent": "#F28BA8",
+  "author": "拉姆",
+  "chat": [
+    "櫻花開了，一起賞花吧",
+    "我軟軟的，不要捏太用力",
+    "春天來了，心情好好",
+    "花瓣落在我頭上了",
+    "休息一下，吃個點心吧",
+    "風一吹，我就想跳舞"
+  ],
+  "id": "sakura-dango",
+  "mouth": [
+    0.56,
+    0.55
+  ],
+  "name": "櫻花糰子精靈",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 8,
+      "frames": 4,
+      "heightRatio": 1.07
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.96
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.9
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.02
+    },
+    "eat": {
+      "fps": 4,
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.02
+    },
+    "happy": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 1.04
+    },
+    "hop": {
+      "durations": [
+        180,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.14
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "durations": [
+            300,
+            250,
+            350,
+            250
+          ],
+          "frames": 4,
+          "heightRatio": 1.03,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.63
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 0.98
+    },
+    "notify": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.86
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.83
+    },
+    "talk": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 0.98
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.12
+    },
+    "walk": {
+      "fps": 8,
+      "frames": 4,
+      "heightRatio": 1.04,
+      "speed": 45
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.0
+    }
+  }
+}
