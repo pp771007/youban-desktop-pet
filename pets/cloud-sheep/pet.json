@@ -24,7 +24,7 @@
     "climb": {
       "fps": 5,
       "frames": 4,
-      "heightRatio": 1.02
+      "heightRatio": 1.14
     },
     "dizzy": {
       "fps": 4,
