@@ -1,0 +1,137 @@
+{
+  "accent": "#F59A3C",
+  "author": "",
+  "chat": [
+    "我亮亮的，陪你一下。",
+    "別怕黑，我在這裡。",
+    "流蘇晃晃，心情亮亮。",
+    "要休息了嗎？我幫你照路。",
+    "叮鈴鈴，有事找我。"
+  ],
+  "id": "lantern",
+  "mouth": [
+    0.51,
+    0.48
+  ],
+  "name": "燈小橘",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 8,
+      "frames": 4,
+      "heightRatio": 1.04
+    },
+    "dizzy": {
+      "durations": [
+        450,
+        450
+      ],
+      "frames": 2,
+      "heightRatio": 0.97
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 1.01
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.08
+    },
+    "eat": {
+      "durations": [
+        280,
+        280
+      ],
+      "frames": 2,
+      "heightRatio": 1.02
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.04
+    },
+    "happy": {
+      "durations": [
+        300,
+        300
+      ],
+      "frames": 2,
+      "heightRatio": 1.05
+    },
+    "hop": {
+      "durations": [
+        180,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 0.99
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "durations": [
+            350,
+            350,
+            650
+          ],
+          "frames": 3,
+          "heightRatio": 1.01,
+          "id": "sway",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.89
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.03
+    },
+    "notify": {
+      "durations": [
+        400,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 0.98
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.78
+    },
+    "talk": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.06
+    },
+    "walk": {
+      "fps": 8,
+      "frames": 4,
+      "heightRatio": 1.04,
+      "speed": 45
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.02
+    }
+  }
+}

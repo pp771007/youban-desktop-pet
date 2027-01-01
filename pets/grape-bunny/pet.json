@@ -39,7 +39,7 @@
       "frames": 4,
       "fps": 6,
       "speed": 42,
-      "heightRatio": 1.0
+      "heightRatio": 1.17
     },
     "sleep": {
       "frames": 2,
@@ -96,7 +96,7 @@
     "climb": {
       "frames": 4,
       "fps": 5,
-      "heightRatio": 1.05
+      "heightRatio": 1.11
     },
     "talk": {
       "frames": 2,

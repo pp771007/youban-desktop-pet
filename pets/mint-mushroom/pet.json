@@ -1,0 +1,129 @@
+{
+  "accent": "#5FB8A6",
+  "chat": [
+    "今天也要慢慢長大喔",
+    "我的嫩芽有沒有長高？",
+    "下雨天最舒服了",
+    "菇傘底下很涼快喔",
+    "想曬曬太陽行光合作用",
+    "慢慢走，不急不急",
+    "肚子餓了，想吃點心",
+    "森林的味道真好聞",
+    "我才不是香菇，我是菇菇",
+    "睏了…想躲進菇傘裡睡"
+  ],
+  "id": "mint-mushroom",
+  "mouth": [
+    0.49,
+    0.72
+  ],
+  "name": "薄荷菇菇",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.01
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 1.02
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.1
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 1.01
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.04
+    },
+    "eat": {
+      "fps": 3,
+      "frames": 2,
+      "heightRatio": 1.01
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.1
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.06
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.06
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 3,
+          "frames": 3,
+          "heightRatio": 1.06,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.91
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.05
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.01
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.84
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.01
+    },
+    "wake": {
+      "durations": [
+        550,
+        550
+      ],
+      "frames": 2,
+      "heightRatio": 1.14
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 1.05,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.08
+    }
+  }
+}
