@@ -63,6 +63,24 @@ impl CompanionFile {
     pub fn days(&self, pet: &str) -> u32 {
         self.pets.get(pet).map_or(0, |c| c.days)
     }
+
+    /// 最近用過的排前面（右鍵選單換桌寵用）：`current` 一定第一個，再來照上次見面那天、一起過的天數；
+    /// 從沒用過的照原本的順序排最後。回傳前 `max` 個。
+    pub fn most_recent<T>(
+        &self,
+        mut pets: Vec<T>,
+        id: impl Fn(&T) -> &str,
+        current: &str,
+        max: usize,
+    ) -> Vec<T> {
+        pets.sort_by_key(|p| {
+            let id = id(p);
+            let met = self.pets.get(id).map(|c| (c.last_day, c.days));
+            std::cmp::Reverse((id == current, met))
+        });
+        pets.truncate(max);
+        pets
+    }
 }
 
 #[cfg(test)]
@@ -83,6 +101,32 @@ mod tests {
             "days apart still count as one more day together"
         );
         assert_eq!((c.days, c.since), (2, Some(day(1))));
+    }
+
+    #[test]
+    fn most_recent_pets_come_first() {
+        let met = |d: u32, days: u32| Companion {
+            days,
+            last_day: Some(day(d)),
+            since: Some(day(1)),
+        };
+        let file = CompanionFile {
+            pets: [
+                ("cat".to_owned(), met(9, 1)),
+                ("otter".to_owned(), met(9, 4)),
+                ("maid".to_owned(), met(3, 30)),
+                ("gone".to_owned(), met(10, 9)),
+            ]
+            .into(),
+        };
+        let pets = vec!["bear", "cat", "dog", "maid", "otter"];
+        let pick = |max| file.most_recent(pets.clone(), |p| *p, "dog", max);
+        assert_eq!(
+            pick(5),
+            ["dog", "otter", "cat", "maid", "bear"],
+            "current one first, then by last day and days together, never used last"
+        );
+        assert_eq!(pick(2), ["dog", "otter"]);
     }
 
     #[test]

@@ -92,6 +92,8 @@ const RELAY_NO_SENDER = '沒有署名';
 
 const state = {
   page: DEFAULT_PAGE,
+  // 圖鑑頁：找什麼、看哪一類、哪一隻排最前面。
+  gallery: { query: '', filter: 'all', first: null },
   config: null,
   file: { reminders: [], anniversaries: [], dayOverrides: {} },
   /** 提醒頁停在哪個分頁（`REMINDER_TABS`）。 */
@@ -1015,58 +1017,118 @@ function updateBrand() {
   document.getElementById('brand-name').textContent = p ? p.name : '柚伴';
 }
 
+/** 現在這隻和牠的設定；換成別隻在圖鑑頁（`renderGallery`）。 */
 function renderPets(page) {
-  page.append(h('div', { class: 'page-head' },
-    h('h1', {}, '桌寵'),
-    segmented(state.sizes.map((s, i) => [s, SIZE_LABELS[i]]), state.config.sizeDip, async (s) => { state.config.sizeDip = s; await saveConfig(); render(); })));
-  const grid = h('div', { class: 'pet-grid' },
-    state.pets.map((p) => {
-      const current = p.id === state.config.pet;
-      const busy = state.downloading === p.id;
-      return h('button', { class: 'pet-card', 'aria-pressed': String(current), 'aria-busy': String(busy), onclick: async () => {
-        if (current || state.downloading) return;
-        if (p.download) {
-          state.downloading = p.id;
-          render();
-          try {
-            await invoke('download_pet', { id: p.id });
-            await reloadPets();
-          } catch {
-            toastError('下載失敗，請確認網路後再試');
-            return;
-          } finally {
-            state.downloading = null;
-            render();
-          }
-        }
-        state.config.pet = p.id;
-        await saveConfig();
-        updateBrand();
-        toast(`已換成 ${p.name}`);
-        render();
-      } },
-      current ? h('span', { class: 'badge' }, icon('check'), '使用中') : null,
-      p.download ? h('span', { class: 'badge badge-download' }, icon('download'), busy ? '下載中' : '下載') : null,
+  const p = currentPet();
+  page.append(h('div', { class: 'page-head' }, h('h1', {}, '桌寵')));
+  if (p) {
+    page.append(subSection('現在這隻', h('div', { class: 'card current-pet' },
+      h('div', { class: 'current-pet-look' },
+        h('span', { class: 'stage' }, h('img', { src: p.image, alt: '' })),
+        p.days ? h('span', { class: 'days' }, icon('heart'), `陪你 ${p.days} 天`) : null),
+      h('div', { class: 'current-pet-set' },
+        settingRow('名字', petNameInput()),
+        settingRow('大小', segmented(state.sizes.map((s, i) => [s, SIZE_LABELS[i]]), state.config.sizeDip, async (s) => { state.config.sizeDip = s; await saveConfig(); render(); })),
+        h('div', { class: 'current-pet-switch' }, h('button', { class: 'btn btn-primary', onclick: () => go('gallery') }, icon('book'), '換一隻'))))));
+  }
+  page.append(...renderBehavior());
+}
+
+// ---------- 頁面：圖鑑 ----------
+
+/** 換成這隻；動作圖還沒下載的先下載，失敗就留在原本那隻。 */
+async function pickPet(p) {
+  if (p.id === state.config.pet || state.downloading) return;
+  if (p.download) {
+    state.downloading = p.id;
+    render();
+    try {
+      await invoke('download_pet', { id: p.id });
+      await reloadPets();
+    } catch {
+      toastError('下載失敗，請確認網路後再試');
+      return;
+    } finally {
+      state.downloading = null;
+      render();
+    }
+  }
+  state.config.pet = p.id;
+  await saveConfig();
+  updateBrand();
+  toast(`已換成 ${p.name}`);
+  render();
+}
+
+const PET_FILTERS = {
+  all: { label: '全部', test: () => true, empty: '還沒有桌寵' },
+  ready: { label: '已下載', test: (p) => !p.download, empty: '還沒有下載好的桌寵' },
+  mine: { label: '我做的', test: (p) => p.editable, empty: '還沒有自己做的桌寵' },
+};
+
+/** 圖鑑要列的：照名字排，打開這一頁時用著的那隻排最前面（換了一隻不會馬上重排，卡片不會從滑鼠底下跑掉）。 */
+function galleryPets() {
+  const { query, filter, first } = state.gallery;
+  const q = query.trim().toLowerCase();
+  return state.pets
+    .filter((p) => PET_FILTERS[filter].test(p) && [p.name, p.species].some((n) => n.toLowerCase().includes(q)))
+    .sort((a, b) => (b.id === first) - (a.id === first) || a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
+}
+
+function petCard(p) {
+  const current = p.id === state.config.pet;
+  const busy = state.downloading === p.id;
+  const more = [
+    p.editable && ['play', '編輯動作', () => openPetEdit(p.id)],
+    p.removable && ['trash-2', '刪除下載的圖', () => removeDownload(p)],
+  ].filter(Boolean);
+  let badge = null;
+  if (current) badge = h('span', { class: 'badge', role: 'img', 'aria-label': '使用中', title: '使用中' }, icon('check'));
+  else if (p.download) badge = h('span', { class: 'badge badge-download', role: 'img', 'aria-label': busy ? '下載中' : '還沒下載', title: busy ? '下載中' : '還沒下載，點了就會下載' }, icon('download'));
+  return h('div', { class: 'pet-cell' },
+    h('button', { class: 'pet-card', 'aria-pressed': String(current), 'aria-busy': String(busy), onclick: () => pickPet(p) },
+      badge,
       h('span', { class: 'stage' }, h('img', { src: p.image, alt: '' })),
       h('span', { class: 'pet-name' }, p.name),
-      p.days ? h('span', { class: 'days' }, icon('heart'), `陪你 ${p.days} 天`) : null);
-    }).map((card, i) => h('div', { class: 'pet-cell' }, card,
-      state.pets[i].editable ? h('button', { class: 'btn btn-secondary btn-small pet-edit', onclick: () => openPetEdit(state.pets[i].id) }, icon('play'), '編輯動作') : null,
-      state.pets[i].removable ? h('button', { class: 'btn btn-ghost btn-small pet-remove', onclick: () => removeDownload(state.pets[i]) }, icon('trash-2'), '刪除') : null)),
-    h('div', { class: 'pet-cell' },
-      h('button', { class: 'pet-card add', onclick: openNewPet }, h('span', { class: 'add-plus' }, icon('plus')), h('span', { class: 'pet-name' }, '新增桌寵'))));
-  page.append(subSection('選桌寵', grid,
-    h('div', { class: 'pets-more' },
-      h('button', { class: 'btn btn-ghost btn-small', disabled: state.kitDownloading, onclick: saveAiKit }, icon('download'), state.kitDownloading ? '下載中…' : '下載給 AI 的製作包'),
-      h('button', { class: 'btn btn-ghost btn-small', 'aria-label': '複製製作包的連結', title: '複製製作包的連結', onclick: copyKitLink }, icon('link')),
-      h('button', { class: 'btn btn-ghost btn-small', onclick: () => invoke('open_pets_dir') }, icon('folder-open'), '打開桌寵資料夾'))));
-  page.append(...renderBehavior());
+      busy ? h('span', { class: 'days' }, '下載中…') : p.days ? h('span', { class: 'days' }, icon('heart'), `陪你 ${p.days} 天`) : null),
+    more.length ? menuButton(`${p.name}：更多`, 'ellipsis', more, { iconOnly: true }) : null);
+}
+
+function renderGallery(page) {
+  page.append(h('div', { class: 'page-head' },
+    h('h1', {}, '圖鑑', h('span', { class: 'head-count' }, `${state.pets.length} 隻`)),
+    menuButton('新增桌寵', 'plus', [
+      ['plus', '用圖片新增', openNewPet],
+      ['download', '下載給 AI 的製作包', saveAiKit],
+      ['link', '複製製作包的連結', copyKitLink],
+      ['folder-open', '打開桌寵資料夾', () => invoke('open_pets_dir')],
+    ], { cls: 'btn-secondary' })));
+  const grid = h('div', { class: 'pet-grid' });
+  const draw = () => {
+    closeOpenMenu?.(false);
+    const list = galleryPets();
+    grid.replaceChildren(...(list.length ? list.map(petCard)
+      : [h('p', { class: 'pet-none' }, state.gallery.query.trim() ? '找不到，換個名字試試' : PET_FILTERS[state.gallery.filter].empty)]));
+  };
+  const search = (e) => {
+    // 注音還沒選字時先不找，不然清單會一直閃成空的。
+    if (e.isComposing) return;
+    state.gallery.query = e.target.value;
+    draw();
+  };
+  page.append(
+    h('div', { class: 'gallery-bar' },
+      h('input', { class: 'input', type: 'search', 'aria-label': '找桌寵', placeholder: '找桌寵', value: state.gallery.query, oninput: search, oncompositionend: search }),
+      segmented(Object.entries(PET_FILTERS).map(([k, f]) => [k, f.label]), state.gallery.filter, (k) => { state.gallery.filter = k; render(); })),
+    grid);
+  draw();
 }
 
 /** 下載給 AI 的製作包（規範、提示詞、範例、檢查工具），存到「下載」資料夾。 */
 async function saveAiKit() {
+  if (state.kitDownloading) { toast('製作包還在下載'); return; }
   state.kitDownloading = true;
-  render();
+  toast('正在下載製作包…');
   try {
     await invoke('save_ai_kit');
     toast('製作包已存到「下載」，跟角色圖一起交給 AI');
@@ -1074,7 +1136,6 @@ async function saveAiKit() {
     toastError('下載失敗，請確認網路後再試');
   } finally {
     state.kitDownloading = false;
-    render();
   }
 }
 
@@ -1255,10 +1316,10 @@ async function applyActions(promise, s) {
 function renderPetEdit(page) {
   const e = state.edit;
   const pet = state.pets.find((p) => p.id === e.id);
-  if (!pet) { state.page = 'pets'; renderPets(page); return; }
+  if (!pet) { state.page = 'gallery'; renderGallery(page); return; }
   page.append(h('div', { class: 'page-head' },
     h('div', { class: 'row' },
-      h('button', { class: 'btn btn-ghost btn-small', onclick: () => go('pets') }, icon('chevron-left'), '桌寵'),
+      h('button', { class: 'btn btn-ghost btn-small', onclick: () => go('gallery') }, icon('chevron-left'), '圖鑑'),
       h('h1', {}, pet.name)),
     h('button', { class: 'btn btn-danger btn-small', onclick: async () => {
       if (!await confirmDialog({ title: `刪除「${pet.name}」？`, detail: '牠的動作圖也會一起刪掉，刪了就救不回來', confirm: '刪除' })) return;
@@ -1273,7 +1334,7 @@ function renderPetEdit(page) {
       await saveConfig();
       await reloadPets();
       toast(`已刪除 ${pet.name}`);
-      go('pets');
+      go('gallery');
     } }, icon('trash-2'), '刪除這隻')));
   for (const group of ACTION_GROUPS) {
     page.append(h('section', { class: 'section' },
@@ -1431,7 +1492,6 @@ function renderBehavior() {
   const L = state.unblockLabels;
   return [
     subSection('個性', h('div', { class: 'card' },
-      settingRow('名字', petNameInput()),
       settingRow('怎麼叫你', userNameInput()),
       settingRow('講話', segmented(TALK_CHOICES, state.config.talk, (v) => set('talk', v))))),
     subSection('活動', h('div', { class: 'card' },
@@ -1700,10 +1760,14 @@ function workspaceSection(ws) {
 let closeOpenMenu = null;
 
 /** 往下展開一個小選單的按鈕（`items`：[圖示, 字, 按了做什麼]）。
+ * `iconOnly`：只放圖示（`label` 給報讀用），選單對齊按鈕左邊；`cls`：按鈕長相。
  * 選單掛在 body、照按鈕的位置擺：清單卡片會把超出去的部分裁掉。
  * 鍵盤：Enter／空白鍵／↓ 打開停在第一項（↑ 停在最後一項），↑↓ 換項，Esc 關掉回到按鈕，Tab 也關掉；點外面、捲動就關掉。 */
-function menuButton(label, iconName, items) {
-  const button = h('button', { type: 'button', class: 'btn btn-ghost btn-small', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon(iconName), label, icon('chevron-down'));
+function menuButton(label, iconName, items, { iconOnly = false, cls = 'btn-ghost btn-small' } = {}) {
+  const attrs = { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' };
+  const button = iconOnly
+    ? h('button', { ...attrs, class: 'icon-menu', 'aria-label': label, title: '更多' }, icon(iconName))
+    : h('button', { ...attrs, class: `btn ${cls}` }, icon(iconName), label, icon('chevron-down'));
   let menu = null;
   const onOutside = (e) => { if (!menu.contains(e.target) && !button.contains(e.target)) close(false); };
   const onMove = () => close(false);
@@ -1727,7 +1791,7 @@ function menuButton(label, iconName, items) {
       entries[(i + step + entries.length) % entries.length].focus();
     };
     const r = button.getBoundingClientRect();
-    menu = h('div', { class: 'menu', role: 'menu', 'aria-label': label, style: `top:${r.bottom + MENU_GAP_PX}px; right:${window.innerWidth - r.right}px`, onkeydown: (e) => {
+    menu = h('div', { class: 'menu', role: 'menu', 'aria-label': label, style: `top:${r.bottom + MENU_GAP_PX}px; ${iconOnly ? `left:${r.left}px` : `right:${window.innerWidth - r.right}px`}`, onkeydown: (e) => {
       const keys = { ArrowDown: () => move(1), ArrowUp: () => move(-1), Home: () => entries[0].focus(), End: () => entries.at(-1).focus(), Escape: () => close(true), Tab: () => close(true) };
       if (!keys[e.key]) return;
       e.preventDefault();
@@ -2757,9 +2821,9 @@ function renderClicker(page) {
 
 // ---------- 骨架 ----------
 
-const PAGES = { reminders: renderReminders, pets: renderPets, windows: renderWindows, workspaces: renderWorkspaces, focus: renderFocus, relay: renderRelay, weather: renderWeather, snip: renderSnip, clicker: renderClicker, general: renderGeneral, 'pet-edit': renderPetEdit };
+const PAGES = { reminders: renderReminders, pets: renderPets, gallery: renderGallery, windows: renderWindows, workspaces: renderWorkspaces, focus: renderFocus, relay: renderRelay, weather: renderWeather, snip: renderSnip, clicker: renderClicker, general: renderGeneral, 'pet-edit': renderPetEdit };
 /** 不在側欄上的頁面算在哪一個分類底下。 */
-const NAV_PARENT = { 'pet-edit': 'pets' };
+const NAV_PARENT = { 'pet-edit': 'gallery' };
 
 /** 控制項的名字：id，沒有就 aria-label，再沒有就它（或包著它的 label）上面的字。 */
 const focusKey = (el) => el.id || el.getAttribute('aria-label') || (el.closest('label') ?? el).textContent.trim();
@@ -2874,6 +2938,8 @@ async function go(name) {
   if (next !== state.page) {
     pinnedSub = null;
     document.querySelector('.content').scrollTop = 0;
+    // 從別頁進圖鑑從頭看起；編輯完一隻回來還停在剛才找的地方。
+    if (next === 'gallery' && state.page !== 'pet-edit') state.gallery = { query: '', filter: 'all', first: state.config.pet };
   }
   state.page = next;
   try { localStorage.setItem(LAST_PAGE_KEY, state.page); } catch { /* 存不了下次就開預設那頁 */ }

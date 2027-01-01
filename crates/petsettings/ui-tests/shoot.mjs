@@ -1,6 +1,6 @@
 // 設定畫面截圖：不開設定程式、不碰真的設定，用 harness 的假後端開 ui/index.html，走到要看的地方截圖。
 // 跑法：node crates/petsettings/ui-tests/shoot.mjs <out.png> [選項]
-//   --page <頁>          pets general reminders windows workspaces focus relay weather snip clicker（預設 pets）
+//   --page <頁>          pets gallery general reminders windows workspaces focus relay weather snip clicker（預設 pets）
 //   --sub <段落標題>      捲到那一段（側邊欄的子分類），例 --sub 存檔
 //   --theme light|dark|both   both 會上下排成一張（預設 light）
 //   --config '<json>'    蓋過假後端的設定，例 '{"features":{"weather":true}}'

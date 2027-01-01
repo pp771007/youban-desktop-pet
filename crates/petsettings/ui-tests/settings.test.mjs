@@ -227,13 +227,18 @@ for (const scheme of ['light', 'dark']) {
     await page.waitForFunction(() => state.page === 'general');
     check(await page.locator('section[data-sub="跳出來的框"]').isVisible(), '去設定 under anniversaries opens the shared box settings');
 
-    // 桌寵：換一隻寫進設定
+    // 圖鑑：從桌寵頁的「換一隻」打開；換一隻寫進設定
     await page.locator('.nav-item[data-page="pets"]').click();
+    await page.getByRole('button', { name: '換一隻' }).click();
+    check(await page.evaluate(() => state.page) === 'gallery', '換一隻 on the pet page opens the gallery');
+    const more = (name) => page.getByRole('button', { name: `${name}：更多`, exact: true });
+    const pickMore = async (name, item) => { await more(name).click(); await page.getByRole('menuitem', { name: item }).click(); };
     await page.locator('.pet-card', { hasText: '水豚（側面）' }).click();
     check(await page.evaluate(() => window.__mock.config.pet) === 'capybara-side', 'switching pet writes config');
     // 動作圖還沒下載的桌寵：點了先下載，失敗就留在原本那隻，成功才換過去
     const dolphin = page.locator('.pet-card', { hasText: '海豚' });
-    check((await dolphin.innerText()).includes('下載'), 'a pet not downloaded yet says so');
+    const notDownloaded = dolphin.getByRole('img', { name: '還沒下載' });
+    check(await notDownloaded.isVisible(), 'a pet not downloaded yet says so');
     await dolphin.click();
     await page.waitForFunction(() => window.__mock.finishDownload);
     check(await dolphin.getAttribute('aria-busy') === 'true' && (await dolphin.innerText()).includes('下載中'), 'the card shows it is downloading');
@@ -245,47 +250,66 @@ for (const scheme of ['light', 'dark']) {
     await page.waitForFunction(() => window.__mock.finishDownload);
     await page.evaluate(() => window.__mock.finishDownload(true));
     await page.waitForFunction(() => window.__mock.config.pet === 'dolphin');
-    check(!(await dolphin.innerText()).includes('下載'), 'a downloaded pet is switched to and loses the download badge');
+    check(await notDownloaded.count() === 0, 'a downloaded pet is switched to and loses the download badge');
     // 刪掉下載的圖：一樣先確認；刪的是正在用的那隻就換回預設那隻，卡片變回「下載」
-    const removeDolphin = page.locator('.pet-cell', { hasText: '海豚' }).getByRole('button', { name: '刪除' });
-    await removeDolphin.click();
+    await pickMore('海豚', '刪除下載的圖');
     await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click();
     check(await page.evaluate(() => !window.__mock.calls.some((c) => c.cmd === 'remove_pet_download')), 'removing a download asks first');
     if (shotDir) await page.locator('.pet-grid').screenshot({ path: path.join(shotDir, 'pets-removable-light.png') });
-    await removeDolphin.click();
+    await pickMore('海豚', '刪除下載的圖');
     await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click();
     await page.waitForFunction(() => window.__mock.calls.some((c) => c.cmd === 'remove_pet_download'));
-    await page.locator('.pet-card', { hasText: '海豚' }).getByText('下載').waitFor();
+    await notDownloaded.waitFor();
     check(await page.evaluate(() => window.__mock.config.pet) === 'capybara', 'removing the current pet switches back to the default one');
-    check(await page.locator('.pet-cell', { hasText: '海豚' }).getByRole('button', { name: '刪除' }).count() === 0, 'a removed pet can be downloaded again, not removed');
+    check(await more('海豚').count() === 0, 'a removed pet can be downloaded again, not removed');
     await page.locator('.pet-card', { hasText: '水豚（側面）' }).click();
     check((await page.locator('.pet-card', { hasText: '水豚' }).first().innerText()).includes('陪你 12 天'), 'pet card shows days together');
-    // 給 AI 的製作包：下載時按鈕不能再按，失敗會說，好了告訴使用者存在哪
-    const kit = page.locator('.pets-more button').first();
+    // 桌寵很多時：用名字找、只看一類；換了一隻不會馬上重排
+    const petNames = () => page.locator('.pet-card .pet-name').allInnerTexts();
+    check((await petNames())[0] === '水豚', 'the pet in use when the gallery opened stays first after switching');
+    await page.getByRole('searchbox', { name: '找桌寵' }).fill('海');
+    check((await petNames()).join() === '海豚', 'typing a name narrows the gallery');
+    await page.getByRole('searchbox', { name: '找桌寵' }).fill('沒有這隻');
+    check(await page.getByText('找不到，換個名字試試').isVisible(), 'no match says so');
+    await page.getByRole('searchbox', { name: '找桌寵' }).fill('');
+    await page.getByRole('button', { name: '已下載' }).click();
+    check(!(await petNames()).includes('海豚') && (await petNames()).length === 2, '已下載 hides pets not downloaded yet');
+    await page.getByRole('button', { name: '我做的' }).click();
+    check(await page.getByText('還沒有自己做的桌寵').isVisible(), '我做的 is empty until the user makes one');
+    await page.locator('.nav-item[data-page="general"]').click();
+    await page.locator('.nav-item[data-page="gallery"]').click();
+    check((await petNames()).length === 3 && (await petNames())[0] === '水豚（側面）', 'coming back shows every pet again, the one in use first');
+    // 給 AI 的製作包：下載中再按不會抓第二次，失敗會說，好了告訴使用者存在哪
+    const addPet = async (item) => { await page.getByRole('button', { name: '新增桌寵' }).click(); await page.getByRole('menuitem', { name: item }).click(); };
+    const toastSays = (m) => page.waitForFunction((x) => document.getElementById('toast').textContent.includes(x), m);
     for (const [ok, message] of [[false, '下載失敗'], [true, '製作包已存到「下載」']]) {
-      await page.getByRole('button', { name: '下載給 AI 的製作包' }).click();
+      await addPet('下載給 AI 的製作包');
       await page.waitForFunction(() => window.__mock.finishKit);
-      check(await kit.isDisabled() && (await kit.innerText()).includes('下載中'), 'the AI kit button shows it is downloading');
+      await toastSays('正在下載製作包');
+      await addPet('下載給 AI 的製作包');
+      await toastSays('製作包還在下載');
       await page.evaluate((v) => window.__mock.finishKit(v), ok);
-      await page.waitForFunction((m) => document.getElementById('toast').textContent.includes(m), message);
-      check(await kit.isEnabled(), `the AI kit button is back after: ${message}`);
+      await toastSays(message);
+      check(await page.evaluate(() => !state.kitDownloading), `the AI kit can be downloaded again after: ${message}`);
     }
     await page.evaluate(() => { navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
-    await page.getByRole('button', { name: '複製製作包的連結' }).click();
+    await addPet('複製製作包的連結');
     await page.waitForFunction(() => document.getElementById('toast').textContent.includes('已複製製作包的連結'));
     check(await page.evaluate(() => window.__copied) === 'https://example.com/ai-pet-kit.zip', 'the link button copies where the AI kit can be downloaded');
-    // 取名字：寫進設定，卡片與側欄跟著換；清空就回到桌寵包自己的名字
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, `gallery-${scheme}.png`) });
+    // 取名字：寫進設定，桌寵頁與側欄跟著換；清空就回到桌寵包自己的名字
+    await page.locator('.nav-item[data-page="pets"]').click();
     const nameBox = () => page.getByRole('textbox', { name: '名字' });
     check(await nameBox().getAttribute('placeholder') === '水豚（側面）' && await nameBox().inputValue() === '', 'name box shows the pet kind until named');
     await nameBox().fill('  圓圓 ');
     await nameBox().press('Enter');
-    await page.locator('.pet-card', { hasText: '圓圓' }).waitFor();
+    await page.locator('#brand-name', { hasText: '圓圓' }).waitFor();
     check(await page.evaluate(() => window.__mock.config.petNames?.['capybara-side']) === '圓圓' && await page.locator('#brand-name').innerText() === '圓圓', 'naming the pet writes config and shows the name');
     if (shotDir) await page.locator('.section', { hasText: '怎麼叫你' }).screenshot({ path: path.join(shotDir, `settings-pet-name-${scheme}.png`) });
-    if (shotDir) await page.locator('.pet-grid').screenshot({ path: path.join(shotDir, `pets-grid-${scheme}.png`) });
+    if (shotDir) await page.locator('.current-pet').screenshot({ path: path.join(shotDir, `current-pet-${scheme}.png`) });
     await nameBox().fill('');
     await nameBox().press('Enter');
-    await page.locator('.pet-card', { hasText: '水豚（側面）' }).waitFor();
+    await page.locator('#brand-name', { hasText: '水豚（側面）' }).waitFor();
     check(await page.evaluate(() => !('capybara-side' in (window.__mock.config.petNames || {}))), 'clearing the name goes back to the pet kind');
     const userBox = page.getByRole('textbox', { name: '怎麼叫你' });
     await userBox.fill(' 小明 ');
@@ -326,7 +350,8 @@ for (const scheme of ['light', 'dark']) {
 
     // 新增桌寵：選一張圖 → 看到整理好的樣子 → 取名字 → 完成就換過去
     const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
-    await page.getByRole('button', { name: '新增桌寵' }).click();
+    await page.locator('.nav-item[data-page="gallery"]').click();
+    await addPet('用圖片新增');
     check(await page.locator('#create-pet').isDisabled(), 'new pet: done disabled before picking an image');
     await page.locator('.drawer input[type=file]').setInputFiles({ name: 'cat.png', mimeType: 'image/png', buffer: tinyPng });
     await page.waitForSelector('img[alt="整理好的桌寵"]');
@@ -364,7 +389,7 @@ for (const scheme of ['light', 'dark']) {
     await page.getByRole('alertdialog').getByRole('button', { name: '刪除' }).click();
     await page.waitForSelector('.pet-grid');
     check(await page.evaluate(() => window.__mock.pets.length === 3 && window.__mock.config.pet !== 'my-1'), 'deleting the current custom pet switches to another one');
-    check(await page.locator('.pet-cell', { hasText: '水豚（側面）' }).getByRole('button', { name: '編輯動作' }).count() === 0, 'built-in pets have no edit button');
+    check(await more('水豚（側面）').count() === 0, 'built-in pets have no edit button');
 
     // 視窗歸位：送指令給核心
     await page.locator('.nav-item[data-page="windows"]').click();
