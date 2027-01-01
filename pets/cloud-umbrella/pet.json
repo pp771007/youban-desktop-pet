@@ -1,0 +1,126 @@
+{
+  "accent": "#4FA8D8",
+  "author": "拉姆",
+  "chat": [
+    "今天也要晴空萬里喔",
+    "下雨別怕，我幫你擋",
+    "飄啊飄，心情變輕了",
+    "記得喝水，雲也要補水",
+    "我朵朵陪你曬太陽"
+  ],
+  "id": "cloud-umbrella",
+  "mouth": [
+    0.5,
+    0.59
+  ],
+  "name": "晴空雲朵雨傘精靈朵朵",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "climb": {
+      "fps": 8,
+      "frames": 4,
+      "heightRatio": 1.0
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.99
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 1.03
+    },
+    "drag": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.05
+    },
+    "eat": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.99
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.02
+    },
+    "happy": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "hop": {
+      "durations": [
+        180,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 0.97
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "durations": [
+            300,
+            250,
+            300,
+            350
+          ],
+          "frames": 4,
+          "heightRatio": 0.96,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.76
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "notify": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.92
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.78
+    },
+    "talk": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.07
+    },
+    "walk": {
+      "fps": 8,
+      "frames": 4,
+      "heightRatio": 1.08,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.1
+    }
+  }
+}

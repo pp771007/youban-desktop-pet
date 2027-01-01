@@ -1,0 +1,126 @@
+{
+  "accent": "#9A8CDB",
+  "author": "拉姆",
+  "chat": [
+    "我飄過來陪你啦",
+    "月亮出來了喔",
+    "不要怕，我不嚇人",
+    "飄啊飄，好舒服",
+    "今晚的月光好亮"
+  ],
+  "id": "moon-ghost",
+  "mouth": [
+    0.5,
+    0.44
+  ],
+  "name": "月光小幽靈飄飄",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 1.13
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.98
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.9
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.02
+    },
+    "eat": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.04
+    },
+    "happy": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 1.11
+    },
+    "hop": {
+      "durations": [
+        180,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.1
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "durations": [
+            300,
+            250,
+            350,
+            250
+          ],
+          "frames": 4,
+          "heightRatio": 1.0,
+          "id": "float",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.81
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.01
+    },
+    "notify": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 1.01
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.96
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.76
+    },
+    "talk": {
+      "fps": 6,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.08
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 1.03,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.07
+    }
+  }
+}
