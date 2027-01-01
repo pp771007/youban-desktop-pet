@@ -1,0 +1,125 @@
+{
+  "accent": "#F08A6B",
+  "chat": [
+    "頭上的蜜桃不要偷吃喔",
+    "蜜桃香香，尾巴搖搖",
+    "酸酸甜甜是蜜桃，我是貓",
+    "點心來了，嘴巴張好",
+    "今天也要軟軟粉粉的",
+    "爪子揮揮，跟你打招呼",
+    "睡覺時蜜桃陪我",
+    "慢慢走也會到喔",
+    "鈴鐺響了，快看我",
+    "摸摸我，毛毛軟軟的"
+  ],
+  "id": "peach-cat",
+  "mouth": [
+    0.44,
+    0.4
+  ],
+  "name": "蜜桃奶油小貓",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 1.26
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.95
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "eat": {
+      "fps": 3,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 0.98
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.05
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 3,
+          "frames": 3,
+          "heightRatio": 1.0,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.75
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 1.05
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.74
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 0.98,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.02
+    }
+  }
+}

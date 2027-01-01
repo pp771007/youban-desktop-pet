@@ -1,0 +1,130 @@
+{
+  "accent": "#D9A679",
+  "chat": [
+    "我是一朵會走路的雲喔",
+    "毛毛蓬蓬的，很好摸吧",
+    "咩～今天也軟綿綿的",
+    "想躺在草地上曬太陽",
+    "數羊的時候記得數我",
+    "慢慢走，不急不急",
+    "肚子餓了，想吃點心",
+    "睏了…想縮成一團睡",
+    "我的毛是雲做的喔",
+    "風吹過來好舒服呀"
+  ],
+  "editable": true,
+  "id": "cloud-sheep",
+  "name": "雲朵綿綿羊",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 1.14
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.9
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.05
+    },
+    "eat": {
+      "fps": 3,
+      "frames": 2,
+      "heightRatio": 1.01
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 0.98
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.02
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 0.98
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 3,
+          "frames": 3,
+          "heightRatio": 1.01,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.74
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.99
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.92
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.71
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.01
+    },
+    "wake": {
+      "durations": [
+        550,
+        550
+      ],
+      "frames": 2,
+      "heightRatio": 1.18
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 0.97,
+      "speed": 40
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.01
+    }
+  },
+  "mouth": [
+    0.52,
+    0.44
+  ]
+}
