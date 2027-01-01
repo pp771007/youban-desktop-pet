@@ -1,0 +1,125 @@
+{
+  "accent": "#5FBF9A",
+  "chat": [
+    "茶泡好了，趁熱喝喔",
+    "頭上的蒸氣不要吹散",
+    "壺嘴朝右，出發囉",
+    "點心來了，嘴巴張好",
+    "慢慢走，茶不會灑",
+    "鈴鐺響了，快看我",
+    "睡一覺，蒸氣暖暖的",
+    "摸摸我，壺身溫溫的",
+    "爬牆也要護著壺蓋",
+    "今天也要熱呼呼的"
+  ],
+  "id": "teapot-steam",
+  "mouth": [
+    0.52,
+    0.6
+  ],
+  "name": "茶壺蒸氣小精靈",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 0.96
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.07
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 1.01
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.03
+    },
+    "eat": {
+      "fps": 3,
+      "frames": 1,
+      "heightRatio": 1.06
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.03
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.07
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 0.97
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 4,
+          "frames": 4,
+          "heightRatio": 1.04,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.75
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 0.97
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.97
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 0.99
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.93
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.07
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 0.98,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.07
+    }
+  }
+}

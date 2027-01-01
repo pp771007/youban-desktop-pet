@@ -1,0 +1,124 @@
+{
+  "accent": "#2E8B8B",
+  "chat": [
+    "這一頁我剛好讀到精彩處",
+    "羽毛筆借你，別弄丟喔",
+    "書裡什麼都有，除了點心",
+    "眼鏡擦亮，字就看清了",
+    "陪你讀完這一章再睡",
+    "噓，圖書館要安靜一點",
+    "知識要慢慢嚼才香",
+    "我把今天寫進書裡了",
+    "爬牆也要護著我的書",
+    "翻頁聲是我最愛的音樂"
+  ],
+  "id": "book-owl",
+  "mouth": [
+    0.5,
+    0.42
+  ],
+  "name": "書本羽毛筆小貓頭鷹",
+  "spec": 1,
+  "states": {
+    "blink": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "climb": {
+      "fps": 5,
+      "frames": 4,
+      "heightRatio": 1.12
+    },
+    "dizzy": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 0.99
+    },
+    "doze": {
+      "frames": 1,
+      "heightRatio": 0.98
+    },
+    "drag": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.12
+    },
+    "eat": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "fall": {
+      "frames": 1,
+      "heightRatio": 1.15
+    },
+    "happy": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.18
+    },
+    "hop": {
+      "durations": [
+        170,
+        400
+      ],
+      "frames": 2,
+      "heightRatio": 1.15
+    },
+    "idle": {
+      "variants": [
+        {
+          "id": "default",
+          "weight": 6
+        },
+        {
+          "fps": 3,
+          "frames": 4,
+          "heightRatio": 1.12,
+          "id": "wave",
+          "weight": 1
+        }
+      ]
+    },
+    "land": {
+      "frames": 1,
+      "heightRatio": 0.95
+    },
+    "look": {
+      "frames": 1,
+      "heightRatio": 1.0
+    },
+    "notify": {
+      "fps": 4,
+      "frames": 2,
+      "heightRatio": 1.14
+    },
+    "sit": {
+      "frames": 1,
+      "heightRatio": 1.02
+    },
+    "sleep": {
+      "fps": 1,
+      "frames": 2,
+      "heightRatio": 0.85
+    },
+    "talk": {
+      "fps": 5,
+      "frames": 2,
+      "heightRatio": 1.0
+    },
+    "wake": {
+      "frames": 1,
+      "heightRatio": 1.03
+    },
+    "walk": {
+      "fps": 6,
+      "frames": 4,
+      "heightRatio": 1.08,
+      "speed": 42
+    },
+    "yawn": {
+      "frames": 1,
+      "heightRatio": 1.0
+    }
+  }
+}
