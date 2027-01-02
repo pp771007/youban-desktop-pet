@@ -33,6 +33,30 @@
             350
           ],
           "heightRatio": 1.03
+        },
+        {
+          "id": "croak",
+          "weight": 1,
+          "frames": 4,
+          "durations": [
+            350,
+            400,
+            550,
+            400
+          ],
+          "heightRatio": 1.0
+        },
+        {
+          "id": "drip",
+          "weight": 1,
+          "frames": 4,
+          "durations": [
+            350,
+            450,
+            450,
+            350
+          ],
+          "heightRatio": 1.0
         }
       ]
     },
