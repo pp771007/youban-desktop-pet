@@ -22,7 +22,8 @@
       "variants": [
         { "id": "default", "weight": 6 },
         { "id": "chew", "weight": 1, "fps": 3, "heightRatio": 1.0 },
-        { "id": "scratch", "weight": 1, "fps": 4, "heightRatio": 0.97 }
+        { "id": "scratch", "weight": 1, "fps": 4, "heightRatio": 0.97 },
+        { "id": "pat", "weight": 1, "frames": 4, "durations": [300, 200, 350, 200], "heightRatio": 1.0 }
       ]
     },
     "walk": { "frames": 4, "durations": [240, 170, 210, 240], "speed": 49, "heightRatio": 1.05, "procedural": false },
