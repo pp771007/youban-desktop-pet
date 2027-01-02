@@ -54,8 +54,8 @@ foreach ($pet in Get-ChildItem 'pets' -Directory) {
 $kit = Join-Path $root 'dist\ai-pet-kit'
 if (Test-Path $kit) { Remove-Item -Recurse -Force $kit }
 $kitFiles = @(
-    'docs\pet-pack-spec.md', 'docs\pet-art-prompts.md'
-    'scripts\art\checkpack.py', 'scripts\art\lineup.py', 'scripts\art\thumb.py'
+    'docs\pet-pack-spec.md', 'docs\pet-art-prompts.md', 'docs\media\near-far.png'
+    'scripts\art\checkpack.py', 'scripts\art\lineup.py', 'scripts\art\compare.py', 'scripts\art\thumb.py'
     'scripts\art\mouth.py', 'scripts\art\headratio.py', 'scripts\art\framescale.py'
     'crates\petkit\src\states.rs', 'crates\petkit\src\manifest.rs', 'crates\petsim\src\sheet.rs'
 )

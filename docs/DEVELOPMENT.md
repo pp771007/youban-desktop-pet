@@ -114,7 +114,7 @@ node crates/petsettings/ui-tests/shoot.mjs <out.png> --page snip --theme both  #
 target\debug\Youban.exe --soak 600                # 記憶體曲線要平
 ```
 
-調了動作的幅度或時間（`crates/petsim/src/motion.rs`），桌寵包規範 1.3 的表要跟著更新，不然 `cargo test` 不會過。
+調了動作的幅度或時間（`crates/petsim/src/motion.rs`），桌寵包規範 5.2 的表要跟著更新，不然 `cargo test` 不會過。
 Git Bash 跑 `YOUBAN_DESKTOP_PET_UPDATE_SPEC=1 cargo test -p petsim the_spec_lists` 會自動改好，看過 diff 再 commit。
 
 ## 排版

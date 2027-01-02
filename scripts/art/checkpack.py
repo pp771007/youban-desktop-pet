@@ -7,8 +7,9 @@ LOOK  = usually a mistake, but only an eye can tell. Exit code stays 0.
 
 What it cannot judge: head size (heightRatio), whether "mouth" is on the mouth (mouth.py works it out),
 which way a sleeping pet lies, white shadow left under the feet, a bottom edge cut flat (a sitting pet is
-flat there too), small twitches between frames, the last frame joining up with the first.
-Use lineup.py and scripts/frames-video.sh for those (docs/pet-pack-spec.md, section 4.1).
+flat there too), extra or missing limbs, limbs on the wrong side of the body, patched-up spots, small
+twitches between frames, the last frame joining up with the first.
+Use compare.py, lineup.py and scripts/frames-video.sh for those (docs/pet-pack-spec.md, section 4.1).
 Needs numpy and Pillow. Reads only - never changes a pack.
 """
 import json
@@ -171,7 +172,7 @@ class Pack:
         for (state, variant), files in self.groups.items():
             files.sort()
             if state not in states:
-                self.looks.append(f"{state}: not a state the engine plays (docs/pet-pack-spec.md section 1)")
+                self.looks.append(f"{state}: not a state the engine plays (docs/pet-pack-spec.md section 2.1)")
             numbers = [n for n, _ in files]
             if numbers != list(range(1, len(numbers) + 1)):
                 self.errors.append(

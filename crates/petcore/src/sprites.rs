@@ -1,5 +1,5 @@
 //! 把桌寵包的圖解碼成 Direct2D 點陣圖（怎麼清殘影、裁切、算大小在 `petsim::sheet`）。
-//! 記憶體裡只留顯示大小的圖（`docs/pet-pack-spec.md` 第 5 節）。
+//! 記憶體裡只留顯示大小的圖（`docs/pet-pack-spec.md` 5.3）。
 
 use std::path::Path;
 
