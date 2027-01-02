@@ -76,6 +76,30 @@
           "heightRatio": 1.12,
           "id": "wave",
           "weight": 1
+        },
+        {
+          "durations": [
+            300,
+            400,
+            550,
+            400
+          ],
+          "frames": 4,
+          "heightRatio": 1.0,
+          "id": "read",
+          "weight": 1
+        },
+        {
+          "durations": [
+            300,
+            450,
+            450,
+            350
+          ],
+          "frames": 4,
+          "heightRatio": 1.08,
+          "id": "write",
+          "weight": 1
         }
       ]
     },
