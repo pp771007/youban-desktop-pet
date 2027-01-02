@@ -4,7 +4,7 @@ usage: python lineup.py <pets/<pet> folder> <out.png>
 
 What to look for:
   - heads: every row starts with the standing pose; all heads should be as big as that one.
-    If not, fix heightRatio (docs/pet-pack-spec.md section 4 has the formula).
+    If not, fix heightRatio (docs/pet-pack-spec.md section 3.3 has the formula).
   - direction: a face turned to one side should look right.
   - leftover ground shadow: the backdrop is dark because a white patch under the feet is invisible on white.
   - snack: the red cross on the eat frames is where "mouth" lands. It should be on the mouth

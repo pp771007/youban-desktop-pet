@@ -1,4 +1,4 @@
-//! 規範內建的狀態 id 與各自的預設值（`docs/pet-pack-spec.md` 第 1 節的狀態表）。
+//! 規範內建的狀態 id 與各自的預設值（`docs/pet-pack-spec.md` 2.1 的狀態表）。
 
 pub const IDLE: &str = "idle";
 pub const WALK: &str = "walk";

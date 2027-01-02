@@ -1,5 +1,5 @@
 //! 引擎墊底效果的幅度與時間：動作怎麼算在 `behavior.rs` 的 `Pet::pose`、Zzz 在 `effects.rs`，數字都放這裡。
-//! `docs/pet-pack-spec.md` 1.3 的表由這裡的數字產生，改了數字要更新它（怎麼更新見最下面的測試）；
+//! `docs/pet-pack-spec.md` 5.2 的表由這裡的數字產生，改了數字要更新它（怎麼更新見最下面的測試）；
 //! 改的是算法（例如點一下變點兩下）的話，`spec_section` 裡的說明文字也要一起改。
 //!
 //! 縮放是（寬, 高）的倍率；高度、距離以站姿身高計；角度的單位是度。
@@ -482,7 +482,7 @@ mod tests {
         out
     }
 
-    /// 規範 1.3 的表要跟上面的數字一致。不一致時設 `YOUBAN_DESKTOP_PET_UPDATE_SPEC=1` 再跑一次這條測試，
+    /// 規範 5.2 的表要跟上面的數字一致。不一致時設 `YOUBAN_DESKTOP_PET_UPDATE_SPEC=1` 再跑一次這條測試，
     /// 它會把規範改好，看過 diff 再 commit。
     #[test]
     fn the_spec_lists_these_numbers() {
@@ -502,7 +502,7 @@ mod tests {
         }
         assert!(
             current == wanted,
-            "docs/pet-pack-spec.md 1.3 is out of date: run\n  {UPDATE_VAR}=1 cargo test -p petsim the_spec_lists\nand commit the change. It should say:\n{wanted}"
+            "docs/pet-pack-spec.md 5.2 is out of date: run\n  {UPDATE_VAR}=1 cargo test -p petsim the_spec_lists\nand commit the change. It should say:\n{wanted}"
         );
     }
 }
