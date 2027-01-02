@@ -78,6 +78,30 @@
           "heightRatio": 1.0,
           "id": "float",
           "weight": 1
+        },
+        {
+          "durations": [
+            300,
+            350,
+            500,
+            350
+          ],
+          "frames": 4,
+          "heightRatio": 1.0,
+          "id": "peek",
+          "weight": 1
+        },
+        {
+          "durations": [
+            300,
+            350,
+            500,
+            350
+          ],
+          "frames": 4,
+          "heightRatio": 1.0,
+          "id": "stretch",
+          "weight": 1
         }
       ]
     },
