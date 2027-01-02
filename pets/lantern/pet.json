@@ -86,6 +86,30 @@
           "heightRatio": 1.01,
           "id": "sway",
           "weight": 1
+        },
+        {
+          "durations": [
+            300,
+            350,
+            600,
+            350
+          ],
+          "frames": 4,
+          "heightRatio": 1.0,
+          "id": "glow",
+          "weight": 1
+        },
+        {
+          "durations": [
+            300,
+            450,
+            550,
+            400
+          ],
+          "frames": 4,
+          "heightRatio": 1.01,
+          "id": "blow",
+          "weight": 1
         }
       ]
     },
